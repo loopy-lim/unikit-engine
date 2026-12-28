@@ -46,7 +46,9 @@ node test/macos/fabric.mjs --benchmark-default
 
 `setup-hermes.sh`는 공식 Hermes 260318099.0.9 릴리스의 SHA-256을 확인하고 macOS 프레임워크에서 현재 CPU용 라이브러리를 추출한다. `hermesc -O`로 초기화 코드와 Metro 번들을 HBC 99로 컴파일한다. 호스트는 파일을 읽기 전용으로 매핑해 Hermes 워커에서 실행한다. HBC는 네이티브 AOT가 아니다. 개발 도구에는 Bun이 필요하지만 완성된 앱에는 Bun을 넣지 않는다.
 
-Fabric과 Yoga, 네이티브 애니메이션, AppKit, Skia·Metal을 그대로 쓴다. Hermes 경로는 부분 합성용 화면을 별도로 보관하지 않고 매번 Metal drawable에 직접 그린다. 글리프 캐시 텍스처 한도는 256KiB다. 화면 크기와 앱에 따라 전체 다시 그리기 비용이 커질 수 있다. [자원 비교](../test/macos/resources/README.md)에서 측정한 값은 메모리 상한이 아니다.
+Fabric과 Yoga, 네이티브 애니메이션, AppKit, Skia·Metal을 그대로 쓴다. Hermes 경로는 부분 합성용 화면을 별도로 보관하지 않고 매번 Metal drawable에 직접 그린다. 글리프 캐시 텍스처 한도는 256KiB다.
+
+화면 양쪽이나 위아래에 넓은 흰 여백이 있으면 Core Animation이 여백을 채우고 Metal은 가운데 영역만 그린다. 창 크기, 픽셀 배율, 입력 좌표는 그대로다. 내용이 가장자리로 이동하면 즉시 그리기 영역을 넓힌다. 애니메이션 도중 버퍼를 반복해서 교체하지 않도록 창 크기나 배율이 바뀌거나 유휴 상태에서 재개할 때만 다시 줄인다. 화면을 가득 채운 배경이나 SVG가 있으면 전체 크기가 필요할 수 있다. [자원 비교](../test/macos/resources/README.md)에서 측정한 값은 메모리 상한이 아니다.
 
 `hermes-rustra`는 Rustra 코어와 생성 코덱을 정적으로 연결한다. Rustra는 렌더러가 아니라 Hermes JSI와 Rust 함수를 잇는 브리지다. 다른 앱의 코어를 쓸 때는 아래 명령으로 호스트를 다시 빌드한다. 선택한 코어의 명령이 앱 JS에 노출되므로 신뢰하는 코어와 해당 앱의 코덱만 함께 사용한다.
 

@@ -44,6 +44,58 @@ static void checkLayers() {
   puts("LAYER_CACHE MOVE SCALE RECOLOR EVICT OK");
 }
 
+static void checkDirectViewport() {
+  Scene scene;
+  auto &background = scene.nodes[2];
+  scene.nodes.at(1).children = {2};
+  background.children = {3};
+  auto &box = scene.nodes[3];
+  for (auto *node : {&background, &box}) {
+    node->props.kind = 1;
+    node->props.affine[0] = node->props.affine[3] = node->props.opacity = 1;
+  }
+  background.props.layout = {0, 0, 161, 121, 1};
+  background.props.style.background_rgba = 0xffffffff;
+  box.props.layout = {64.5f, 52.25f, 32, 16, 1};
+  box.props.style.background_rgba = 0x112233ff;
+  auto check = [&](int scale, bool compact) {
+    auto size = SkISize::Make(161 * scale, 121 * scale);
+    auto rect = Compositor::directViewport(scene, size, scale);
+    if (compact == (rect == SkIRect::MakeSize(size)) || rect.left() + rect.right() != size.width() ||
+        rect.top() + rect.bottom() != size.height()) throw std::runtime_error("Invalid direct viewport");
+    SkBitmap full, reduced;
+    full.allocN32Pixels(size.width(), size.height());
+    reduced.allocN32Pixels(rect.width(), rect.height());
+    SkCanvas a(full), b(reduced);
+    a.scale(scale, scale);
+    b.translate(-rect.left(), -rect.top());
+    b.scale(scale, scale);
+    scene.paint(a);
+    scene.paint(b);
+    for (int y = 0; y < size.height(); ++y) for (int x = 0; x < size.width(); ++x) {
+      auto pixel = rect.contains(x, y) ? reduced.getColor(x - rect.left(), y - rect.top()) : SK_ColorWHITE;
+      if (pixel != full.getColor(x, y)) throw std::runtime_error("Direct viewport clipped visible pixels");
+    }
+  };
+  check(1, true);
+  check(2, true);
+  box.props.affine[4] = -64;
+  check(2, true);
+  box.props.affine[5] = -52;
+  check(2, false);
+  box.props.screen_hidden = 1;
+  check(2, true);
+  box.props.screen_hidden = 0;
+  background.props.style.background_rgba = 0x887766ff;
+  check(2, false);
+  background.props.style.background_rgba = 0xffffffff;
+  background.props.kind = 5;
+  background.props.layout = {65, 48, 30, 24, 1};
+  background.offset = 5;
+  check(2, true);
+  puts("DIRECT_VIEWPORT CENTER ODD SCALE TRANSLATE HIDE BACKGROUND SCROLL PIXEL_PARITY OK");
+}
+
 static void checkCompositor() {
   Scene scene;
   auto add = [&](int tag, int parent, float x, float y, float width, float height, uint32_t color) -> Scene::Node & {
@@ -182,6 +234,7 @@ int main(int argc, char **argv) {
   if (argc != 3) return 2;
   try {
     checkLayers();
+    checkDirectViewport();
     checkCompositor();
     checkGestures();
     Host host(argv[1], argv[2], "Nested", 400, 240, 2);

@@ -25,6 +25,7 @@ class Compositor {
   SkIRect preroll(const Scene &, int tag, SkMatrix matrix, SkIRect clip, SkIRect layer);
 
  public:
+  static SkIRect directViewport(const Scene &, SkISize pixels, float scale);
   void compose(const Scene &, SkSurface &target, float pixelScale);
   bool intersects(int tag) const;
   const SkRegion &lastDamage() const { return damage; }

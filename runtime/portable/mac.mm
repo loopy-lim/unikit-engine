@@ -101,6 +101,7 @@ std::string storagePath() {
 }
 - (id<MTLCommandQueue>)renderQueue { return queue; }
 - (size_t)glyphCacheBytes { return 1u << 20; }
+- (SkIRect)drawableBoundsForSize:(SkISize)size { return SkIRect::MakeSize(size); }
 - (BOOL)canSuspend { return !benchmark && !composing && !host->moving(); }
 - (void)start {
   for (NSNotificationName name in @[NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification,
@@ -167,9 +168,10 @@ std::string storagePath() {
     CGFloat scale = self.window.backingScaleFactor;
     CGSize pixels = CGSizeMake(round(size.width * scale), round(size.height * scale));
     if (pixels.width < 1 || pixels.height < 1) return;
-    if (!CGSizeEqualToSize(pixels, metal.drawableSize) || metal.contentsScale != scale) {
+    if (!CGSizeEqualToSize(pixels, viewportPixels) || metal.contentsScale != scale) {
+      viewportPixels = pixels;
+      drawableBounds = SkIRect::MakeEmpty();
       metal.contentsScale = scale;
-      metal.drawableSize = pixels;
       host->resize(size.width, size.height, scale);
     }
     if (field) [self pollComposition];
@@ -192,7 +194,12 @@ std::string storagePath() {
       }
       return;
     }
+    if (!lastRender) drawableBounds = SkIRect::MakeEmpty();
     lastRender = CACurrentMediaTime();
+    auto viewport = SkISize::Make(pixels.width, pixels.height);
+    if (drawableBounds != SkIRect::MakeSize(viewport)) drawableBounds.join([self drawableBoundsForSize:viewport]);
+    CGSize drawableSize = CGSizeMake(drawableBounds.width(), drawableBounds.height());
+    if (!CGSizeEqualToSize(metal.drawableSize, drawableSize)) metal.drawableSize = drawableSize;
     id<CAMetalDrawable> drawable = [metal nextDrawable];
     if (!drawable) throw std::runtime_error("Missing Metal drawable");
     GrMtlTextureInfo info;

@@ -14,9 +14,18 @@
 
 @implementation HermesView
 - (size_t)glyphCacheBytes { return 256u << 10; }
+- (void)start {
+  [super start];
+  metal.contentsGravity = kCAGravityCenter;
+  metal.backgroundColor = NSColor.whiteColor.CGColor;
+}
+- (SkIRect)drawableBoundsForSize:(SkISize)size {
+  return Compositor::directViewport(host->scene, size, metal.contentsScale);
+}
 - (void)paint:(SkSurface *)surface drawable:(id<CAMetalDrawable>)drawable {
   auto canvas = surface->getCanvas();
   SkAutoCanvasRestore restore(canvas, true);
+  canvas->translate(-drawableBounds.left(), -drawableBounds.top());
   canvas->scale(metal.contentsScale, metal.contentsScale);
   host->scene.paint(*canvas);
 }

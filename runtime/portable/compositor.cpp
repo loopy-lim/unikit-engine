@@ -28,6 +28,41 @@ SkIRect deviceBounds(SkRect rect, const SkMatrix &matrix, SkIRect clip) {
 }
 }
 
+SkIRect Compositor::directViewport(const Scene &scene, SkISize pixels, float scale) {
+  const auto full = SkIRect::MakeSize(pixels);
+  auto ink = SkIRect::MakeEmpty();
+  auto visit = [&](auto &self, int tag, SkMatrix matrix) -> void {
+    const auto &node = scene.nodes.at(tag);
+    const auto &p = node.props;
+    if (p.screen_hidden || ink == full) return;
+    if (tag != 1) {
+      matrix.preConcat(Scene::transform(p));
+      const bool clipped = p.style.clip || p.kind == 5 || node.image;
+      const bool background = p.style.background_rgba && p.style.background_rgba != 0xffffffff;
+      if (p.kind == 12 || p.kind == 13) {
+        ink = full;
+        return;
+      }
+      if (background || clipped || node.paragraph || p.kind == 7) {
+        auto local = SkRect::MakeWH(p.layout.width, p.layout.height);
+        if (!clipped) local.join(textInk(node));
+        ink.join(deviceBounds(local, matrix, full));
+        if (clipped) return;
+      }
+    }
+    for (int child : node.children) self(self, child, matrix);
+  };
+  visit(visit, 1, SkMatrix::Scale(scale, scale));
+  auto inset = [](int size, int margin) {
+    if (margin >= size / 4) return size / 4;
+    if (margin >= size / 8) return size / 8;
+    return 0;
+  };
+  if (ink.isEmpty()) return full.makeInset(full.width() / 4, full.height() / 4);
+  return full.makeInset(inset(full.width(), std::min(ink.left(), full.right() - ink.right())),
+                        inset(full.height(), std::min(ink.top(), full.bottom() - ink.bottom())));
+}
+
 void Compositor::invalidate(const SkIRect &bounds) {
   if (bounds.isEmpty() || damage.contains(bounds)) return;
   damage.op(bounds, SkRegion::kUnion_Op);

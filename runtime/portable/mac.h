@@ -10,6 +10,8 @@
 @public
   std::unique_ptr<WindowHost> host;
   CAMetalLayer *metal;
+  CGSize viewportPixels;
+  SkIRect drawableBounds;
   id<MTLCommandQueue> queue;
   sk_sp<GrDirectContext> context;
   Compositor compositor;
@@ -29,6 +31,7 @@
 - (id<MTLCommandQueue>)renderQueue;
 - (BOOL)canSuspend;
 - (size_t)glyphCacheBytes;
+- (SkIRect)drawableBoundsForSize:(SkISize)size;
 - (void)start;
 - (void)finish;
 - (void)fail:(const char *)message;

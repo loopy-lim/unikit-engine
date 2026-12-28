@@ -45,7 +45,8 @@ static void require(bool ok, const char *message) {
       float scale = metal.contentsScale;
       SkBitmap pixels;
       pixels.allocN32Pixels(round(box->width * scale), round(box->height * scale));
-      require(surface->readPixels(pixels, round(box->x * scale), round(box->y * scale)), "Metal input readback failed");
+      require(surface->readPixels(pixels, round(box->x * scale) - drawableBounds.left(),
+                                  round(box->y * scale) - drawableBounds.top()), "Metal input readback failed");
       std::vector<SkColor> colors;
       int ink = 0;
       for (int y = 0; y < pixels.height(); ++y) {
@@ -78,7 +79,8 @@ static void require(bool ok, const char *message) {
       float scale = metal.contentsScale;
       SkBitmap pixels;
       pixels.allocN32Pixels(round(box->width * scale), round(box->height * scale));
-      require(surface->readPixels(pixels, round(box->x * scale), round(box->y * scale)), "Metal logo readback failed");
+      require(surface->readPixels(pixels, round(box->x * scale) - drawableBounds.left(),
+                                  round(box->y * scale) - drawableBounds.top()), "Metal logo readback failed");
       int foreground = 0;
       for (int y = 0; y < pixels.height(); ++y) {
         for (int x = 0; x < pixels.width(); ++x) {
