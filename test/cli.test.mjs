@@ -20,6 +20,31 @@ function temporary(t) {
 
 const cli = fileURLToPath(new URL('../bin/unikit-desktop.mjs', import.meta.url));
 
+test('engine CLI keeps the desktop alias and checks platform before reading the app', t => {
+  const root = temporary(t);
+  const engine = fileURLToPath(new URL('../bin/unikit-engine.mjs', import.meta.url));
+  for (const [file, name] of [[engine, 'unikit-engine'], [cli, 'unikit-desktop']]) {
+    const help = spawnSync(file, ['--help'], { encoding: 'utf8' });
+    assert.equal(help.status, 0);
+    assert.ok(help.stdout.startsWith(`${name} `));
+    assert.match(help.stdout, /--platform macos\|linux/);
+  }
+  const native = process.platform === 'darwin' ? 'macos' : 'linux';
+  for (const [flags, pattern] of [
+    [['--platform', 'ios'], /Unsupported platform/],
+    [['--platform', 'windows'], /Unsupported platform/],
+    [['--platform', 'android'], /Unsupported platform/],
+    [['--platform', native === 'linux' ? 'macos' : 'linux'], /requires a .* host/],
+    [['--platform', native, '--platform', native], /--platform macos\|linux/],
+    [['--platform', native], /package.json/],
+  ]) {
+    const result = spawnSync(engine, ['doctor', root, ...flags], { encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /^unikit-engine: /);
+    assert.match(result.stderr, pattern);
+  }
+});
+
 test('invalid command and missing project fail before launching the host', t => {
   const root = temporary(t);
   for (const [cmd, pattern] of [['deploy', /doctor\|build/], ['doctor', /package.json/]]) {

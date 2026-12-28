@@ -1,4 +1,4 @@
-# Clay 기능을 기준으로 본 UniKit Desktop
+# Clay 기능을 기준으로 본 UniKit Engine
 
 기준은 [Lynx Clay `efcad1ae`](https://github.com/lynx-family/lynx/tree/efcad1ae9d18fc2f773763b7090826d943290bbb/clay)다. 목표는 기존 React Native 앱에서 비슷한 사용자 동작을 제공하는 것이다. Lynx 마크업·CSS·JS 엔진이나 Clay 전용 API를 RN 앱에 요구하지 않는다. Clay는 설계 참고용이며 빌드 의존성이 아니다. 아래는 소스 트리를 바탕으로 묶은 기능군이다. 개별 메서드의 일대일 대응표나 완료율은 아니다.
 

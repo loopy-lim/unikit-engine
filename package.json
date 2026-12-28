@@ -1,15 +1,26 @@
 {
-  "name": "@unikit-bridge/desktop",
+  "name": "@unikit-bridge/engine",
+  "description": "UniKit Engine runs bare React Native apps on macOS and Linux with Bun, Fabric, Yoga and Skia, without a WebView.",
+  "repository": { "type": "git", "url": "git+https://github.com/loopy-lim/unikit-engine.git" },
   "version": "0.1.0-alpha.0",
   "private": true,
   "type": "module",
-  "bin": { "unikit-desktop": "bin/unikit-desktop.mjs" },
+  "bin": {
+    "unikit-engine": "bin/unikit-engine.mjs",
+    "unikit-desktop": "bin/unikit-desktop.mjs"
+  },
   "engines": { "node": "^22.13.0 || ^24.3.0 || >=26.0.0" },
   "scripts": {
+    "engine": "node bin/unikit-engine.mjs dev",
     "desktop": "node bin/unikit-desktop.mjs dev",
     "bootstrap": "bash runtime/bootstrap.sh",
     "runtime:build": "bash runtime/build.sh",
     "runtime:test": "bash runtime/test.sh",
+    "pack:macos": "bash runtime/portable/build-macos.sh && node runtime/portable/pack.mjs",
+    "release:macos": "bash runtime/portable/build-macos.sh && node runtime/portable/pack.mjs --release",
+    "test:macos:bun": "node test/macos/bun.mjs",
+    "test:macos:aot": "bash runtime/portable/setup-aot.sh && node test/macos/bun.mjs --aot",
+    "test:macos:install": "node test/macos/install.mjs",
     "test": "node --test test/*.test.mjs",
     "test:linux": "bash test/linux.sh"
   }

@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import {execFileSync, spawnSync} from 'node:child_process';
+import {copyFileSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
+import {project} from '../../src/project.mjs';
+import {metroConfig} from '../../src/runtime.mjs';
+
+if (process.platform !== 'darwin') throw new Error('Requires macOS');
+const benchmark = process.argv[2] === '--benchmark';
+const root = mkdtempSync(join(tmpdir(), 'unikit-fabric-'));
+try {
+  for (const file of ['package.json', 'bun.lock']) copyFileSync(`runtime/js/${file}`, join(root, file));
+  execFileSync('bun', ['install', '--ignore-scripts', '--frozen-lockfile'], {cwd: root, stdio: 'inherit'});
+  writeFileSync(join(root, 'babel.config.js'), "module.exports = {presets: ['module:@react-native/babel-preset']};\n");
+  copyFileSync(`test/macos/${benchmark ? 'motion' : 'nested'}.js`, join(root, 'index.js'));
+  writeFileSync(join(root, 'app.json'), JSON.stringify({name: benchmark ? 'Motion' : 'Nested'}));
+  const p = project(root);
+  const cli = resolve('bin/unikit-engine.mjs');
+  const doctor = JSON.parse(execFileSync(process.execPath, [cli, 'doctor', root, '--engine', 'jsc'], {encoding: 'utf8'}));
+  assert.equal(doctor.host, resolve('.build/portable/rn-host'));
+  assert.equal(doctor.app, p.app);
+  const {metro, config} = await metroConfig(p);
+  const out = join(root, 'app.bundle.js');
+  await metro.runBuild(config, {entry: p.entry, platform: 'ios', dev: false, minify: false, out});
+  const host = benchmark ? doctor.host : resolve('.build/portable/fabric-test');
+  const args = [resolve('runtime/portable/init.js'), out];
+  if (benchmark) args.push(p.app, '--benchmark');
+  for (let i = 0; i < (benchmark ? 5 : 1); ++i) {
+    execFileSync(host, args, {cwd: root, stdio: 'inherit', timeout: 20000});
+  }
+  if (!benchmark) {
+    copyFileSync('test/macos/animation.js', join(root, 'animation.js'));
+    const motion = join(root, 'animation.bundle.js');
+    await metro.runBuild(config, {entry: 'animation.js', platform: 'ios', dev: false, minify: false, out: motion});
+    execFileSync('bun', [resolve('runtime/portable/bun.mjs'), resolve('.build/portable/bun-app-test.node'),
+      args[0], motion, 'AnimationCheck'], {cwd: root, stdio: 'inherit', timeout: 15000});
+    writeFileSync(join(root, 'failure.js'), 'throw new Error("expected entry failure");\n');
+    const failed = spawnSync(process.execPath, [cli, 'dev', root, '--entry', 'failure.js'], {encoding: 'utf8', timeout: 20000});
+    assert.equal(failed.status, 1, failed.stderr);
+    assert.match(failed.stderr, /expected entry failure/);
+    assert.doesNotMatch(failed.stderr, /terminated by/);
+    console.log('CLI_ENTRY_ERROR OK');
+  }
+} finally {
+  rmSync(root, {recursive: true, force: true});
+}

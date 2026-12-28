@@ -1,25 +1,25 @@
-# UniKit Desktop Linux 사용법
+# UniKit Engine Linux 사용법
 
 기존 bare React Native 앱을 Linux x86_64 창에서 실행하는 실험용 CLI. 독립 Git 저장소이며 npm에 게시하지 않았다. CLI와 [Rust·C++20 런타임](../runtime/README.md)을 이 저장소에서 빌드한다. 기존 Rustra 체크아웃이나 완성된 브리지·호스트는 필요하지 않다. `bun run bootstrap`이 공식 Bun과 Hermes를 포함한 네이티브 의존성을 준비한다. 웹뷰, Expo 런타임이나 Tauri를 실행하지 않는다.
 
-Linux의 빌드 스크립트는 실행 머신에 맞춰 x86_64 또는 ARM64 도구를 선택한다. ARM64는 실험 단계다. 호스트·런처의 교차 빌드와 QEMU 실행·패키징은 검사했지만 ARM64 머신에서 처음부터 빌드한 결과는 없다. 준비된 호스트는 `UNIKIT_DESKTOP_HOST`로 지정할 수 있다. macOS·Windows용 RN 호스트는 제공하지 않는다.
+Linux의 빌드 스크립트는 실행 머신에 맞춰 x86_64 또는 ARM64 도구를 선택한다. ARM64는 실험 단계다. 호스트·런처의 교차 빌드와 QEMU 실행·패키징은 검사했지만 ARM64 머신에서 처음부터 빌드한 결과는 없다. 준비된 호스트는 `UNIKIT_DESKTOP_HOST`로 지정할 수 있다. macOS는 [별도 호스트](macos.md)를 사용한다. Windows용 범용 호스트는 아직 없다.
 
 ## 실행
 
 Node.js `^22.13.0 || ^24.3.0 || >=26.0.0`과 앱에 설치된 React 19.3.0, RN 0.89.1, Metro 0.88.2, `@react-native/metro-config` 0.89.1이 필요하다. 신뢰하는 앱과 호스트만 사용한다. Metro 설정, Babel 플러그인과 앱 코드는 사용자 권한으로 실행된다.
 
 ```sh
-cd unikit-desktop
+cd unikit-engine
 bun run bootstrap
 bun run runtime:build
 APP=/absolute/path/to/react-native-app
-./bin/unikit-desktop.mjs doctor "$APP"
-bun run desktop "$APP"
+./bin/unikit-engine.mjs doctor "$APP" --platform linux
+bun run engine "$APP"
 ```
 
 처음 빌드하기 전에 [시스템 요구 사항](../runtime/README.md#빌드-조건)을 확인한다. `bootstrap`은 네트워크와 rustup을 사용하며 시스템 패키지나 앱 의존성은 설치하지 않는다. 엔진 준비와 호스트 빌드는 앱을 실행할 때마다 반복할 필요가 없다.
 
-`bun run desktop`은 이 저장소의 `dev` 단축 명령이다. 대상 앱은 변경하지 않는다. 프로젝트 디렉터리에서 실행하려면 `/path/to/unikit-desktop/bin/unikit-desktop.mjs dev`를 사용한다. 경로를 생략하면 현재 디렉터리를 읽는다.
+`bun run engine`은 이 저장소의 `dev` 단축 명령이다. 대상 앱은 변경하지 않는다. 프로젝트 디렉터리에서 실행하려면 `/path/to/unikit-engine/bin/unikit-engine.mjs dev`를 사용한다. 경로를 생략하면 현재 디렉터리를 읽는다.
 
 - `doctor`: 앱 이름, 엔트리, 실제 설치 버전, 로컬 호스트 실행 권한과 출력 위치를 확인한다. 모든 네이티브 모듈 지원이나 그래픽 환경을 보장하지 않는다.
 - `build`: 앱 자체 Metro 설정으로 `ios` 플랫폼 JS를 선택하고 프로덕션 번들과 PNG·JPEG·정적 WebP·정적 GIF를 준비한다. 같은 호스트로 AOT를 컴파일하고 성공한 빌드 경로를 출력한다. 배포용 실행 파일은 아니다.
@@ -30,7 +30,7 @@ bun run desktop "$APP"
 ## Linux에서 앱 폴더 만들기
 
 ```sh
-./bin/unikit-desktop.mjs package "$APP" --id org.example.notes --output ./Notes
+./bin/unikit-engine.mjs package "$APP" --id org.example.notes --output ./Notes
 ./Notes/start
 ```
 
@@ -69,7 +69,7 @@ ssh-keygen -Y sign -f "$SIGNING_KEY" -n unikit-desktop Notes.tar.zst
 ```sh
 UNIKIT_DESKTOP_HOST=/path/to/arm64-runtime/rn-host \
 QEMU_LD_PREFIX=/path/to/arm64-sysroot \
-  ./bin/unikit-desktop.mjs package "$APP" --target linux-arm64 \
+  ./bin/unikit-engine.mjs package "$APP" --target linux-arm64 \
   --id org.example.notes --output ./Notes-arm64
 ```
 
@@ -80,9 +80,9 @@ QEMU_LD_PREFIX=/path/to/arm64-sysroot \
 `dev`, `dev --aot`, `run`에 `--windows 2`를 붙이면 한 명령으로 같은 앱을 두 창에서 실행한다. 기본값은 1이고 최대 4개다. 앱 코드를 바꿀 필요가 없다.
 
 ```bash
-./bin/unikit-desktop.mjs dev "$APP" --windows 2
-./bin/unikit-desktop.mjs dev "$APP" --aot --windows 2
-./bin/unikit-desktop.mjs run "$APP" --windows 2
+./bin/unikit-engine.mjs dev "$APP" --windows 2
+./bin/unikit-engine.mjs dev "$APP" --aot --windows 2
+./bin/unikit-engine.mjs run "$APP" --windows 2
 ```
 
 창마다 별도 호스트가 앱 엔트리를 실행한다. React 상태, `AppState`, `Dimensions`는 창별로 독립적이지만 같은 앱의 SQLite 데이터와 개발 설정은 공유한다. 앱 시작 시 실행하는 작업도 창 수만큼 반복되므로 동시 쓰기나 중복 요청에 주의한다. 한 JS 런타임의 여러 표면을 조작하거나 앱에서 새 창을 여는 API는 아니다.
@@ -94,11 +94,11 @@ QEMU_LD_PREFIX=/path/to/arm64-sysroot \
 `dev`, `dev --aot`, `run`에 `--url`을 주면 앱이 `Linking.getInitialURL()`로 받는다. 지정하지 않으면 `null`이다. 실행 중에도 URL을 받으려면 시작할 때 `--listen-urls`로 스킴 하나를 허용한다.
 
 ```sh
-./bin/unikit-desktop.mjs dev "$APP" --url 'demo://detail/42' --listen-urls demo
+./bin/unikit-engine.mjs dev "$APP" --url 'demo://detail/42' --listen-urls demo
 
 # 앱이 열린 뒤 다른 터미널에서 실행
-./bin/unikit-desktop.mjs link "$APP" --url 'demo://detail/73'
-printf '%s\n' 'demo://inbox/한글' | ./bin/unikit-desktop.mjs link "$APP" --url -
+./bin/unikit-engine.mjs link "$APP" --url 'demo://detail/73'
+printf '%s\n' 'demo://inbox/한글' | ./bin/unikit-engine.mjs link "$APP" --url -
 ```
 
 `link`는 같은 프로젝트 경로·앱 이름·엔트리로 실행 중인 앱에만 보낸다. 실행할 때 `--app`이나 `--entry`를 지정했다면 같은 대상을 선택한다. 앱이 `Linking.addEventListener('url', listener)`로 구독하는 동안에만 받을 수 있다. 시작 URL은 바뀌지 않는다. `URL queued`는 큐에 들어갔다는 뜻이다. 종료·재시작·구독 해제와 겹치면 앱에 도달하지 않을 수 있다. CLI는 실패해도 앱을 열거나 자동 재시도하지 않는다.
@@ -107,7 +107,7 @@ printf '%s\n' 'demo://inbox/한글' | ./bin/unikit-desktop.mjs link "$APP" --url
 
 ## Linux 로컬 알림
 
-`dev`, `dev --aot`, `run`에서 `--allow-notifications`를 지정한 실행에만 로컬 알림을 허용한다. 예: `./bin/unikit-desktop.mjs dev "$APP" --allow-notifications`. 빌드에 권한을 저장하거나 OS 설정을 바꾸지 않는다. 이 옵션이 없으면 `PushNotificationIOS.requestPermissions()`는 알림·배지·소리 모두 `false`를 반환하며 알림을 보내지 않는다.
+`dev`, `dev --aot`, `run`에서 `--allow-notifications`를 지정한 실행에만 로컬 알림을 허용한다. 예: `./bin/unikit-engine.mjs dev "$APP" --allow-notifications`. 빌드에 권한을 저장하거나 OS 설정을 바꾸지 않는다. 이 옵션이 없으면 `PushNotificationIOS.requestPermissions()`는 알림·배지·소리 모두 `false`를 반환하며 알림을 보내지 않는다.
 
 RN 0.89.1의 `PushNotificationIOS`는 폐기 예정이라 개발 모드에서 RN 경고가 뜬다. `presentLocalNotification`은 실행 중인 세션 알림 서비스에 앱 이름·제목·본문을 보낸다. 서비스가 지원하는 기본 동작을 선택하면 실행 중인 앱의 `localNotification` 구독자가 `getMessage()`와 `getData()`로 본문과 `userInfo`를 받는다. `userInfo`와 `category`는 앱 안에만 남는다. 잠금 화면에도 보일 수 있는 제목과 본문에는 민감한 정보를 넣지 않는다.
 
@@ -127,7 +127,7 @@ HMR 연결이 예기치 않게 끊기면 오류를 알리고 종료한다. 연�
 
 ### JS 디버거 연결
 
-`./bin/unikit-desktop.mjs dev "$APP" --inspect`를 실행하고 터미널에 표시되는 `127.0.0.1:포트`를 Chrome의 `chrome://inspect` → Configure에 추가한다. CDP 클라이언트는 `http://127.0.0.1:포트/json/list`에서 WebSocket 주소를 찾을 수 있다. 호스트를 다시 시작하면 주소가 바뀐다.
+`./bin/unikit-engine.mjs dev "$APP" --inspect`를 실행하고 터미널에 표시되는 `127.0.0.1:포트`를 Chrome의 `chrome://inspect` → Configure에 추가한다. CDP 클라이언트는 `http://127.0.0.1:포트/json/list`에서 WebSocket 주소를 찾을 수 있다. 호스트를 다시 시작하면 주소가 바뀐다.
 
 **신뢰하는 개인 개발 환경에서만 사용한다.** 같은 컴퓨터의 다른 프로세스도 디버거를 통해 앱 권한으로 코드를 실행할 수 있다. 기본값은 꺼짐이며 Metro 단일 창에서만 켤 수 있다. 이 연결은 Bun/JSC의 JS 디버거다. Hermes Worklet이나 RN DevTools의 전용 React 패널을 연결하지 않는다.
 

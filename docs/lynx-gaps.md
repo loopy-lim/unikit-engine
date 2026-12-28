@@ -1,4 +1,4 @@
-# Lynx 전체 경로와 UniKit Desktop의 차이
+# Lynx 전체 경로와 UniKit Engine의 차이
 
 기준: [lynx-family/lynx `efcad1ae`](https://github.com/lynx-family/lynx/tree/efcad1ae9d18fc2f773763b7090826d943290bbb). 사용자에게 필요한 동작을 RN 앱에서 제공하는 게 목표다. Lynx의 문법·엔진·빌드 도구를 복제하거나 RN을 대체하지 않는다. [Clay 기능별 실행 근거](clay-coverage.md)와 함께 읽는다.
 

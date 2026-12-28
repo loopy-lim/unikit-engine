@@ -1,0 +1,138 @@
+# UniKit Engine macOS 호스트
+
+그래픽 세션과 Metal 장치가 필요하다. 이번에 만든 로컬 npm 패키지와 앱은 **macOS 26.0 이상, Apple Silicon** 전용이다. 호스트와 동봉한 라이브러리의 Mach-O 최소 OS 버전 중 가장 높은 값을 적용했다. M1 Max, macOS 26.6.2 ARM64, Xcode의 Apple Clang 21, Homebrew Folly 2026.09.21.00, Node.js 22.21.1, Bun 1.4.5로 검사했다. Intel Mac용 Skia 다운로드 경로는 있으나 이 호스트를 Intel에서 실행해 보지 않았다.
+
+## 소스 빌드: Bun 워커와 공통 렌더러
+
+```sh
+bash runtime/portable/build-macos.sh
+./bin/unikit-engine.mjs doctor "$APP" --platform macos
+./bin/unikit-engine.mjs dev "$APP"
+./bin/unikit-engine.mjs build "$APP"
+./bin/unikit-engine.mjs run "$APP"
+npm run test:macos:bun
+```
+
+저장소에서 실행하는 `doctor`, `dev`, `build`, `package`는 기본적으로 Bun을 사용한다. 비교할 때는 `--engine jsc`를 준다. `run`은 마지막 빌드를 검증하고 해당 실행 파일을 연다. 아래 로컬 사전 빌드 npm 패키지는 여전히 JSC 전용이다.
+
+`runtime/portable/bun-jsi.cpp`는 Bun의 Node-API를 RN JSI에 연결한다. JS와 Fabric·Yoga는 워커에서 실행한다. `frame-bridge.cpp`는 첫 장면을 보낸 뒤 생성·수정·삭제된 노드만 전달한다. 자식 목록과 부모 연결, 이미지 디코드 완료, 입력과 스크롤도 변경으로 기록한다. UI가 받기 전에 여러 번 갱신하면 태그별로 합친다. 이전 변경분이 도착해도 새 편집과 스크롤을 되돌리지 않으며, 태그를 재사용할 때는 생성 번호를 확인한다. 그리기와 좌표 판정은 Skia 장면에서 처리한다. CoreText 폰트 선택, 이미지 디코드, AppKit 창·IME, Metal 표시는 플랫폼 코드다. 모바일 백엔드는 구현하지 않았다.
+
+`gesture.cpp`는 누른 위치에서 6포인트 이상 움직이면 드래그 방향을 정하고 해당 방향의 스크롤 뷰가 있으면 기존 누름을 취소한다. 안쪽 뷰에서 다 쓰지 못한 이동 거리는 같은 축의 부모에게 넘긴다. 빠르게 놓으면 UI 스레드가 표시 시각에 맞춰 감속한다. 새 입력이나 포커스 이탈로 관성을 중단할 수 있다. 휠·트랙패드에는 macOS가 보낸 이동량만 사용한다. Bun 워커가 바쁘면 같은 뷰의 연속 이동을 마지막 위치로 합치되 드래그와 관성의 시작·종료 이벤트는 따로 보낸다. JS 콜백은 워커가 다시 실행될 때 전달된다.
+
+`animation.cpp`는 Bun 경로에서 RN의 `NativeAnimatedModule`을 설치한다. UI 스레드가 디스플레이 틱마다 RN 애니메이션 그래프를 진행하고 `opacity`, 2D `transform`, 숫자 `backgroundColor`를 장면에 적용한다. 클릭도 이 장면의 좌표로 판정한다. 완료 콜백과 Fabric 레이아웃 갱신은 워커로 돌아가므로 JS가 멈추면 지연된다. JS 드라이버나 Worklets까지 독립 실행하는 것은 아니다.
+
+`layers.cpp`는 자식이 있고 경계에서 잘리는 `View`의 내용이 연속 프레임에서 같으면 Skia 이미지로 보관한다. 루트의 이동과 투명도는 합성 단계에서 적용한다. 자식 변경, 이미지 교체, 배율 변경 시 다시 그리며 스크롤·편집기·스피너를 포함하는 트리는 제외한다. 장면당 최대 128개 후보, 이미지 픽셀 기준 32MiB 한도다.
+
+`compositor.cpp`는 JS 워커와 독립적으로 UI 스레드에서 동작한다. 그리기 전에 장면을 순회해 변환·스크롤·클리핑을 반영한 픽셀 경계를 계산한다. 변경 전후의 경계와 사라진 노드의 옛 경계를 합쳐 다시 그릴 영역을 정한다. 그 영역과 겹치는 하위 트리만 기존 순서대로 그리며, 떨어진 변경 영역 사이의 화면은 보존한다. 소수점 좌표에서 직접 그린 결과와 캐시를 합성한 결과의 가장자리가 달라질 수 있으므로 캐시 생성·무효화 시 해당 레이어 전체를 갱신한다. 창 크기·배율·GPU 컨텍스트가 바뀌거나 영역이 너무 복잡하면 전체를 다시 그린다.
+
+Metal이 매번 같은 drawable을 돌려준다고 가정하지 않는다. 별도 Skia 표면에 이전 화면을 유지하고, 다시 표시할 때는 변경이 없어도 완성된 화면 전체를 drawable에 복사한다. 이 표면의 예상 픽셀 크기가 128MiB를 넘거나 할당에 실패하면 drawable에 직접 전체를 그린다. 부분 그리기는 최종 복사나 그리기 전 장면 순회까지 생략하는 방식은 아니다.
+
+`build`는 `bun build --compile --bytecode`로 실행기와 워커를 내장한다. 이는 RN 앱 JS를 기계어로 AOT 컴파일하는 옵션이 아니다. 앱의 Metro JS와 에셋은 `Contents/Resources`에, 호스트 `.node`와 라이브러리는 `Contents/Frameworks`에 둔다. Bun이 없는 PATH로 독립 실행을 검사했다. 로컬 서명 빌드이며 배포 전 Bun을 포함한 재배포 조건을 확인해야 한다.
+
+### 실험적 Bun AOT
+
+```sh
+bash runtime/portable/setup-aot.sh
+./bin/unikit-engine.mjs build "$APP" --aot
+./bin/unikit-engine.mjs run "$APP"
+./bin/unikit-engine.mjs package "$APP" --aot
+npm run test:macos:aot
+```
+
+설치된 Bun을 교체하지 않고 `.build/bun-aot/`에 Bun `1.5.0+9749a871a`를 내려받아 아카이브 SHA-256과 리비전을 확인한다. `--aot`는 `bun compile`로 초기화 코드와 Metro 앱 진입점을 실행기에 컴파일한다. `Contents/Resources`에 별도 `init.js`, `app.bundle.js`가 없다. Node-API 호스트와 확장을 읽기 위해 `--aot-allow-code-from-disk`를 켜므로 디스크 코드 로딩을 차단하는 구성이 아니다. 동적 정규식, 내장 객체 수정 등에서 컴파일러 경고나 호환성 문제가 생길 수 있다. 실패 시 바이트코드로 자동 전환하지 않는다.
+
+`--update-key`를 같이 쓰면 검증한 OTA 번들을 내장 앱 대신 JS로 실행한다. 업데이트를 네이티브 코드로 다시 컴파일하거나 실행 파일을 수정하지 않는다. Apple Silicon에서 HelloWorld와 RiderApp을 실행하고, 별도 테스트 앱에서 모듈 로딩·애니메이션 완료·서명 업데이트·복구를 확인했다.
+
+### 모듈 로딩
+
+```sh
+./bin/unikit-engine.mjs dev "$APP" --module ./probe.node --module my-adapter
+./bin/unikit-engine.mjs build "$APP" --module ./probe.node
+```
+
+`--module`은 앱 루트에서 해석한다. Bun 워커가 RN 초기화 전에 `NativeModules`와 `TurboModuleRegistry`에서 조회할 객체를 등록한다. `dev`에서는 `.node`의 exports 또는 JS·TS 어댑터의 default export에 `{모듈명: 구현 객체}`를 사용한다. 내장 모듈과의 충돌 및 중복 이름은 오류다. `build`와 `package`는 대상 CPU용 Node-API `.node`만 복사해 서명한다. [테스트 모듈](../test/macos/probe.c)은 `NativeProbe.pid()`를 노출한다. Android Kotlin·Java나 iOS 전용 모듈을 자동 변환하지 않는다. 앱과 같은 권한으로 실행하므로 신뢰하는 모듈만 사용한다.
+
+### 서명한 JS 교체
+
+```sh
+./bin/unikit-engine.mjs build "$APP" --id dev.example.notes --update-key /path/to/public.pem
+./bin/unikit-engine.mjs run "$APP" --update /path/to/update.json
+./bin/unikit-engine.mjs run "$APP" --update https://example.org/update.json
+```
+
+Ed25519 공개키(PEM SPKI)를 빌드할 때 지정한 경우에만 사용한다. 마지막 두 명령은 대안이다. 같은 버전을 두 번 적용하지 않는다. 배포자가 `.app/Contents/Resources/unikit.json`의 `runtime`과 증가하는 양의 정수 `version`, 전체 Metro JS 문자열 `bundle`로 `src/updates.mjs`의 `signingData(runtime, version, bundle)`을 만들고 외부에서 서명한다. 전송할 JSON은 `{version, bundle, signature}`이며 `signature`는 Base64다. 개인키는 앱에 넣지 않는다. [통합 검사](../test/macos/bun.mjs)에 생성 예가 있다.
+
+CLI는 명시한 로컬 파일 또는 HTTPS에서만 패치를 읽는다(최대 32MiB, 리디렉션 금지). CLI와 실행기가 각각 빌드 호환성과 서명을 검사한다. `~/Library/Application Support/<번들 ID>/updates/<runtime>/`에서 시험할 번들을 한 번만 선택하고 정상 종료하면 확정한다. 시험 중 실행 오류나 강제 종료가 발생하면 **다음 실행**에 직전 확정본 또는 내장 번들을 사용한다. SQLite 값은 되돌리지 않는다. 서명된 JS도 앱 권한으로 실행된다. 다운로드는 CLI에서 수동으로 시작하며 자동 배포 서버나 모바일 OTA는 구현하지 않았다.
+
+## 앱 프로젝트에서 설치와 빌드 (기존 JSC 패키지)
+
+공개 npm 레지스트리에 배포하지 않았다. 아래 `.tgz`를 준비한 뒤 RN 앱 폴더에서 실행한다. 설치 스크립트나 C++ 컴파일은 필요 없다.
+
+```sh
+npm install -D /absolute/path/to/unikit-bridge-engine-0.1.0-alpha.0.tgz
+npx unikit-engine doctor
+npx unikit-engine dev
+npx unikit-engine build
+npx unikit-engine run
+npx unikit-engine package
+```
+
+- `dev`는 임시 Metro 번들을 실행한다. 창을 닫은 뒤 다음 명령을 실행한다.
+- `build`는 `dist/<앱 이름>.app`을 만들고 `run`은 마지막 빌드의 서명을 확인한 뒤 실행한다. JS를 변경했다면 다시 빌드한다.
+- `package`는 앱을 다시 빌드하고 `dist/<앱 이름>.dmg`와 `.dmg.sha256`을 만든다. DMG에서 앱을 응용 프로그램 폴더로 복사한다. 실행할 때는 Node.js, Bun, Homebrew와 개발용 저장소가 필요 없다.
+- `build`, `run`, `package`는 `--output DIR`로 출력 폴더를 바꿀 수 있다. `build`와 `package`는 `--id dev.example.notes`처럼 번들 ID를 지정할 수 있다. 기본 ID는 앱 등록명으로 정한다. 기존 `.app`의 서명과 앱 이름을 검사하고 기존 DMG는 체크섬과 맞을 때만 교체한다.
+
+빌더는 로컬 실행용 ad hoc 서명을 사용한다. 이 서명과 SHA-256은 배포자 인증이 아니다. Apple Developer ID 서명·공증과 다른 Mac의 Gatekeeper 검증은 하지 않았다. 외부 배포 전 [라이선스와 재배포 조건](third-party.md)을 확인한다.
+
+## 런타임 패키지 만들기
+
+패키지 제작자만 Xcode, Bun과 Homebrew 네이티브 의존성이 필요하다. 저장소 루트에서 실행한다.
+
+```sh
+brew install cmake folly glog fmt
+npm run pack:macos
+npm run test:macos:install -- /absolute/path/to/HelloWorld
+```
+
+`pack:macos`는 `build-macos.sh`로 호스트를 컴파일하고 `.build/macos/`에 현재 CPU용 npm `.tgz`를 만든다. `src/mac-runtime.mjs`가 시스템 외 동적 라이브러리를 재귀적으로 수집하고 로드 경로를 `@executable_path`와 `@loader_path` 기준으로 바꿔 서명한다. 설치 검사는 HelloWorld 복사본에 의존성과 `.tgz`를 설치해 `dev`, `build`, `run`, 빌드 실패 후 이전 결과 보존과 `package`를 확인한다. DMG를 읽기 전용으로 연결하고 `~/Applications` 아래 임시 폴더에 복사한 뒤 연결을 해제한다. 원래 프로젝트 경로를 바꾼 뒤 Launch Services로 설치된 앱을 열어 해당 프로세스의 창이 표시되는지 확인하고 종료한다. 검사 후 임시 설치본을 지운다.
+
+앱에 React 19.3.0, RN 0.89.1, Metro 0.88.2와 `@react-native/metro-config` 0.89.1을 설치한다. 등록명은 `app.json`의 `name`, 진입점은 `package.json`의 `main` 또는 `index`다. `--app NAME`과 `--entry FILE`로 바꿀 수 있다. 앱의 Metro·Babel 설정과 코드는 사용자 권한으로 실행하므로 신뢰하는 프로젝트만 연다.
+
+`build-macos.sh`는 `.build/portable-js`에 잠긴 JS 패키지를 설치한다. `.build/skia`에는 [rust-skia 0.159.0 사전 빌드](https://github.com/rust-skia/skia-binaries/releases/tag/0.159.0), [m159.1 헤더](https://github.com/rust-skia/skia/tree/m159.1), fast_float 8.0.0을 받고 압축 파일의 SHA-256을 검사한다. 배포 전 Skia와 포함된 ICU·HarfBuzz 등 의존성의 재배포 조건을 별도로 확인한다. Linux `bootstrap`과 Rust 카운터 빌드는 필요 없다.
+
+`src/macos.mjs`는 앱 자체 Metro 설정으로 `ios` 프로덕션 번들을 만든다. 한 번만 번들링하므로 Watchman 대신 직접 파일을 탐색한다. `.app`은 `Contents/Resources`에 초기화 스크립트, 앱 번들과 에셋을 담고 `Contents/Frameworks`에 동적 라이브러리를 둔다. `.build/portable/rn-host`는 시스템 JSC에 RN의 `UIManagerBinding`과 `RuntimeScheduler`를 설치한다. `runtime/fabric.cpp`의 마운트 배치를 `runtime/portable/scene.cpp`에서 소비하고, AppKit 창의 `CAMetalLayer`에 Skia로 그린다. 창을 닫으면 표면을 해제하고 `dev`는 임시 번들을 지운다.
+
+`View`, 중첩 `Text`, `Pressable`, 기본 `ScrollView`와 `onScroll`, 크기 변경, 타이머와 `requestAnimationFrame`을 지원한다. `react-native-safe-area-context`에는 창 콘텐츠 기준으로 0인 여백을 전달한다. JSC 패키지는 외부 모듈 로딩과 일반 `fetch`를 제공하지 않는다. Bun은 RN 번들 로드 후 Bun의 `fetch`를 복원한다. 두 경로 모두 RN `XMLHttpRequest`, Worklets, Fast Refresh와 Linux용 AOT는 지원하지 않는다. `doctor`는 프로젝트 버전과 호스트 경로만 확인한다.
+
+## 이미지와 텍스트 입력
+
+`Image`는 Metro가 반환한 `require('./photo.png')` 등의 에셋을 임시 번들 옆에 복사한다. `file:///assets/`는 이 폴더 안에서만 해석하며 외부 파일과 심볼릭 링크는 열지 않는다. Base64 `data:image/…` URI도 받는다. ImageIO로 단일 프레임 PNG·JPEG·GIF·WebP를 디코드하고 Skia로 그린다. 파일이나 데이터 URI는 16MiB, 가로·세로는 각각 4,096픽셀까지다. `Image.getSize`, `onLoad`, `onError`, `cover`·`contain`·`stretch`·`center`를 처리한다.
+
+`Image`와 `Image.getSize`는 HTTPS GET으로 원격 이미지도 읽는다. `NSURLSession`이 시스템 인증서 검증을 사용하며 응답 상태 200, MIME과 이미지 형식 일치, 본문 16MiB 이하와 같은 픽셀 제한을 적용한다. 리디렉션, 쿠키, 인증, 사용자 지정 헤더와 본문은 지원하지 않는다. HTTP는 기본 차단한다. 테스트할 때만 `UNIKIT_DESKTOP_IMAGE_LOOPBACK_PORT`에 포트 번호를 지정하면 해당 포트의 `127.0.0.1`과 `[::1]`을 허용한다.
+
+동시에 최대 4개 URL을 처리하고 전송 제한 시간은 15초다. 같은 URL의 화면 요청과 크기 조회는 전송을 공유하고, 화면에 남아 있는 이미지의 디코드 결과를 재사용한다. 마지막 사용자가 사라지면 전송을 취소한다. 네트워크와 디코드는 백그라운드에서 처리하고 Fabric 이벤트와 크기 조회 결과는 호스트 스레드에서 전달한다.
+
+`TextInput`은 평소에는 Skia로 그리고 포커스를 받으면 AppKit 편집기를 사용한다. 선택 범위는 UTF-16 기준이다. 편집 내용과 이벤트 번호를 Fabric으로 전달하고 현재 번호와 일치하는 `setTextAndSelection` 명령을 반영한다. `onChangeText`, `onSubmitEditing`, 포커스 해제와 제어 입력을 검사했다. AppKit이 조합 중인 텍스트(`markedText`)는 React 값이나 선택 범위로 덮어쓰지 않는다. 조합이 끝나거나 제출·포커스 해제 시 마지막 변경을 반영한다. 입력기가 조합 도중 확정한 변경은 일반 `onChangeText`로 전달한다. 물리 키보드 직접 타이핑과 여러 줄·보안 입력은 별도로 검증하지 않았다.
+
+## 검사
+
+```sh
+node test/macos/fabric.mjs
+node test/macos/apps.mjs /path/to/HelloWorld /path/to/RiderApp
+UNIKIT_TEST_KOREAN=1 node test/macos/apps.mjs /path/to/HelloWorld /path/to/RiderApp
+node test/macos/remote.mjs
+node test/macos/remote.mjs --https
+node test/macos/fabric.mjs --benchmark
+```
+
+첫 검사는 `Nested`를 C++ 호스트에 마운트하고 PNG의 빨강·파랑 픽셀과 크기, 잘못된 경로로 교체 시 오류와 이전 이미지 제거, 대문자 변환을 적용한 제어 입력과 제출, 너비 400→640의 `useWindowDimensions`, 클릭 두 번, 150포인트 스크롤 후 `onScroll`과 새 위치에서의 클릭, 해제를 검사한다. 좌표는 호스트에 직접 주입한다. 텍스트 편집·스크롤·이미지 교체·해제 뒤 부분 갱신한 UI를 워커의 전체 렌더링과 픽셀 단위로 비교한다. 떨어진 두 영역의 이동, 부모 경계 밖 자식, 투명 요소의 겹침, 숨김·삭제와 배율·크기 변경도 비교한다. 연속 스크롤 5,000건, 중첩 드래그, 관성 중단, 태그 재사용, 레이어 이동·배율·색상·해제도 검사한다. 이어서 Bun 워커에서 `Animated.timing`을 시작한 뒤 JS를 850ms 동안 동기 루프로 점유한다. 그 사이 AppKit 뷰에 마우스 이벤트를 직접 전달하고, 애니메이션과 관성 이동 중 표본 Metal 프레임 전체를 별도 표면에 처음부터 그린 결과와 대조한다. 실제 표시 시각, 히트 테스트와 캐시 재사용도 확인한다. JS가 재개되면 터치 취소와 스크롤 단계별 이벤트 순서, 최종 위치, 자식 색상 변경을 검사한다. `npm run test:macos:aot`도 테스트 호스트를 포함한 별도 AOT 앱에서 같은 검사를 실행한다. 물리 마우스나 트랙패드를 직접 조작한 검사는 아니다. CLI가 실패하는 JS 진입점을 실행할 때 충돌 없이 오류를 반환하는지도 검사한다.
+
+두 번째 검사는 [공식 템플릿 0.89.1](https://www.npmjs.com/package/@react-native-community/template/v/0.89.1)의 `template` 폴더와 [RiderApp 5c45395](https://github.com/prateek2302/RiderApp/tree/5c45395f4a88acc22cea1483e3db0575b871d123)에 각각 `npm install --ignore-scripts --no-package-lock`과 `npm ci --ignore-scripts`로 의존성을 설치한 뒤 실행한다. 같은 Metro 번들로 시스템 JSC의 `mac-app-test`와 Bun의 `bun-app-test.node`가 각각 앱을 열고 닫는다. HelloWorld에서 환영 문구와 600×600 PNG 로고의 파란색 픽셀을 확인한다. RiderApp에서 마우스 이벤트를 뷰에 직접 전달하고 AppKit 편집기에 `서울역 🚆`를 넣는다. React 상태 반영과 Return 뒤 포커스 해제, 입력 영역의 Metal 픽셀 변경 및 표시 시각을 확인한다. 두 앱 모두 실행 후 원본 아카이브의 모든 파일과 내용을 대조했고 변경은 없었다.
+
+기본 RiderApp 검사는 조합 문자열 갱신, 확정 시 한 번만 반영되는지와 포커스를 잃을 때 마지막 음절이 남는지도 확인한다. `UNIKIT_TEST_KOREAN=1` 검사는 먼저 macOS 입력 소스에서 **한국어 두벌식**을 선택해야 한다. 검사 창이 활성화되면 앱 내부 이벤트 큐에 `gksrmf`, Backspace, `f`, Return 키를 넣는다. 시스템 입력기가 `ㅎ → 하 → 한 → 한ㄱ → 한그 → 한글 → 한그 → 한글`을 만드는지, 최종 제어 값과 편집 종료 후 Metal 표시가 일치하는지 확인한다. 다른 앱에는 키 이벤트를 보내지 않는다.
+
+`remote.mjs`는 [공통 RN 이미지 앱](../test/remote-images/index.js)과 로컬 HTTP 서버를 사용한다. 기본 차단, 명시적으로 허용한 포트에서 PNG·GIF의 픽셀과 이벤트 순서, MIME 불일치·초과 크기·리디렉션 거부, 중복 요청 병합, 소스 교체·삭제와 종료 시 연결 해제를 검사한다. `--https`는 인터넷 연결이 필요하다. [GitHub의 React PNG](https://raw.githubusercontent.com/github/explore/main/topics/react/react.png)를 직접 내려받아 288×288 크기, 로드 이벤트와 Metal 중앙 픽셀을 확인한다. 외부 파일이 바뀌면 기대값도 달라질 수 있다.
+
+마지막 성능 검사는 시스템 JSC 경로에서 800×600포인트 창을 5번 연다. Bun 워커의 측정값이 아니다. `Motion`은 텍스트가 있는 100개 셀 위에서 `requestAnimationFrame`으로 React 상태를 갱신해 사각형을 이동한다. 화면이 가려지지 않도록 한다. GPU에서 읽은 초기 두 화면의 픽셀 변화와 제출 결과를 확인한다. 회당 331개 drawable의 `presentedTime`에서 0과 중복을 따로 세고, 유효한 첫 30개 간격을 제외한다. FPS는 남은 표시 간격 수를 경과 시간으로 나눈 값이다. 콜백 횟수나 GPU 실행 시간은 아니다.
+
+M1 Max 내장 화면(최대 120Hz, 2배율)에서 5회 측정값은 119.20, 114.61, 116.08, 115.29, 110.31fps였다. 1,655건 중 표시 시각이 없는 19건을 제외했다. 중복은 없었다. 측정한 1,481개 간격 중 64개가 12.5ms를 넘었다. 각 실행의 p50은 8.333ms였지만 120fps를 계속 유지하지는 못했다. 프레임 지연의 원인과 다른 앱의 성능은 확인하지 않았다.

@@ -211,7 +211,7 @@ export function run(p, host, dir = json(join(p.cache, 'latest.json')), scheme) {
   const meta = json(join(dir, 'manifest.json'));
   const aot = join(dir, 'app.aot');
   if (meta.app !== p.app || meta.entry !== p.entry || digest(readFileSync(host)) !== meta.hostHash || digest(readFileSync(aot)) !== meta.aot) {
-    throw new Error('Project, host or AOT mismatch: rebuild with unikit-desktop build');
+    throw new Error('Project, host or AOT mismatch: rebuild with unikit-engine build');
   }
   mkdirSync(p.data, { recursive: true, mode: 0o700 });
   return launchWindows(p, host, scheme, start => start([`--aot-program-file=${aot}`], {
