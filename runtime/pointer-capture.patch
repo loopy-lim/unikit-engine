@@ -1,0 +1,124 @@
+--- a/PointerEventsProcessor.h
++++ b/PointerEventsProcessor.h
+@@ -47,5 +47,5 @@
+ 
+ using PointerIdentifier = int32_t;
+-using CaptureTargetOverrideRegistry = std::unordered_map<PointerIdentifier, std::weak_ptr<const ShadowNode>>;
++using CaptureTargetOverrideRegistry = std::unordered_map<PointerIdentifier, std::shared_ptr<const ShadowNode>>;
+ 
+ using ActivePointerRegistry = std::unordered_map<PointerIdentifier, ActivePointer>;
+@@ -56,4 +56,8 @@
+   static std::shared_ptr<const ShadowNode> getShadowNodeFromEventTarget(jsi::Runtime &runtime, EventTarget *target);
+ 
++  void refreshPointerCapture(const UIManager &uiManager);
++  PointerEventTarget captureCancellation(PointerIdentifier id, const UIManager &uiManager);
++  void forgetPointer(PointerIdentifier id);
++
+   void interceptPointerEvent(
+       const std::shared_ptr<const ShadowNode> &target,
+--- a/PointerEventsProcessor.cpp
++++ b/PointerEventsProcessor.cpp
+@@ -96,6 +96,8 @@
+   PointerEvent retargetedEvent(event);
+ 
+-  // TODO: is dereferencing latestNodeToTarget without null checking safe?
+   auto latestNodeToTarget = uiManager.getNewestCloneOfShadowNode(nodeToTarget);
++  if (!latestNodeToTarget) {
++    return {};
++  }
+ 
+   // Adjust offsetX/Y to be relative to the retargeted node
+@@ -127,13 +129,42 @@
+   }
+ 
+-  std::weak_ptr<const ShadowNode> maybeTarget = pendingPointerItr->second;
+-  if (maybeTarget.expired()) {
+-    // target has expired so it should functionally behave the same as if it
+-    // was removed from the override list.
+-    registry.erase(pointerId);
+-    return nullptr;
+-  }
++  return pendingPointerItr->second;
++}
+ 
+-  return maybeTarget.lock();
++PointerEventTarget PointerEventsProcessor::captureCancellation(
++    PointerIdentifier id, const UIManager& uiManager) {
++  auto pointer = getActivePointer(id);
++  auto target = getCaptureTargetOverride(id, pendingPointerCaptureTargetOverrides_);
++  if (!target) {
++    target = getCaptureTargetOverride(id, activePointerCaptureTargetOverrides_);
++  }
++  if (!pointer || !target) {
++    return {};
++  }
++  auto result = retargetPointerEvent(pointer->event, *target, uiManager);
++  result.event.buttons = 0;
++  result.event.button = 0;
++  result.event.pressure = 0;
++  result.event.timeStamp = HighResTimeStamp::now();
++  return result;
++}
++
++void PointerEventsProcessor::forgetPointer(PointerIdentifier id) {
++  activePointers_.erase(id);
++  pendingPointerCaptureTargetOverrides_.erase(id);
++  activePointerCaptureTargetOverrides_.erase(id);
++}
++
++void PointerEventsProcessor::refreshPointerCapture(const UIManager& uiManager) {
++  for (auto* registry : {&pendingPointerCaptureTargetOverrides_, &activePointerCaptureTargetOverrides_}) {
++    for (auto it = registry->begin(); it != registry->end();) {
++      if (auto node = uiManager.getNewestCloneOfShadowNode(*it->second)) {
++        it->second = std::move(node);
++        ++it;
++      } else {
++        it = registry->erase(it);
++      }
++    }
++  }
+ }
+ 
+@@ -211,5 +242,9 @@
+     const DispatchEvent& eventDispatcher,
+     const UIManager& uiManager) {
+-  // Process all pending pointer capture assignments
++  if (type == "topPointerUp" || type == "topPointerCancel") {
++    if (auto pointer = getActivePointer(event.pointerId)) {
++      pointer->event.buttons = 0;
++    }
++  }
+   processPendingPointerCapture(event, eventDispatcher, uiManager);
+ 
+@@ -225,6 +260,12 @@
+         retargetPointerEvent(pointerEvent, *overrideTarget, uiManager);
+ 
+-    pointerEvent = retargeted.event;
+-    targetNode = retargeted.target;
++    if (retargeted.target) {
++      pointerEvent = retargeted.event;
++      targetNode = retargeted.target;
++    } else {
++      pendingPointerCaptureTargetOverrides_.erase(pointerEvent.pointerId);
++      activePointerCaptureTargetOverrides_.erase(pointerEvent.pointerId);
++      overrideTarget.reset();
++    }
+   }
+ 
+@@ -397,5 +438,5 @@
+     auto retargeted = retargetPointerEvent(event, *activeOverride, uiManager);
+ 
+-    if (shouldEmitPointerEvent(
++    if (retargeted.target && shouldEmitPointerEvent(
+             *retargeted.target, "topLostPointerCapture", uiManager)) {
+       eventDispatcher(
+@@ -409,5 +450,8 @@
+   if (hasPendingOverride && activeOverrideTag != pendingOverrideTag) {
+     auto retargeted = retargetPointerEvent(event, *pendingOverride, uiManager);
+-    if (shouldEmitPointerEvent(
++    if (!retargeted.target) {
++      pendingPointerCaptureTargetOverrides_.erase(event.pointerId);
++      hasPendingOverride = false;
++    } else if (shouldEmitPointerEvent(
+             *retargeted.target, "topGotPointerCapture", uiManager)) {
+       eventDispatcher(

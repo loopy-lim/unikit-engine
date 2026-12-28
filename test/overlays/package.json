@@ -1,0 +1,17 @@
+{
+  "name": "unikit-desktop-overlays-fixture",
+  "private": true,
+  "dependencies": {
+    "react": "19.3.0",
+    "react-native": "0.89.1",
+    "react-native-context-menu-view": "1.21.0",
+    "react-native-reanimated": "4.8.1",
+    "react-native-worklets": "0.14.1"
+  },
+  "devDependencies": {
+    "@babel/core": "7.29.0",
+    "@react-native/babel-preset": "0.89.1",
+    "@react-native/metro-config": "0.89.1",
+    "metro": "0.88.2"
+  }
+}

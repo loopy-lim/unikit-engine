@@ -1,0 +1,141 @@
+--- a/src/platform/wayland.rs
++++ b/src/platform/wayland.rs
+@@ -81,6 +81,8 @@
+ pub trait WindowExtWayland {
+     /// Returns `xdg_toplevel` of the window or [`None`] if the window is X11 window.
+     fn xdg_toplevel(&self) -> Option<NonNull<c_void>>;
++
++    fn request_key_menu(&self, event: &crate::event::KeyEvent) -> bool;
+ }
+ 
+ impl WindowExtWayland for Window {
+@@ -92,6 +94,14 @@
+             crate::platform_impl::Window::X(_) => None,
+             #[cfg(wayland_platform)]
+             crate::platform_impl::Window::Wayland(window) => window.xdg_toplevel(),
++        }
++    }
++
++    fn request_key_menu(&self, event: &crate::event::KeyEvent) -> bool {
++        match &self.window {
++            #[cfg(x11_platform)]
++            crate::platform_impl::Window::X(_) => false,
++            crate::platform_impl::Window::Wayland(window) => window.request_key_menu(event),
+         }
+     }
+ }
+--- a/src/platform_impl/linux/mod.rs
++++ b/src/platform_impl/linux/mod.rs
+@@ -635,6 +635,8 @@
+ pub struct KeyEventExtra {
+     pub text_with_all_modifiers: Option<SmolStr>,
+     pub key_without_modifiers: Key,
++    #[cfg(wayland_platform)]
++    pub menu_key: Option<Box<(WindowId, wayland_client::protocol::wl_seat::WlSeat, u32)>>,
+ }
+ 
+ #[derive(Clone, Debug, Eq, Hash, PartialEq)]
+--- a/src/platform_impl/linux/common/xkb/mod.rs
++++ b/src/platform_impl/linux/common/xkb/mod.rs
+@@ -199,7 +199,12 @@
+         let (key_without_modifiers, _) = event.key_without_modifiers();
+         let text_with_all_modifiers = event.text_with_all_modifiers();
+ 
+-        let platform_specific = KeyEventExtra { text_with_all_modifiers, key_without_modifiers };
++        let platform_specific = KeyEventExtra {
++            text_with_all_modifiers,
++            key_without_modifiers,
++            #[cfg(wayland_platform)]
++            menu_key: None,
++        };
+ 
+         KeyEvent { physical_key, logical_key, text, location, state, repeat, platform_specific }
+     }
+--- a/src/platform_impl/linux/wayland/seat/keyboard/mod.rs
++++ b/src/platform_impl/linux/wayland/seat/keyboard/mod.rs
+@@ -131,7 +131,7 @@
+                     state.events_sink.push_window_event(WindowEvent::Focused(false), window_id);
+                 }
+             },
+-            WlKeyboardEvent::Key { key, state: WEnum::Value(WlKeyState::Pressed), .. } => {
++            WlKeyboardEvent::Key { serial, key, state: WEnum::Value(WlKeyState::Pressed), .. } => {
+                 let key = key + 8;
+ 
+                 key_input(
+@@ -141,6 +141,7 @@
+                     key,
+                     ElementState::Pressed,
+                     false,
++                    (seat_state.modifiers == ModifiersState::ALT).then_some(serial),
+                 );
+ 
+                 let delay = match keyboard_state.repeat_info {
+@@ -193,6 +194,7 @@
+                             repeat_keycode,
+                             ElementState::Pressed,
+                             true,
++                            None,
+                         );
+ 
+                         // NOTE: the gap could change dynamically while repeat is going.
+@@ -213,6 +215,7 @@
+                     key,
+                     ElementState::Released,
+                     false,
++                    None,
+                 );
+ 
+                 if keyboard_state.repeat_info != RepeatInfo::Disable
+@@ -365,6 +368,7 @@
+     keycode: u32,
+     state: ElementState,
+     repeat: bool,
++    alt_serial: Option<u32>,
+ ) {
+     let window_id = match *data.window_id.lock().unwrap() {
+         Some(window_id) => window_id,
+@@ -373,7 +377,10 @@
+ 
+     let device_id = crate::event::DeviceId(crate::platform_impl::DeviceId::Wayland(DeviceId));
+     if let Some(mut key_context) = keyboard_state.xkb_context.key_context() {
+-        let event = key_context.process_key_event(keycode, state, repeat);
++        let mut event = key_context.process_key_event(keycode, state, repeat);
++        if let Some(serial) = alt_serial.filter(|_| event.logical_key == crate::keyboard::NamedKey::Space) {
++            event.platform_specific.menu_key = Some(Box::new((window_id, data.seat.clone(), serial)));
++        }
+         let event = WindowEvent::KeyboardInput { device_id, event, is_synthetic: false };
+         event_sink.push_window_event(event, window_id);
+     }
+--- a/src/platform_impl/linux/wayland/window/mod.rs
++++ b/src/platform_impl/linux/wayland/window/mod.rs
+@@ -232,6 +232,13 @@
+         })
+     }
+ 
++    pub(crate) fn request_key_menu(&self, event: &crate::event::KeyEvent) -> bool {
++        let Some((window_id, seat, serial)) = event.platform_specific.menu_key.as_deref() else {
++            return false;
++        };
++        *window_id == self.window_id && self.window_state.lock().unwrap().request_key_menu(seat, *serial)
++    }
++
+     pub(crate) fn xdg_toplevel(&self) -> Option<NonNull<c_void>> {
+         NonNull::new(self.window.xdg_toplevel().id().as_ptr().cast())
+     }
+--- a/src/platform_impl/linux/wayland/window/state.rs
++++ b/src/platform_impl/linux/wayland/window/state.rs
+@@ -931,6 +931,14 @@
+         Ok(())
+     }
+ 
++    pub fn request_key_menu(&self, seat: &WlSeat, serial: u32) -> bool {
++        if !seat.is_alive() || !self.seat_focus.contains(&seat.id()) {
++            return false;
++        }
++        self.window.show_window_menu(seat, serial, (0, 0));
++        true
++    }
++
+     pub fn show_window_menu(&self, position: LogicalPosition<u32>) {
+         // TODO(kchibisov) handle touch serials.
+         self.apply_on_pointer(|_, data| {

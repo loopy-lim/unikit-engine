@@ -1,0 +1,27 @@
+name: Native ABI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  abi:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Install the pinned compiler and LLVM tools
+        working-directory: runtime
+        run: rustup toolchain install --profile minimal --component llvm-tools-preview --no-self-update
+      - name: Run C, C++ and Rust wire checks
+        run: python -B test/abi/check.py --native

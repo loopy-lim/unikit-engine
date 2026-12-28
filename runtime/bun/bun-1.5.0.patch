@@ -1,0 +1,65 @@
+--- a/src/runtime/bin_entry/mod.rs
++++ b/src/runtime/bin_entry/mod.rs
+@@ -141,2 +141,2 @@
+-#[unsafe(no_mangle)]
++#[unsafe(export_name = "unikit_bun_main")]
+ pub(crate) unsafe extern "C" fn main(argc: c_int, argv: *const CStrRef<'static>) -> c_int {
+--- a/src/runtime/cli/mod.rs
++++ b/src/runtime/cli/mod.rs
+@@ -349,2 +349,4 @@
+ pub(crate) mod cli {
++    pub(crate) static EMBED_RESULT: std::sync::atomic::AtomicI32 =
++        std::sync::atomic::AtomicI32::new(0);
+     use super::*;
+@@ -364,1 +366,1 @@
+-    pub(crate) fn start() -> ! {
++    pub(crate) fn start() -> i32 {
+@@ -377,4 +379,4 @@
+-        bun_ast::Log::init().with_static(dispatch)
++        dispatch(Box::leak(Box::new(bun_ast::Log::init())))
+     }
+ 
+-    fn dispatch(log: &'static bun_ast::Log) -> ! {
++    fn dispatch(log: &'static bun_ast::Log) -> i32 {
+@@ -393,3 +395,4 @@
+-        Global::exit(0)
++        bun_core::output::flush();
++        EMBED_RESULT.load(std::sync::atomic::Ordering::Relaxed)
+     }
+ }
+--- a/src/runtime/cli/run_command.rs
++++ b/src/runtime/cli/run_command.rs
+@@ -1221,6 +1221,33 @@
+         Self::do_preconnect(&ctx.runtime_options.preconnect);
+ 
++        if runs_compiled_code {
++            unsafe extern "C" {
++                fn unikit_jsi_attach(ctx: *mut std::ffi::c_void) -> i32;
++                safe fn unikit_jsi_detach() -> i32;
++            }
++            let global = vm.global();
++            let _lock = global.vm().get_api_lock();
++            if unsafe { unikit_jsi_attach(std::ptr::from_ref(global).cast_mut().cast()) } != 0 {
++                crate::cli::Cli::EMBED_RESULT.store(70, Ordering::Relaxed);
++                return Ok(());
++            }
++            let loaded = vm.load_entry_point(Some(entry));
++            vm.tick();
++            let ok = match loaded {
++                Ok(p) if p.status() == PromiseStatus::Fulfilled => true,
++                Ok(p) if p.status() == PromiseStatus::Rejected => {
++                    report_rejected_entry_point(vm, global, p);
++                    false
++                }
++                _ => false,
++            };
++            if unikit_jsi_detach() != 0 || !ok {
++                crate::cli::Cli::EMBED_RESULT.store(71, Ordering::Relaxed);
++            }
++            return Ok(());
++        }
++
+         Run {
+             ctx,
+             vm,
+             entry_path: Some(entry),

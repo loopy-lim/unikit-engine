@@ -1,0 +1,16 @@
+{
+  "name": "@unikit-bridge/desktop",
+  "version": "0.1.0-alpha.0",
+  "private": true,
+  "type": "module",
+  "bin": { "unikit-desktop": "bin/unikit-desktop.mjs" },
+  "engines": { "node": "^22.13.0 || ^24.3.0 || >=26.0.0" },
+  "scripts": {
+    "desktop": "node bin/unikit-desktop.mjs dev",
+    "bootstrap": "bash runtime/bootstrap.sh",
+    "runtime:build": "bash runtime/build.sh",
+    "runtime:test": "bash runtime/test.sh",
+    "test": "node --test test/*.test.mjs",
+    "test:linux": "bash test/linux.sh"
+  }
+}

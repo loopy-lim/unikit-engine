@@ -1,0 +1,29 @@
+--- a/src/runtime/cli/run_command.rs
++++ b/src/runtime/cli/run_command.rs
+@@ -1225,6 +1225,8 @@
+-                fn unikit_jsi_attach(ctx: *mut std::ffi::c_void) -> i32;
++                fn unikit_jsi_attach(ctx: *mut std::ffi::c_void, event_loop: *const std::ffi::c_void) -> i32;
++                safe fn unikit_jsi_pump() -> i32;
+                 safe fn unikit_jsi_detach() -> i32;
+             }
+             let global = vm.global();
+             let _lock = global.vm().get_api_lock();
+-            if unsafe { unikit_jsi_attach(std::ptr::from_ref(global).cast_mut().cast()) } != 0 {
++            let event_loop = std::ptr::from_ref(vm.uws_loop()).cast();
++            if unsafe { unikit_jsi_attach(std::ptr::from_ref(global).cast_mut().cast(), event_loop) } != 0 {
+@@ -1243,3 +1245,14 @@
+             };
+-            if unikit_jsi_detach() != 0 || !ok {
++            let mut finished = false;
++            if ok {
++                loop {
++                    match unikit_jsi_pump() {
++                        0 => vm.event_loop().auto_tick_asleep(),
++                        1 => { finished = true; break; }
++                        _ => break,
++                    }
++                    vm.tick();
++                }
++            }
++            if unikit_jsi_detach() != 0 || !finished {
+                 crate::cli::Cli::EMBED_RESULT.store(71, Ordering::Relaxed);

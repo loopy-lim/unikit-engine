@@ -1,0 +1,40 @@
+--- a/src/runtime/cli/run_command.rs
++++ b/src/runtime/cli/run_command.rs
+@@ -1097,4 +1097,8 @@
+         vm.hot_reload.set(ctx.debug.hot_reload);
+ 
++        if let Some(file) = run_entry && std::env::var_os("FB_METRO_ENTRY").is_some() {
++            return Self::run_embedded(vm, file);
++        }
++
+         Run {
+             ctx,
+@@ -1223,2 +1227,15 @@
+         if runs_compiled_code {
++            return Self::run_embedded(vm, entry);
++        }
++        Run {
++            ctx,
++            vm,
++            entry_path: Some(entry),
++            unchecked: None,
++        }
++        .start()
++    }
++
++    fn run_embedded(vm: &VirtualMachine, entry: &[u8]) -> crate::Result<()> {
++        {
+             unsafe extern "C" {
+@@ -1260,12 +1277,4 @@
+             return Ok(());
+         }
+-
+-        Run {
+-            ctx,
+-            vm,
+-            entry_path: Some(entry),
+-            unchecked: None,
+-        }
+-        .start()
+     }
+ }
