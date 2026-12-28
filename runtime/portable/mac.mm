@@ -100,6 +100,7 @@ std::string storagePath() {
   catch (const std::exception &e) { [self fail:e.what()]; }
 }
 - (id<MTLCommandQueue>)renderQueue { return queue; }
+- (size_t)glyphCacheBytes { return 1u << 20; }
 - (BOOL)canSuspend { return !benchmark && !composing && !host->moving(); }
 - (void)start {
   for (NSNotificationName name in @[NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification,
@@ -121,7 +122,7 @@ std::string storagePath() {
   backend.fDevice.retain((__bridge const void *)metal.device);
   backend.fQueue.retain((__bridge const void *)[self renderQueue]);
   GrContextOptions options;
-  options.fGlyphCacheTextureMaximumBytes = 1u << 20;
+  options.fGlyphCacheTextureMaximumBytes = [self glyphCacheBytes];
   context = GrDirectContexts::MakeMetal(backend, options);
   if (!context) throw std::runtime_error("Skia Metal unavailable");
   self.layer = metal;

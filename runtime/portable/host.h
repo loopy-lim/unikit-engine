@@ -15,6 +15,7 @@ class SkCanvas;
 class SkMatrix;
 class Compositor;
 namespace facebook::jsi { class Runtime; }
+namespace facebook::react { class CallInvoker; }
 namespace skia::textlayout { class Paragraph; }
 struct RemoteImage {
   struct Transfer;
@@ -124,9 +125,10 @@ struct Host final : WindowHost {
   std::unique_ptr<Runtime> runtime;
   Host(const char *init, const char *bundle, const char *app, float width, float height, float scale,
        std::string storage = {}, const char *state = "active");
+  using Install = std::function<void()>(*)(facebook::jsi::Runtime &, std::shared_ptr<facebook::react::CallInvoker>);
   Host(std::unique_ptr<facebook::jsi::Runtime> engine, const char *init, const char *bundle, const char *app,
        float width, float height, float scale, std::string storage, const char *state,
-       std::optional<std::string> source = {}, std::function<void()> frame = {}, std::function<void()> work = {});
+       std::optional<std::string> source = {}, std::function<void()> frame = {}, std::function<void()> work = {}, Install install = nullptr);
   void appState(const char *state) override;
   void openURL(const std::string &url) override;
   ~Host() override;

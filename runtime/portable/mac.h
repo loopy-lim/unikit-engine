@@ -28,11 +28,15 @@
 }
 - (id<MTLCommandQueue>)renderQueue;
 - (BOOL)canSuspend;
+- (size_t)glyphCacheBytes;
 - (void)start;
 - (void)finish;
 - (void)fail:(const char *)message;
 - (void)frame:(CADisplayLink *)sender;
 - (void)paint:(SkSurface *)surface drawable:(id<CAMetalDrawable>)drawable;
+@end
+
+@interface HermesView : DesktopView
 @end
 
 @interface DesktopView (TextInput)

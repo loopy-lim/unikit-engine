@@ -5,9 +5,11 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {project} from '../../src/project.mjs';
 import {metroConfig} from '../../src/runtime.mjs';
+import {compileHermes} from '../../src/macos.mjs';
 
 if (process.platform !== 'darwin') throw new Error('Requires macOS');
-const bunBenchmark = process.argv[2] === '--benchmark-bun';
+const hermesBenchmark = process.argv[2] === '--benchmark-hermes';
+const bunBenchmark = hermesBenchmark || process.argv[2] === '--benchmark-bun';
 const benchmark = bunBenchmark || process.argv[2] === '--benchmark';
 const root = mkdtempSync(join(tmpdir(), 'unikit-fabric-'));
 try {
@@ -27,13 +29,19 @@ try {
   const args = [resolve('runtime/portable/init.js'), out];
   const options = {cwd: root, stdio: 'inherit', timeout: 20000};
   if (bunBenchmark) {
-    const modes = process.argv[3] ? ['baseline', 'full', 'partial'] : ['full', 'partial'];
+    const bytecode = hermesBenchmark && compileHermes(root, out);
+    const modes = hermesBenchmark ? ['partial', 'hermes'] : process.argv[3] ? ['baseline', 'full', 'partial'] : ['full', 'partial'];
     for (let i = 0; i < 5; ++i) {
       for (const mode of modes) {
+        console.log(`round=${i + 1} variant=${mode}`);
+        if (mode === 'hermes') {
+          execFileSync(resolve('.build/portable/hermes-app-test'), [...bytecode, p.app], {...options,
+            env: {...process.env, UNIKIT_TEST_RENDER: 'full'}});
+          continue;
+        }
         const baseline = mode === 'baseline';
         const runner = resolve(baseline ? process.argv[3] : 'runtime/portable', 'bun.mjs');
         const addon = resolve(baseline ? process.argv[3] : '.build/portable', 'bun-app-test.node');
-        console.log(`round=${i + 1} variant=${mode}`);
         const init = baseline && existsSync(resolve(process.argv[3], 'init.js')) ? resolve(process.argv[3], 'init.js') : args[0];
         execFileSync('bun', [runner, addon, init, out, p.app], {...options,
           env: {...process.env, UNIKIT_TEST_RENDER: baseline ? 'partial' : mode}});

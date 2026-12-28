@@ -1,4 +1,4 @@
-#include "portable/mac.h"
+#include "view.h"
 #include <include/core/SkBitmap.h>
 #include <include/core/SkCanvas.h>
 #include <algorithm>
@@ -27,7 +27,7 @@
 }
 @end
 
-@interface MotionCheck : DesktopView {
+@interface MotionCheck : TestView {
   RenderProbe *probe;
   bool partial;
   int movingTag, moves, ticks, damaged, skipped;
@@ -83,8 +83,12 @@
     scene.paint(*output->getCanvas());
   };
   paintStart = CACurrentMediaTime();
+#ifdef UNIKIT_HERMES_CHECK
+  [super paint:surface drawable:drawable];
+#else
   if (partial) [super paint:surface drawable:drawable];
   else full(surface);
+#endif
   if (submitted >= 31) {
     paint.push_back((CACurrentMediaTime() - paintStart) * 1000);
     const auto &damage = compositor.lastDamage();

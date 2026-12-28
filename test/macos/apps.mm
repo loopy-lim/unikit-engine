@@ -1,4 +1,4 @@
-#include "portable/mac.h"
+#include "view.h"
 #include <include/core/SkBitmap.h>
 #include <include/core/SkSurface.h>
 #include <stdexcept>
@@ -7,7 +7,7 @@ static void require(bool ok, const char *message) {
   if (!ok) throw std::runtime_error(message);
 }
 
-@interface AppCheck : DesktopView {
+@interface AppCheck : TestView {
   double started;
   int stage, keyIndex;
   bool korean;

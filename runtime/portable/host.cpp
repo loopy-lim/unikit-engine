@@ -1,4 +1,5 @@
 #include "host.h"
+#include <jsi/jsilib.h>
 #include "animation.h"
 #include <mutex>
 #include "mount.h"
@@ -59,6 +60,10 @@ uint64_t now() {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 void load(jsi::Runtime &rt, const char *path) {
+  if (std::string_view(path).ends_with(".hbc")) {
+    rt.evaluateJavaScript(std::make_shared<jsi::FileBuffer>(path), path);
+    return;
+  }
   std::ifstream input(path, std::ios::binary);
   if (!input) throw std::runtime_error(path);
   std::string source{std::istreambuf_iterator<char>(input), {}};
@@ -87,6 +92,7 @@ struct Host::Runtime {
     jsi::Function resolve;
   };
   std::vector<SizeQuery> sizes;
+  std::function<void()> uninstall;
 
   Scene &scene;
   Runtime(std::unique_ptr<jsi::Runtime> engine, Scene &scene, std::string storage,
@@ -160,6 +166,7 @@ struct Host::Runtime {
     manager->registerCommitHook(layout);
   }
   ~Runtime() {
+    if (uninstall) uninstall();
     if (scene.animations) stopAnimations(*scene.animations);
     manager->unregisterCommitHook(layout);
     scheduler->setShadowTreeRevisionConsistencyManager(nullptr);
@@ -228,10 +235,11 @@ struct Host::Runtime {
 
 Host::Host(std::unique_ptr<jsi::Runtime> engine, const char *init, const char *bundle, const char *app,
            float w, float h, float scale, std::string storage, const char *state, std::optional<std::string> source,
-           std::function<void()> frame, std::function<void()> work)
+           std::function<void()> frame, std::function<void()> work, Install install)
     : runtime(std::make_unique<Runtime>(std::move(engine), scene, std::move(storage), std::move(frame), std::move(work))) {
   auto &r = *runtime;
   try {
+    if (install) r.uninstall = install(r.rt, r.queue);
     scene.assetRoot = (std::filesystem::canonical(std::filesystem::absolute(bundle).parent_path()) / "assets").string();
     auto global = r.rt.global();
     bool compiled = global.hasProperty(r.rt, "__unikitAotEntry");
@@ -249,7 +257,7 @@ Host::Host(std::unique_ptr<jsi::Runtime> engine, const char *init, const char *b
     r.coordinator = tree->getMountingCoordinator();
     r.manager->startSurface(std::move(tree), app, folly::dynamic::object(), DisplayMode::Visible);
     r.drain();
-  } catch (const jsi::JSError &error) {
+  } catch (const std::exception &error) {
     throw std::runtime_error(error.what());
   }
 }

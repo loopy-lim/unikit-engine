@@ -3,10 +3,11 @@ import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {project} from '../../src/project.mjs';
-import {bundleMacApp} from '../../src/macos.mjs';
+import {bundleMacApp, compileHermes} from '../../src/macos.mjs';
 
-if (process.platform !== 'darwin' || process.argv.length !== 4) {
-  throw new Error('Usage on macOS: node test/macos/apps.mjs PATH_TO_HELLOWORLD PATH_TO_RIDERAPP');
+const hermes = process.argv[4] === '--hermes';
+if (process.platform !== 'darwin' || process.argv.length !== (hermes ? 5 : 4)) {
+  throw new Error('Usage on macOS: node test/macos/apps.mjs PATH_TO_HELLOWORLD PATH_TO_RIDERAPP [--hermes]');
 }
 const host = resolve('.build/portable/mac-app-test');
 const init = resolve('runtime/portable/init.js');
@@ -20,6 +21,10 @@ for (const [index, name] of ['HelloWorld', 'RiderApp'].entries()) {
   try {
     process.chdir(p.root);
     const out = await bundleMacApp(p, dir);
+    if (hermes) {
+      const runner = join(cwd, '.build/portable/hermes-app-test');
+      execFileSync(runner, [...compileHermes(dir, out), p.app], {stdio: 'inherit', timeout: 20000});
+    }
     execFileSync(host, [init, out, p.app], {stdio: 'inherit', timeout: 20000});
     execFileSync('bun', [bun, addon, init, out, p.app], {stdio: 'inherit', timeout: 20000});
   } finally {

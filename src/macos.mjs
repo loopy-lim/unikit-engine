@@ -17,8 +17,9 @@ export const macEngine = metadata ? 'jsc' : 'bun';
 const portable = fileURLToPath(new URL('../runtime/portable/', import.meta.url));
 
 export function macHost(engine = macEngine) {
-  if (metadata && engine === 'bun') throw new Error('Bun requires a source build of UniKit');
-  const file = engine === 'bun' ? 'unikit_bun.node' : 'rn-host';
+  if (metadata && engine !== 'jsc') throw new Error(`${engine === 'bun' ? 'Bun' : 'Hermes'} requires a source build of UniKit`);
+  const file = {bun: 'unikit_bun.node', jsc: 'rn-host', hermes: 'hermes-host', 'hermes-rustra': 'rustra-host'}[engine];
+  if (typeof file !== 'string') throw new Error(`Unknown macOS engine: ${engine}`);
   const host = metadata ? join(prebuilt, 'MacOS', file) : fileURLToPath(new URL(`../.build/portable/${file}`, import.meta.url));
   if (metadata) {
     const os = execFileSync('/usr/bin/sw_vers', ['-productVersion'], {encoding: 'utf8'}).trim();
@@ -30,6 +31,7 @@ export function macHost(engine = macEngine) {
     accessSync(host, constants.X_OK);
     return host;
   } catch {
+    if (engine.startsWith('hermes')) throw new Error('Missing Hermes host: run bash runtime/portable/setup-hermes.sh');
     throw new Error(metadata ? 'Missing prebuilt macOS host: reinstall @unikit-bridge/engine' :
       'Missing macOS host: run bash runtime/portable/build-macos.sh');
   }
@@ -44,6 +46,18 @@ export async function bundleMacApp(p, dir) {
   return out;
 }
 
+export function compileHermes(dir, source) {
+  const compiler = join(portable, '../../.build/portable-js/node_modules/hermes-compiler/hermesc/osx-bin/hermesc');
+  const version = execFileSync(compiler, ['-version'], {encoding: 'utf8'});
+  if (!version.includes('Hermes release version: 260318099.0.9\n')) throw new Error('Expected Hermes compiler 260318099.0.9');
+  const bytecode = (input, name) => {
+    const out = join(dir, `${name}.hbc`);
+    execFileSync(compiler, ['-O', '-emit-binary', '-out', out, input], {stdio: 'pipe', maxBuffer: 16 * 1024 * 1024});
+    return out;
+  };
+  return [bytecode(init, 'init'), bytecode(source, 'app.bundle')];
+}
+
 export async function macos(p, engine = macEngine, modules = []) {
   const host = macHost(engine);
   if (modules.length && engine !== 'bun') throw new Error('--module requires Bun');
@@ -53,7 +67,8 @@ export async function macos(p, engine = macEngine, modules = []) {
     if (engine === 'bun') {
       await launchWindows(p, 'bun', undefined, start => start([join(portable, 'bun.mjs'), host, init, out, p.app, ...modules]));
     } else {
-      await launchWindows(p, host, undefined, start => start([init, out, p.app]));
+      const args = engine === 'jsc' ? [init, out] : compileHermes(dir, out);
+      await launchWindows(p, host, undefined, start => start([...args, p.app]));
     }
   } finally {
     rmSync(dir, {recursive: true, force: true});
@@ -171,8 +186,11 @@ export async function buildMacApp(p, output = join(p.root, 'dist'), id, packageD
   let keepBackup = false;
   try {
     mkdirSync(resources, {recursive: true});
-    await bundleMacApp(p, resources);
-    copyFileSync(init, join(resources, 'init.js'));
+    const source = await bundleMacApp(p, resources);
+    if (engine.startsWith('hermes')) {
+      compileHermes(resources, source);
+      rmSync(source);
+    } else copyFileSync(init, join(resources, 'init.js'));
     if (metadata) {
       for (const dir of ['MacOS', 'Frameworks']) cpSync(join(prebuilt, dir), join(contents, dir), {recursive: true});
       chmodSync(join(contents, 'MacOS', 'rn-host'), 0o755);

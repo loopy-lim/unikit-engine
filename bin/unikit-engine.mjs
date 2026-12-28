@@ -13,7 +13,7 @@ const mac = process.platform === 'darwin';
 const platform = mac ? 'macos' : process.platform === 'win32' ? 'windows' : process.platform;
 const name = basename(process.argv[1], '.mjs') === 'unikit-desktop' ? 'unikit-desktop' : 'unikit-engine';
 const usage = `${name} ${mac ? '<doctor|build|run|dev|package>' : '<doctor|build|run|dev|link|package>'} [project] [--platform macos|linux] ` +
-  (mac ? '[--entry FILE] [--app NAME] [build|run|package: --output DIR] [doctor|dev|build|package: --engine bun|jsc] [dev|build|package: --module PACKAGE] [build|package: --aot --id ID --update-key PUBLIC_PEM] [run: --update HTTPS_URL_OR_FILE]' : '[package: --id ID --output DIR [--target linux-x64|linux-arm64]] [--entry FILE] [--app NAME] [dev|run: --url URL] [dev|run: --listen-urls SCHEME] [dev|run: --allow-notifications] [dev|run: --windows 1..4] [link: --url URL|-] [dev: --aot | --inspect]');
+  (mac ? '[--entry FILE] [--app NAME] [build|run|package: --output DIR] [doctor|dev|build|package: --engine bun|jsc|hermes|hermes-rustra] [dev|build|package: --module PACKAGE] [build|package: --aot --id ID --update-key PUBLIC_PEM] [run: --update HTTPS_URL_OR_FILE]' : '[package: --id ID --output DIR [--target linux-x64|linux-arm64]] [--entry FILE] [--app NAME] [dev|run: --url URL] [dev|run: --listen-urls SCHEME] [dev|run: --allow-notifications] [dev|run: --windows 1..4] [link: --url URL|-] [dev: --aot | --inspect]');
 
 const help = `${name} [project]    Run a React Native app here or at ./path/to/app
 ${name} build        Build the app
@@ -69,7 +69,7 @@ async function main() {
   if (!['macos', 'linux'].includes(requested)) throw new Error('Unsupported platform: choose macos or linux');
   if (requested !== platform) throw new Error(`--platform ${requested} requires a ${requested} host`);
   const packaging = command === 'package';
-  if ((values.engine !== undefined && (!mac || !['bun', 'jsc'].includes(values.engine) || !['doctor', 'dev', 'build', 'package'].includes(command))) ||
+  if ((values.engine !== undefined && (!mac || !['bun', 'jsc', 'hermes', 'hermes-rustra'].includes(values.engine) || !['doctor', 'dev', 'build', 'package'].includes(command))) ||
       (values.module && (!mac || !['dev', 'build', 'package'].includes(command) || values.module.some(name => !name.trim()))) ||
       (values['update-key'] !== undefined && (!mac || !(packaging || command === 'build') || !values['update-key'])) ||
       (values.update !== undefined && (!mac || command !== 'run' || !values.update))) throw new Error(usage);

@@ -31,6 +31,32 @@ Metal이 매번 같은 drawable을 돌려준다고 가정하지 않는다. 별�
 
 `build`는 `bun build --compile --bytecode`로 실행기와 워커를 내장한다. 이는 RN 앱 JS를 기계어로 AOT 컴파일하는 옵션이 아니다. 앱의 Metro JS와 에셋은 `Contents/Resources`에, 호스트 `.node`와 라이브러리는 `Contents/Frameworks`에 둔다. Bun이 없는 PATH로 독립 실행을 검사했다. 로컬 서명 빌드이며 배포 전 Bun을 포함한 재배포 조건을 확인해야 한다.
 
+### 실험적 Hermes 경량 빌드
+
+저장소 루트에서 한 번 준비한 뒤 앱 실행이나 빌드에 `--engine hermes`를 붙인다. 기본값은 여전히 Bun이다.
+
+```sh
+bash runtime/portable/setup-hermes.sh
+node bin/unikit-engine.mjs dev /path/to/app --engine hermes
+node bin/unikit-engine.mjs build /path/to/app --engine hermes
+node test/macos/hermes.mjs
+node test/macos/apps.mjs /path/to/HelloWorld /path/to/RiderApp --hermes
+node test/macos/fabric.mjs --benchmark-hermes
+```
+
+`setup-hermes.sh`는 공식 Hermes 260318099.0.9 릴리스의 SHA-256을 확인하고 macOS 프레임워크에서 현재 CPU용 라이브러리를 추출한다. `hermesc -O`로 초기화 코드와 Metro 번들을 HBC 99로 컴파일한다. 호스트는 파일을 읽기 전용으로 매핑해 Hermes 워커에서 실행한다. HBC는 네이티브 AOT가 아니다. 개발 도구에는 Bun이 필요하지만 완성된 앱에는 Bun을 넣지 않는다.
+
+Fabric과 Yoga, 네이티브 애니메이션, AppKit, Skia·Metal을 그대로 쓴다. Hermes 경로는 부분 합성용 화면을 별도로 보관하지 않고 매번 Metal drawable에 직접 그린다. 글리프 캐시 텍스처 한도는 256KiB다. 화면 크기와 앱에 따라 전체 다시 그리기 비용이 커질 수 있다. [자원 비교](../test/macos/resources/README.md)에서 측정한 값은 메모리 상한이 아니다.
+
+`--engine hermes-rustra`는 **직접 지정해 빌드한** Rustra 코어와 생성 코덱을 정적으로 연결한다. Rustra는 렌더러가 아니라 Hermes JSI와 Rust 함수를 잇는 브리지다. 다른 앱의 코어를 쓸 때는 아래 명령으로 호스트를 다시 빌드한다. 선택한 코어의 명령이 앱 JS에 노출되므로 신뢰하는 코어와 해당 앱의 코덱만 함께 사용한다.
+
+```sh
+bash runtime/portable/setup-hermes.sh /path/to/unikit-bridge /path/to/libapp.a /path/to/generated
+node bin/unikit-engine.mjs build /path/to/app --engine hermes-rustra
+```
+
+두 경로 모두 Bun의 `--module`, `--aot`, `--update-key`, 서명 JS 업데이트와 Bun 전역 API는 지원하지 않는다. npm 사전 빌드 패키지는 JSC 전용이다.
+
 ### 실험적 Bun AOT
 
 ```sh
