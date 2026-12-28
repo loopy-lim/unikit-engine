@@ -8,7 +8,8 @@ import {metroConfig} from '../../src/runtime.mjs';
 import {compileHermes} from '../../src/macos.mjs';
 
 if (process.platform !== 'darwin') throw new Error('Requires macOS');
-const hermesBenchmark = process.argv[2] === '--benchmark-hermes';
+const rustra = process.argv[2] === '--benchmark-default';
+const hermesBenchmark = rustra || process.argv[2] === '--benchmark-hermes';
 const bunBenchmark = hermesBenchmark || process.argv[2] === '--benchmark-bun';
 const benchmark = bunBenchmark || process.argv[2] === '--benchmark';
 const root = mkdtempSync(join(tmpdir(), 'unikit-fabric-'));
@@ -30,12 +31,12 @@ try {
   const options = {cwd: root, stdio: 'inherit', timeout: 20000};
   if (bunBenchmark) {
     const bytecode = hermesBenchmark && compileHermes(root, out);
-    const modes = hermesBenchmark ? ['partial', 'hermes'] : process.argv[3] ? ['baseline', 'full', 'partial'] : ['full', 'partial'];
+    const modes = hermesBenchmark ? ['partial', rustra ? 'rustra' : 'hermes'] : process.argv[3] ? ['baseline', 'full', 'partial'] : ['full', 'partial'];
     for (let i = 0; i < 5; ++i) {
       for (const mode of modes) {
         console.log(`round=${i + 1} variant=${mode}`);
-        if (mode === 'hermes') {
-          execFileSync(resolve('.build/portable/hermes-app-test'), [...bytecode, p.app], {...options,
+        if (mode === 'hermes' || mode === 'rustra') {
+          execFileSync(resolve(`.build/portable/${mode}-app-test`), [...bytecode, p.app], {...options,
             env: {...process.env, UNIKIT_TEST_RENDER: 'full'}});
           continue;
         }

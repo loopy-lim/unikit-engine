@@ -46,6 +46,7 @@ def measure(name, round_id, profile=False):
         command.append(f'--user-data-dir={root}/profile')
     with open(prefix + '.log', 'w') as log:
         proc = sp.Popen(command, stdout=log, stderr=log)
+    profilers = []
     try:
         sp.check_output(['./window', str(proc.pid)], timeout=9)
         start = time.monotonic()
@@ -77,7 +78,7 @@ def measure(name, round_id, profile=False):
         mid_size, mid = screenshot(proc.pid, prefix + '-moving.png')
         if profile:
             for pid in samples['idle'][0]['pids']:
-                sp.Popen(['sample', str(pid), '2', '-file', f'{prefix}-{pid}.sample'], stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+                profilers.append(sp.Popen(['sample', str(pid), '2', '-file', f'{prefix}-{pid}.sample'], stdout=sp.DEVNULL))
         phase('active', 5.25, 14)
         at(9.7)
         end_size, end = screenshot(proc.pid, prefix + '-end.png')
@@ -85,15 +86,23 @@ def measure(name, round_id, profile=False):
             raise RuntimeError(f'{prefix}: unexpected screen {size} {mid_size} {end_size}, progress {idle} {mid} {end}')
         if name == 'electron' and result['active']['processes'] < 4:
             raise RuntimeError('Missing Electron helpers')
-        if name in ('hermes', 'hermes-rustra'):
+        if name in ('hermes', 'hermes-rustra', 'default'):
             output = Path(prefix + '.log').read_text()
-            if 'RESOURCE_DONE 100 ' not in output or (name == 'hermes-rustra' and 'RUSTRA_HERMES_ADD_OK' not in output):
-                raise RuntimeError(f'{prefix}: missing Hermes workload or Rustra call')
+            marker = {'hermes-rustra': 'RUSTRA_HERMES_ADD_OK', 'default': 'RUSTRA_ENGINE_OK'}.get(name, '')
+            if 'RESOURCE_DONE 100 ' not in output or marker not in output:
+                raise RuntimeError(f'{prefix}: missing workload or Rustra call')
+        for profiler in profilers:
+            if profiler.wait(timeout=5) != 0:
+                raise RuntimeError(f'{prefix}: sample failed')
         result.update(size=size, progress=[idle, mid, end])
         Path(prefix + '.json').write_text(json.dumps({'result': result, 'samples': samples}, indent=2))
         print(json.dumps(result), flush=True)
         return result
     finally:
+        for profiler in profilers:
+            if profiler.poll() is None:
+                profiler.kill()
+                profiler.wait()
         if proc.poll() is None:
             proc.terminate()
             try:
@@ -107,7 +116,10 @@ def measure(name, round_id, profile=False):
 if __name__ == '__main__':
     compare = sys.argv[1:] == ['--compare-idle']
     hermes = sys.argv[1:] == ['--compare-hermes']
-    if sys.argv[1:] and not (compare or hermes):
+    default = sys.argv[1:] == ['--compare-default']
+    if default or 'default' in sys.argv[1:]:
+        apps = {'bun': 'default-bun/ResourceProbe.app', 'default': 'default/ResourceProbe.app'}
+    if sys.argv[1:] and not (compare or hermes or default):
         for app in sys.argv[1:]:
             measure(app, 'profile', True)
     else:
@@ -120,7 +132,7 @@ if __name__ == '__main__':
         for path in apps.values():
             if not Path(path).is_dir():
                 raise FileNotFoundError(path)
-        prefix = 'hermes-' if hermes else 'idle-' if compare else ''
+        prefix = 'default-' if default else 'hermes-' if hermes else 'idle-' if compare else ''
         runs = [measure(name, f'{prefix}{i}') for i in range(1, 6) for name in apps]
         if len({tuple(r['size']) for r in runs}) != 1:
             raise RuntimeError('Window sizes differ')
