@@ -7,9 +7,9 @@
 | Linux x86_64 | Metro 개발 모드, Fast Refresh, AOT 빌드·재실행, 앱 폴더 패키징 |
 | Linux ARM64 | 실험용 빌드 경로와 대상 호스트를 이용한 패키징. 앱 검사는 QEMU에서 수행 |
 | macOS | AppKit에서 React Native 카운터 예제 실행, C/C++ ↔ Rust ABI 검사 |
-| Windows x64 | MSVC 대상 ABI 검사. 앱 호스트는 제공하지 않음 |
+| Windows x64 | MSVC 대상 ABI 검사와 실험용 Win32 카운터. 범용 앱 호스트는 제공하지 않음 |
 
-[현재 검증 범위](STATUS.md) · [Linux 사용법](docs/linux.md) · [런타임 빌드와 구조](runtime/README.md) · [Mac 예제](test/macos/README.md) · [ABI 검사](test/abi/README.md)
+[현재 검증 범위](STATUS.md) · [Linux 사용법](docs/linux.md) · [런타임 빌드와 구조](runtime/README.md) · [Mac 예제](test/macos/README.md) · [Windows 예제](test/windows/README.md) · [ABI 검사](test/abi/README.md)
 
 ## Linux에서 앱 실행
 
@@ -45,10 +45,18 @@ bash test/macos/check.sh --show
 
 `Result: 28` 버튼을 누르면 React의 상태가 `35`, `42`로 바뀝니다. 이 예제는 React Native의 JS 렌더러와 전용 AppKit 어댑터를 사용합니다. 임의의 앱을 여는 Linux CLI나 C++ Fabric·Skia 호스트를 macOS로 이식한 버전은 아닙니다.
 
+## Windows에서 카운터 실행
+
+[Windows 준비 사항](test/windows/README.md)을 확인한 뒤 Git Bash에서 실행하세요. Mac과 동일한 React Native 컴포넌트와 Rust 명령을 사용하며, AppKit 대신 Win32 버튼을 만듭니다. JS 엔진은 Node.js 26.13.0의 V8입니다.
+
+```sh
+bash test/windows/check.sh --show
+```
+
 ## 검사
 
 - Linux: `bun run test`로 CLI를 검사합니다. 호스트 빌드 후 `bun run runtime:test`와 `bun run test:linux`를 실행합니다. [통합 검사 의존성](docs/linux.md#검사)은 별도입니다.
-- macOS: `bash test/macos/check.sh`로 창을 표시하지 않고 마운트, 크기 변경, 클릭 두 번과 해제를 검사합니다.
+- macOS와 Windows: 각각 `bash test/macos/check.sh`, `bash test/windows/check.sh`로 창을 표시하지 않고 마운트, 크기 변경, 클릭 두 번과 해제를 검사합니다.
 - 각 플랫폼: `python3 -B test/abi/check.py --native`로 현재 CPU에서 C17·C++20과 Rust 사이의 데이터 전달을 검사합니다. Windows에서는 `python`을 사용하세요.
 
 ## 소스와 배포

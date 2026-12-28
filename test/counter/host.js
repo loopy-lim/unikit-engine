@@ -1,12 +1,11 @@
 (() => {
   const tasks = [];
   const parents = new Map();
-  const factories = new Map();
   let dispatch, root, button;
   globalThis.setTimeout = () => { throw new Error('Timers are not available in this probe'); };
   globalThis.clearTimeout = globalThis.setTimeout;
   globalThis.RN$Bridgeless = true;
-  globalThis.RN$registerCallableModule = (name, factory) => factories.set(name, factory);
+  globalThis.RN$registerCallableModule = () => {};
   globalThis.nativeModuleProxy = {
     NativePerformanceCxx: {now: () => Date.now()},
     NativeMicrotasksCxx: {queueMicrotask: task => tasks.push(task)},
@@ -15,7 +14,7 @@
       linkRootNode: (tag, handle) => (root = {tag, handle}),
       getParentNode: node => parents.get(node.tag) ?? null,
     },
-    PlatformConstants: {getConstants: () => ({interfaceIdiom: 'mac', reactNativeVersion: {major: 0, minor: 89, patch: 1}})},
+    PlatformConstants: {getConstants: () => ({reactNativeVersion: {major: 0, minor: 89, patch: 1}})},
     ExceptionsManager: {reportException: error => { throw new Error(error.message); }},
   };
 
@@ -69,7 +68,6 @@
   globalThis.stopCounter = () => {
     RN$stopSurface(1);
     flush();
-    factories.clear();
     root = dispatch = null;
   };
 })();

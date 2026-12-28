@@ -1,6 +1,6 @@
 # 검증 범위
 
-UniKit Desktop은 개발 중인 실험판이다. **기존 앱을 실행하는 호스트는 Linux용**이다. macOS 카운터 예제, ABI 검사, 전체 앱 실행을 서로 다른 검증 단계로 구분한다.
+UniKit Desktop은 개발 중인 실험판이다. **기존 앱을 실행하는 호스트는 Linux용**이다. macOS·Windows 카운터 예제, ABI 검사, 전체 앱 실행을 서로 다른 검증 단계로 구분한다.
 
 ## Linux
 
@@ -32,11 +32,12 @@ UniKit Desktop은 개발 중인 실험판이다. **기존 앱을 실행하는 �
 
 ## macOS 및 Windows 검사
 
-- [macOS 카운터](test/macos/README.md)는 Metro에서 빌드한 RN 0.89.1 예제를 시스템 JavaScriptCore로 실행한다. macOS 15.8.2 x86_64 VM에서 AppKit 창의 마운트·크기 변경, 두 번의 `performClick:`, Rust 명령 호출과 React 상태 변경, 표면 해제를 확인했다. 범용 C++ Fabric·Skia 호스트가 아니다.
-- [ABI 검사](test/abi/README.md)는 C17·C++20과 Rust 구조체의 레이아웃 32개 항목과 함수 호출을 검사한다. Linux x86_64와 macOS x86_64 VM에서 네이티브 실행, Linux ARM64에서 QEMU 실행, macOS·Windows 두 CPU에서 교차 링크를 확인했다. Windows x64 DLL은 Wine에서도 호출했다. 교차 링크나 Wine 실행은 실제 대상 OS의 네이티브 실행과 구분한다.
+- [macOS 카운터](test/macos/README.md)는 Metro에서 빌드한 RN 0.89.1 예제를 시스템 JavaScriptCore로 실행한다. M1 Max MacBook Pro(macOS 26.6.2 ARM64)와 macOS 15.8.2 x86_64 VM에서 AppKit 창의 마운트·크기 변경, 두 번의 `performClick:`, Rust 명령 호출과 React 상태 변경, 표면 해제를 확인했다. 범용 C++ Fabric·Skia 호스트가 아니다.
+- [Windows 카운터](test/windows/README.md)는 같은 컴포넌트와 Rust 명령을 Node.js·Win32에 연결하는 예제다. Windows 앱 호스트나 Linux용 AOT를 실행하지 않는다.
+- [ABI 검사](test/abi/README.md)는 C17·C++20과 Rust 구조체의 레이아웃 32개 항목과 함수 호출을 검사한다. macOS는 Apple Silicon과 x86_64 VM에서, [Linux x86_64·ARM64 및 Windows x64](https://github.com/loopy-lim/unikit-desktop/actions/runs/52273126737)는 GitHub 호스팅 러너에서 네이티브로 실행했다. 이 결과에는 앱 마운트나 렌더링이 포함되지 않는다.
 
 ## 다음 검증
 
-1. macOS에서 지원하는 트리와 이벤트를 넓히고 Linux와 같은 C++ Fabric·Skia 경로를 연결한다. Windows는 ABI 검사 이후 네이티브 창과 RN 렌더링이 필요하다.
+1. macOS와 Windows에서 지원하는 트리와 이벤트를 넓히고 Linux와 같은 C++ Fabric·Skia 경로를 연결한다.
 2. Linux ARM64에서 빈 캐시로 `bootstrap` → `runtime:build` → `runtime:test`를 실행한 뒤 앱을 검증한다.
 3. CBU 연결 복구 후 원본 앱 검사를 다시 수행한다. 바이너리 배포 전에는 [서명 키와 재배포 조건](docs/third-party.md)을 별도로 검토한다.
