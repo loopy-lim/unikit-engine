@@ -4,6 +4,7 @@
 #include <include/core/SkBitmap.h>
 #include <include/core/SkSurface.h>
 #include <include/gpu/ganesh/GrBackendSurface.h>
+#include <include/gpu/ganesh/GrContextOptions.h>
 #include <include/gpu/ganesh/GrDirectContext.h>
 #include <include/gpu/ganesh/SkSurfaceGanesh.h>
 #include <include/gpu/ganesh/mtl/GrMtlBackendContext.h>
@@ -55,8 +56,13 @@ std::string storagePath() {
   [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
       modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:YES];
 }
+- (void)windowDidResize:(NSNotification *)notification { link.paused = NO; }
+- (void)windowDidChangeBackingProperties:(NSNotification *)notification { link.paused = NO; }
 - (void)windowDidChangeOcclusionState:(NSNotification *)notification {
-  if (host && !benchmark && (self.window.occlusionState & NSWindowOcclusionStateVisible)) host->scene.dirty = true;
+  if (host && !benchmark && (self.window.occlusionState & NSWindowOcclusionStateVisible)) {
+    host->scene.dirty = true;
+    link.paused = NO;
+  }
 }
 - (void)windowWillClose:(NSNotification *)notification { [self finish]; }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
@@ -69,6 +75,7 @@ std::string storagePath() {
   [self finish];
 }
 - (void)pointer:(NSEvent *)event down:(bool)down {
+  link.paused = NO;
   auto p = [self convertPoint:event.locationInWindow fromView:nil];
   try {
     if (down) [self blurInput];
@@ -79,18 +86,21 @@ std::string storagePath() {
 }
 - (void)mouseDown:(NSEvent *)event { [self pointer:event down:true]; }
 - (void)mouseDragged:(NSEvent *)event {
+  link.paused = NO;
   auto p = [self convertPoint:event.locationInWindow fromView:nil];
   try { host->drag(p.x, p.y); }
   catch (const std::exception &e) { [self fail:e.what()]; }
 }
 - (void)mouseUp:(NSEvent *)event { [self pointer:event down:false]; }
 - (void)scrollWheel:(NSEvent *)event {
+  link.paused = NO;
   auto p = [self convertPoint:event.locationInWindow fromView:nil];
   float step = event.hasPreciseScrollingDeltas ? 1 : 40;
   try { host->scroll(p.x, p.y, -step * event.scrollingDeltaX, -step * event.scrollingDeltaY); }
   catch (const std::exception &e) { [self fail:e.what()]; }
 }
 - (id<MTLCommandQueue>)renderQueue { return queue; }
+- (BOOL)canSuspend { return !benchmark && !composing && !host->moving(); }
 - (void)start {
   for (NSNotificationName name in @[NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification,
       NSApplicationDidHideNotification, NSApplicationDidUnhideNotification])
@@ -104,12 +114,15 @@ std::string storagePath() {
   metal.pixelFormat = MTLPixelFormatBGRA8Unorm;
   metal.framebufferOnly = NO;
   metal.displaySyncEnabled = YES;
+  metal.maximumDrawableCount = 2;
   queue = [metal.device newCommandQueue];
   if (!queue) throw std::runtime_error("Metal command queue unavailable");
   GrMtlBackendContext backend;
   backend.fDevice.retain((__bridge const void *)metal.device);
   backend.fQueue.retain((__bridge const void *)[self renderQueue]);
-  context = GrDirectContexts::MakeMetal(backend);
+  GrContextOptions options;
+  options.fGlyphCacheTextureMaximumBytes = 1u << 20;
+  context = GrDirectContexts::MakeMetal(backend, options);
   if (!context) throw std::runtime_error("Skia Metal unavailable");
   self.layer = metal;
   self.wantsLayer = YES;
@@ -161,7 +174,24 @@ std::string storagePath() {
     if (field) [self pollComposition];
     host->tick();
     if (host->scene.dirty || host->scene.focusRequest) [self syncInput];
-    if (!host->scene.dirty) return;
+    if (!host->scene.dirty) {
+      if (CACurrentMediaTime() - lastRender > 0.35 && [self canSuspend]) {
+        __weak CADisplayLink *display = link;
+        if (host->suspend([display] {
+              dispatch_async(dispatch_get_main_queue(), ^{ display.paused = NO; });
+            })) {
+          link.paused = YES;
+          if (lastRender) {
+            compositor = Compositor{};
+            host->scene.layers = LayerCache{};
+            context->freeGpuResources();
+            lastRender = 0;
+          }
+        }
+      }
+      return;
+    }
+    lastRender = CACurrentMediaTime();
     id<CAMetalDrawable> drawable = [metal nextDrawable];
     if (!drawable) throw std::runtime_error("Missing Metal drawable");
     GrMtlTextureInfo info;
@@ -196,8 +226,10 @@ std::string storagePath() {
       [drawable addPresentedHandler:^(id<MTLDrawable> d) {
         if (d.presentedTime > 0) return;
         dispatch_async(dispatch_get_main_queue(), ^{
-          if (submission == self->presentationID && (self.window.occlusionState & NSWindowOcclusionStateVisible))
+          if (submission == self->presentationID && (self.window.occlusionState & NSWindowOcclusionStateVisible)) {
             self->host->scene.dirty = true;
+            self->link.paused = NO;
+          }
         });
       }];
     }

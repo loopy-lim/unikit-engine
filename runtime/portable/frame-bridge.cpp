@@ -19,6 +19,7 @@ struct FrameBridge::Window final : WindowHost {
     if (bridge.events.size() >= 4096) throw std::runtime_error("Fabric input queue full");
     bridge.events.push_back(std::move(event));
     if (edit) ++bridge.editSequence;
+    if (bridge.wakeWorker && bridge.events.size() == 1) bridge.wakeWorker();
   }
   void appState(const char *state) override {
     send([state = std::string(state)](Host &host) { host.appState(state.c_str()); });
@@ -60,7 +61,10 @@ struct FrameBridge::Window final : WindowHost {
     {
       std::lock_guard lock(bridge.mutex);
       if (!bridge.error.empty()) throw std::runtime_error(bridge.error);
-      bridge.requested = true;
+      if (!bridge.wakeWorker || std::exchange(bridge.wantsFrame, false)) {
+        bridge.requested = true;
+        if (bridge.wakeWorker) bridge.wakeWorker();
+      }
       if (bridge.pending && bridge.pending->editSequence == bridge.editSequence) frame = std::move(bridge.pending);
     }
     if (!frame) return scene.advanceAnimations();
@@ -86,10 +90,38 @@ struct FrameBridge::Window final : WindowHost {
     scene.dirty = true;
     scene.advanceAnimations(mounted);
   }
+  bool suspend(std::function<void()> wake) override {
+    std::lock_guard lock(bridge.mutex);
+    if (!bridge.wakeWorker || bridge.requested || bridge.wantsFrame || bridge.pending || !bridge.error.empty()) return false;
+    bridge.wakeWindow = std::move(wake);
+    return true;
+  }
   void stop() override { bridge.close(); }
 };
 
 std::unique_ptr<WindowHost> FrameBridge::window() { return std::make_unique<Window>(*this); }
+
+void FrameBridge::listen(std::function<void()> wake) {
+  std::lock_guard lock(mutex);
+  wakeWorker = std::move(wake);
+  if (wakeWorker) wakeWorker();
+}
+
+void FrameBridge::requestWork() {
+  std::lock_guard lock(mutex);
+  if (!closed && wakeWorker) wakeWorker();
+}
+
+void FrameBridge::notifyWindow() {
+  if (auto wake = std::exchange(wakeWindow, {})) wake();
+}
+
+void FrameBridge::requestFrame() {
+  std::lock_guard lock(mutex);
+  if (closed) return;
+  wantsFrame = true;
+  notifyWindow();
+}
 
 bool FrameBridge::pump(Host &host, bool *didTick) {
   std::deque<Input> batch;
@@ -154,16 +186,21 @@ bool FrameBridge::pump(Host &host, bool *didTick) {
   std::lock_guard lock(mutex);
   if (closed) return false;
   pending.swap(frame);
+  notifyWindow();
   return true;
 }
 
 void FrameBridge::fail(std::string message) {
   std::lock_guard lock(mutex);
   error = std::move(message);
+  notifyWindow();
 }
 
 void FrameBridge::close() {
   std::lock_guard lock(mutex);
+  if (closed) return;
   closed = true;
+  wakeWindow = {};
   pending.reset();
+  if (wakeWorker) wakeWorker();
 }

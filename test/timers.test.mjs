@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {test} from 'node:test';
+import {runInNewContext} from 'node:vm';
+
+const init = readFileSync(new URL('../runtime/portable/init.js', import.meta.url), 'utf8');
+
+function clock() {
+  let now = 100;
+  const alarms = [];
+  const api = {
+    nativeModuleProxy: {},
+    nativePerformanceNow: () => now,
+    __unikitScheduleFrame: delay => alarms.push(Math.max(0, delay)),
+  };
+  runInNewContext(init, api);
+  return {api, alarms, tick(ms) { now += ms; api.__frame(now); }};
+}
+
+test('a frame preempts the next timer and cancellation restores the remaining deadline', () => {
+  const {api, alarms, tick} = clock();
+  const calls = [];
+  api.setTimeout(value => calls.push(value), 100, 'end');
+  const early = api.setTimeout(assert.fail, 30);
+  api.clearTimeout(early);
+  const frame = api.requestAnimationFrame(assert.fail);
+  api.cancelAnimationFrame(frame);
+  assert.deepEqual(alarms, [100, 30, 100, 0, 100]);
+  tick(99);
+  assert.deepEqual(calls, []);
+  assert.equal(alarms.at(-1), 1);
+  tick(1);
+  assert.deepEqual(calls, ['end']);
+  assert.equal(alarms.at(-1), Infinity);
+});
+
+test('interval cancellation and nested callbacks schedule only the next required frame', () => {
+  const {api, alarms, tick} = clock();
+  const calls = [];
+  const repeat = api.setInterval(() => {
+    calls.push('timer');
+    if (calls.length === 2) {
+      api.clearInterval(repeat);
+      api.requestAnimationFrame(t => {
+        calls.push(t);
+        api.setTimeout(() => calls.push('later'), 0);
+      });
+    }
+  }, 50);
+  tick(50);
+  tick(50);
+  assert.deepEqual(calls, ['timer', 'timer']);
+  tick(8);
+  assert.deepEqual(calls, ['timer', 'timer', 208]);
+  tick(8);
+  assert.deepEqual(calls, ['timer', 'timer', 208, 'later']);
+  assert.deepEqual(alarms, [50, 50, 0, 0, Infinity]);
+});

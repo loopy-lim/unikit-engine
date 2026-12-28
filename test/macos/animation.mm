@@ -37,7 +37,7 @@ void installFrameProbe(napi_env env) {
   float firstX, latestX;
   double lastPresentation;
   uint64_t firstHits, latestHits;
-  bool done;
+  bool suspended, done;
 }
 @end
 
@@ -62,6 +62,10 @@ void installFrameProbe(napi_env env) {
     ++gestureStage;
   }
   [super frame:sender];
+  if (sender.paused && presentationID > 0 && !samples) {
+    if (host->scene.layers.residentBytes()) [self fail:"Idle layer cache not released"];
+    suspended = true;
+  }
 }
 - (void)paint:(SkSurface *)surface drawable:(id<CAMetalDrawable>)drawable {
   [super paint:surface drawable:drawable];
@@ -137,6 +141,7 @@ void installFrameProbe(napi_env env) {
       }];
     }
     if (!ended || done) return;
+    if (!suspended) throw std::runtime_error("Display did not suspend before animation");
     if (partialFrames < 3) throw std::runtime_error("Expected partial Metal redraws");
     if (samples < 3 || latestX - firstX < 60 || std::abs(x - 280) > 1 || latestHits <= firstHits || !scene.layers.recordings)
       throw std::runtime_error("Expected independent animation, layer reuse and final translation");
@@ -148,7 +153,7 @@ void installFrameProbe(napi_env env) {
           self->done = false;
           return;
         }
-        printf("PARTIAL_METAL PIXEL_PARITY NATIVE_ANIMATED JS_BLOCKED UI_HIT LAYER_REUSE INVALIDATION DRAG FLING PRESS_CANCEL RN_SCROLL_PHASES METAL_PRESENTED OK\n");
+        printf("IDLE_SUSPEND TIMER_WAKE PARTIAL_METAL PIXEL_PARITY NATIVE_ANIMATED JS_BLOCKED UI_HIT LAYER_REUSE INVALIDATION DRAG FLING PRESS_CANCEL RN_SCROLL_PHASES METAL_PRESENTED OK\n");
         self->result = 0;
         [self finish];
       });

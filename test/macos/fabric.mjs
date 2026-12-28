@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
-import {copyFileSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {copyFileSync, existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {project} from '../../src/project.mjs';
@@ -34,7 +34,8 @@ try {
         const runner = resolve(baseline ? process.argv[3] : 'runtime/portable', 'bun.mjs');
         const addon = resolve(baseline ? process.argv[3] : '.build/portable', 'bun-app-test.node');
         console.log(`round=${i + 1} variant=${mode}`);
-        execFileSync('bun', [runner, addon, ...args, p.app], {...options,
+        const init = baseline && existsSync(resolve(process.argv[3], 'init.js')) ? resolve(process.argv[3], 'init.js') : args[0];
+        execFileSync('bun', [runner, addon, init, out, p.app], {...options,
           env: {...process.env, UNIKIT_TEST_RENDER: baseline ? 'partial' : mode}});
       }
     }

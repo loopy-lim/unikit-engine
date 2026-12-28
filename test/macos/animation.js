@@ -9,14 +9,17 @@ function AnimationCheck() {
   const lastOffset = useRef(0);
   useEffect(() => {
     const task = Animated.timing(x, {duration: 1600, toValue: 240, easing: Easing.linear, useNativeDriver: true});
-    task.start(({finished}) => { if (finished) setDone(true); });
-    const timer = setTimeout(() => {
-      globalThis.__markBusy(true);
-      const until = Date.now() + 850;
-      while (Date.now() < until) {}
-      globalThis.__markBusy(false);
-    }, 350);
-    return () => { clearTimeout(timer); task.stop(); };
+    let block;
+    const start = setTimeout(() => {
+      task.start(({finished}) => { if (finished) setDone(true); });
+      block = setTimeout(() => {
+        globalThis.__markBusy(true);
+        const until = Date.now() + 850;
+        while (Date.now() < until) {}
+        globalThis.__markBusy(false);
+      }, 350);
+    }, 1100);
+    return () => { clearTimeout(start); clearTimeout(block); task.stop(); };
   }, [x]);
   return <View style={{flex: 1, backgroundColor: 'white'}}>
     <Animated.View testID="layer" style={{position: 'absolute', left: 40, top: 140, width: 100, height: 100,

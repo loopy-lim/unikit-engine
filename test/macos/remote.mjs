@@ -34,7 +34,8 @@ const server = createServer((req, res) => {
     });
   } else if (name === 'blue' && !(closed.has('remove') && closed.has('slow'))) {
     replacement = res;
-  } else res.end(['invalid', 'blue'].includes(name) ? blue : green);
+  } else if (name === 'green') setTimeout(() => res.end(green), 900);
+  else res.end(['invalid', 'blue'].includes(name) ? blue : green);
 });
 try {
   if (!https) {
@@ -50,15 +51,20 @@ try {
   const p = project(root);
   const bundle = await bundleMacApp(p, root);
   const env = {...process.env};
-  delete env.UNIKIT_DESKTOP_IMAGE_LOOPBACK_PORT;
-  const run = async () => {
-    const {stdout, stderr} = await promisify(execFile)(resolve('.build/portable/mac-remote-test'),
-      [resolve('runtime/portable/init.js'), bundle, p.app], {cwd: root, env, timeout: 25000});
-    assert.doesNotMatch(stdout + stderr, /privateMarker/);
-    process.stdout.write(stdout);
-  };
-  await run();
-  if (!https) {
+  for (const [command, ...args] of [[resolve('.build/portable/mac-remote-test')],
+    ['bun', resolve('runtime/portable/bun.mjs'), resolve('.build/portable/bun-app-test.node')]]) {
+    requests.length = 0;
+    closed.clear();
+    replacement = undefined;
+    delete env.UNIKIT_DESKTOP_IMAGE_LOOPBACK_PORT;
+    const run = async () => {
+      const {stdout, stderr} = await promisify(execFile)(command,
+        [...args, resolve('runtime/portable/init.js'), bundle, p.app], {cwd: root, env, timeout: 25000});
+      assert.doesNotMatch(stdout + stderr, /privateMarker/);
+      process.stdout.write(stdout);
+    };
+    await run();
+    if (https) continue;
     assert.deepEqual(requests, []);
     env.UNIKIT_DESKTOP_IMAGE_LOOPBACK_PORT = String(server.address().port);
     await run();

@@ -68,17 +68,32 @@
     }
     delete globalThis.__unikitModules;
   }
+  const wake = globalThis.__unikitScheduleFrame;
+  delete globalThis.__unikitScheduleFrame;
+  let deadline = Infinity;
+  function arm() {
+    if (!wake || deadline === null) return;
+    let next = Infinity;
+    if (frames.size) next = 0;
+    else for (const timer of timers.values()) next = Math.min(next, timer.due);
+    if (deadline === next) return;
+    deadline = next;
+    wake(next - nativePerformanceNow());
+  }
   const schedule = (callback, delay, args, repeat) => {
     delay = Math.max(0, Number(delay) || 0);
-    timers.set(++id, {callback, args, delay, repeat, due: nativePerformanceNow() + delay});
+    const due = nativePerformanceNow() + delay;
+    timers.set(++id, {callback, args, delay, repeat, due});
+    if (due < deadline) arm();
     return id;
   };
   globalThis.setTimeout = (fn, delay, ...args) => schedule(fn, delay, args, false);
   globalThis.setInterval = (fn, delay, ...args) => schedule(fn, delay, args, true);
-  globalThis.clearInterval = globalThis.clearTimeout = key => { timers.delete(key); };
-  globalThis.requestAnimationFrame = fn => { frames.set(++id, fn); return id; };
-  globalThis.cancelAnimationFrame = key => { frames.delete(key); };
+  globalThis.clearInterval = globalThis.clearTimeout = key => { if (timers.delete(key)) arm(); };
+  globalThis.requestAnimationFrame = fn => { frames.set(++id, fn); arm(); return id; };
+  globalThis.cancelAnimationFrame = key => { if (frames.delete(key)) arm(); };
   globalThis.__frame = now => {
+    deadline = null;
     const limit = id;
     for (const [key, t] of timers) {
       if (key > limit) break;
@@ -92,5 +107,7 @@
       frames.delete(key);
       fn(now);
     }
+    deadline = undefined;
+    arm();
   };
 })();

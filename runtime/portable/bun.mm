@@ -11,6 +11,7 @@ void installFrameProbe(napi_env env);
 namespace {
 FrameBridge bridge;
 thread_local std::unique_ptr<Host> worker;
+thread_local napi_threadsafe_function signalWorker = nullptr;
 
 std::string argument(napi_env env, napi_value arg, size_t limit = 16384) {
   size_t n = 0;
@@ -38,7 +39,8 @@ napi_value openWindow(napi_env env, napi_callback_info info) {
   const char *argv[] = {"bun", "", "", name.c_str()};
   Class view = DesktopView.class;
 #ifdef UNIKIT_APP_CHECK
-  view = NSClassFromString(name == "AnimationCheck" ? @"AnimationCheck" : name == "Motion" ? @"MotionCheck" : @"AppCheck");
+  if (name == "Remote" || name == "HTTPS") view = NSClassFromString(@"RemoteCheck");
+  else view = NSClassFromString(name == "AnimationCheck" ? @"AnimationCheck" : name == "Motion" ? @"MotionCheck" : @"AppCheck");
 #endif
   int code = runMacApp(4, argv, view, [](const char *const *, float, std::string, const char *) { return bridge.window(); });
   bridge.close();
@@ -56,7 +58,25 @@ napi_value start(napi_env env, napi_callback_info info) {
   std::optional<std::string> source;
   if (!update.empty()) source = std::move(update);
   worker = std::make_unique<Host>(bunRuntime(env), init.c_str(), bundle.c_str(), name.c_str(),
-                                  800, 600, 1, storage, "inactive", std::move(source), true);
+                                  800, 600, 1, storage, "inactive", std::move(source),
+                                  [] { bridge.requestFrame(); }, [] { bridge.requestWork(); });
+  return nullptr;
+}
+
+napi_value listen(napi_env env, napi_callback_info info) {
+  napi_value callback, label;
+  size_t count = 1;
+  if (!worker || signalWorker || napi_get_cb_info(env, info, &count, &callback, nullptr, nullptr) != napi_ok ||
+      count != 1 || napi_create_string_utf8(env, "UniKit frame", NAPI_AUTO_LENGTH, &label) != napi_ok ||
+      napi_create_threadsafe_function(env, callback, nullptr, label, 1, 1, nullptr, nullptr, nullptr, nullptr,
+                                      &signalWorker) != napi_ok)
+    throw std::runtime_error("Cannot register Bun worker wakeup");
+  bridge.listen([signal = signalWorker] { napi_call_threadsafe_function(signal, nullptr, napi_tsfn_nonblocking); });
+  return nullptr;
+}
+
+napi_value requestFrame(napi_env, napi_callback_info) {
+  bridge.requestFrame();
   return nullptr;
 }
 
@@ -72,6 +92,9 @@ napi_value pump(napi_env env, napi_callback_info) {
 }
 
 napi_value dispose(napi_env, napi_callback_info) {
+  bridge.listen({});
+  if (signalWorker) napi_release_threadsafe_function(signalWorker, napi_tsfn_release);
+  signalWorker = nullptr;
   worker.reset();
   return nullptr;
 }
@@ -99,6 +122,8 @@ NAPI_MODULE_INIT() {
   };
   bind("open", guarded<openWindow>);
   bind("start", guarded<start>);
+  bind("listen", guarded<listen>);
+  bind("requestFrame", guarded<requestFrame>);
   bind("pump", guarded<pump>);
   bind("fail", guarded<fail>);
   bind("dispose", guarded<dispose>);

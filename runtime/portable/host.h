@@ -2,6 +2,7 @@
 #include "fabric_bridge.h"
 #include "layers.h"
 #include <include/core/SkImage.h>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -43,6 +44,8 @@ struct Scene {
   uint64_t revision = 0;
   mutable LayerCache layers;
   std::shared_ptr<AnimationClock> animations;
+  std::function<void()> requestFrame;
+  bool animating() const;
   void advanceAnimations(std::span<const int> mounted = {});
   std::optional<std::unordered_set<int>> changes;
   void changed(int tag) {
@@ -82,6 +85,8 @@ struct WindowHost {
   void cancelGesture();
   void scroll(float x, float y, float dx, float dy);
   void tick(double time = seconds());
+  bool moving() const { return fling.has_value() || scene.animating(); }
+  virtual bool suspend(std::function<void()>) { return false; }
   virtual void acceptPointer(float x, float y, bool down, std::optional<fb_input> hit) = 0;
   virtual void dispatchScroll(const fb_scroll &event) = 0;
   virtual void edit(int, uint32_t, std::string, int, int) = 0;
@@ -121,7 +126,7 @@ struct Host final : WindowHost {
        std::string storage = {}, const char *state = "active");
   Host(std::unique_ptr<facebook::jsi::Runtime> engine, const char *init, const char *bundle, const char *app,
        float width, float height, float scale, std::string storage, const char *state,
-       std::optional<std::string> source = {}, bool separateUI = false);
+       std::optional<std::string> source = {}, std::function<void()> frame = {}, std::function<void()> work = {});
   void appState(const char *state) override;
   void openURL(const std::string &url) override;
   ~Host() override;

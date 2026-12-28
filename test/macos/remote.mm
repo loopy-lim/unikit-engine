@@ -90,6 +90,8 @@
 }
 @end
 
+#ifndef UNIKIT_APP_CHECK
 int main(int argc, char **argv) {
   return runMacApp(argc, argv, RemoteCheck.class);
 }
+#endif

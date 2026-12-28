@@ -35,9 +35,16 @@ if (!isMainThread) {
   const {addon, init, bundle, app, modules, storage, update} = workerData;
   const native = require(addon);
   const afterMicrotasks = globalThis.queueMicrotask;
-  const schedule = globalThis.setInterval;
-  const cancel = globalThis.clearInterval;
+  const cancel = globalThis.clearTimeout;
   const defer = globalThis.setTimeout;
+  let alarm, closing = false;
+  globalThis.__unikitScheduleFrame = delay => {
+    if (closing) return;
+    if (alarm !== undefined) cancel(alarm);
+    alarm = undefined;
+    if (delay <= 0) native.requestFrame();
+    else if (Number.isFinite(delay)) alarm = defer(native.requestFrame, Math.min(delay, 0x7fffffff));
+  };
   const resolve = createRequire(join(process.cwd(), 'package.json')).resolve;
   const registry = Object.create(null);
   for (const specifier of modules) {
@@ -65,7 +72,6 @@ if (!isMainThread) {
     delete globalThis.__unikitRestoreWebAPIs;
   };
   native.start(init, bundle, app, storage, update ?? '');
-  let closing = false;
   function finish(error) {
     if (arguments.length) {
       const message = String(error).replaceAll('\0', '').slice(0, 3000) || 'Bun worker failed';
@@ -76,7 +82,7 @@ if (!isMainThread) {
     }
     if (closing) return;
     closing = true;
-    cancel(timer);
+    if (alarm !== undefined) cancel(alarm);
     lifetime.abort();
     defer(() => {
       native.dispose();
@@ -92,7 +98,7 @@ if (!isMainThread) {
       else if (tick && !followUp) afterMicrotasks(() => pump(true));
     } catch (error) { finish(error); }
   }
-  const timer = schedule(pump, 4);
+  native.listen(pump);
   process.on('uncaughtException', finish);
   process.on('unhandledRejection', finish);
   parentPort.postMessage('ready');

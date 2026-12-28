@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <memory>
 
 namespace facebook::jsi { class Runtime; class Object; }
@@ -8,5 +9,5 @@ struct AnimationClock;
 
 std::shared_ptr<AnimationClock> installAnimations(facebook::jsi::Runtime &, facebook::jsi::Object &,
     const std::shared_ptr<facebook::react::CallInvoker> &, const std::shared_ptr<facebook::react::ContextContainer> &,
-    const std::shared_ptr<facebook::react::UIManager> &);
+    const std::shared_ptr<facebook::react::UIManager> &, std::function<void()>);
 void stopAnimations(AnimationClock &);

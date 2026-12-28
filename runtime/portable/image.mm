@@ -93,6 +93,7 @@ sk_sp<SkImage> Scene::decode(const std::string &uri) const {
 @interface ImageReceiver : NSObject <NSURLSessionDataDelegate> {
  @public
   std::atomic_bool finished;
+  std::function<void()> wake;
   sk_sp<SkImage> pixels;
  @private
   NSMutableData *bytes;
@@ -130,13 +131,15 @@ sk_sp<SkImage> Scene::decode(const std::string &uri) const {
   if (!error && bytes) pixels = decodeImage(bytes, type);
   bytes = nil;
   finished.store(true);
+  if (wake) wake();
 }
 @end
 
 struct RemoteImage::Transfer {
   ImageReceiver *receiver = [ImageReceiver new];
   NSURLSession *session;
-  explicit Transfer(NSURL *url) {
+  Transfer(NSURL *url, const std::function<void()> &notify) {
+    receiver->wake = notify;
     auto config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     config.HTTPCookieStorage = nil;
     config.URLCredentialStorage = nil;
@@ -151,6 +154,7 @@ struct RemoteImage::Transfer {
 
 std::shared_ptr<RemoteImage> Scene::request(const std::string &uri) {
   if (!remoteURL(uri)) return {};
+  if (requestFrame) requestFrame();
   auto &slot = downloads[uri];
   if (auto existing = slot.lock(); existing && (!existing->done || existing->pixels)) return existing;
   auto image = std::make_shared<RemoteImage>();
@@ -177,7 +181,7 @@ void Scene::pollDownloads() {
     if (active >= 4) break;
     auto image = weak.lock();
     if (image->done || image->transfer) continue;
-    image->transfer = std::make_shared<RemoteImage::Transfer>(remoteURL(uri));
+    image->transfer = std::make_shared<RemoteImage::Transfer>(remoteURL(uri), requestFrame);
     ++active;
   }
 }

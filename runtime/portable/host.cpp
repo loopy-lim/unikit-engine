@@ -35,10 +35,12 @@ struct Queue final : CallInvoker {
   jsi::Runtime &rt;
   std::mutex mutex;
   std::deque<CallFunc> tasks;
+  std::function<void()> wake;
   explicit Queue(jsi::Runtime &rt) : rt(rt) {}
   void invokeAsync(CallFunc &&fn) noexcept override {
     std::lock_guard lock(mutex);
     tasks.push_back(std::move(fn));
+    if (tasks.size() == 1 && wake) wake();
   }
   CallFunc take() {
     std::lock_guard lock(mutex);
@@ -87,8 +89,11 @@ struct Host::Runtime {
   std::vector<SizeQuery> sizes;
 
   Scene &scene;
-  Runtime(std::unique_ptr<jsi::Runtime> engine, Scene &scene, std::string storage, bool separateUI)
+  Runtime(std::unique_ptr<jsi::Runtime> engine, Scene &scene, std::string storage,
+          std::function<void()> frame, std::function<void()> work)
       : engine(std::move(engine)), mount(makeMount(&scene, 1)), scene(scene) {
+    queue->wake = std::move(work);
+    scene.requestFrame = std::move(frame);
     context->insert("DesktopCommands", commands);
     context->insert(RuntimeSchedulerKey, std::weak_ptr<RuntimeScheduler>(scheduler));
     scheduler->setShadowTreeRevisionConsistencyManager(manager->getShadowTreeRevisionConsistencyManager());
@@ -135,7 +140,7 @@ struct Host::Runtime {
           return jsi::Object::createFromHostObject(rt, std::make_shared<Storage>(rt, queue, path.c_str()));
         }));
     jsi::Object modules(rt);
-    if (separateUI) scene.animations = installAnimations(rt, modules, queue, context, manager);
+    if (scene.requestFrame) scene.animations = installAnimations(rt, modules, queue, context, manager, scene.requestFrame);
     modules.setProperty(rt, "NativeDOMCxx", jsi::Object::createFromHostObject(rt, std::make_shared<NativeDOM>(queue)));
     modules.setProperty(rt, "NativeMicrotasksCxx", jsi::Object::createFromHostObject(rt, std::make_shared<NativeMicrotasks>(queue)));
     modules.setProperty(rt, "NativeReactNativeFeatureFlagsCxx", jsi::Object::createFromHostObject(rt, std::make_shared<NativeReactNativeFeatureFlags>(queue)));
@@ -222,8 +227,9 @@ struct Host::Runtime {
 };
 
 Host::Host(std::unique_ptr<jsi::Runtime> engine, const char *init, const char *bundle, const char *app,
-           float w, float h, float scale, std::string storage, const char *state, std::optional<std::string> source, bool separateUI)
-    : runtime(std::make_unique<Runtime>(std::move(engine), scene, std::move(storage), separateUI)) {
+           float w, float h, float scale, std::string storage, const char *state, std::optional<std::string> source,
+           std::function<void()> frame, std::function<void()> work)
+    : runtime(std::make_unique<Runtime>(std::move(engine), scene, std::move(storage), std::move(frame), std::move(work))) {
   auto &r = *runtime;
   try {
     scene.assetRoot = (std::filesystem::canonical(std::filesystem::absolute(bundle).parent_path()) / "assets").string();

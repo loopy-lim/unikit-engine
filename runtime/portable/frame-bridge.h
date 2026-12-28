@@ -20,11 +20,16 @@ class FrameBridge {
   std::unique_ptr<Delta> pending;
   std::string error;
   uint64_t editSequence = 0;
-  bool requested = true, closed = false;
+  bool requested = true, wantsFrame = false, closed = false;
+  std::function<void()> wakeWindow, wakeWorker;
+  void notifyWindow();
 
  public:
   std::unique_ptr<WindowHost> window();
   bool pump(Host &host, bool *didTick = nullptr);
+  void listen(std::function<void()> wake);
+  void requestFrame();
+  void requestWork();
   void fail(std::string message);
   void close();
 };

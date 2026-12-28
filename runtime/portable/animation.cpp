@@ -7,6 +7,7 @@
 #include <react/renderer/uimanager/UIManager.h>
 #include <react/renderer/uimanager/UIManagerBinding.h>
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <folly/ScopeGuard.h>
 #include <mutex>
@@ -33,6 +34,7 @@ std::shared_ptr<NativeAnimatedNodesManager> NativeAnimatedNodesManagerProvider::
 }
 
 struct AnimationClock {
+  std::atomic<bool> running{false};
   std::mutex mutex;
   std::shared_ptr<ContextContainer> context;
   std::shared_ptr<AnimatedModule> module;
@@ -74,7 +76,7 @@ struct AnimationClock {
 
 std::shared_ptr<AnimationClock> installAnimations(jsi::Runtime &rt, jsi::Object &modules,
     const std::shared_ptr<CallInvoker> &queue, const std::shared_ptr<ContextContainer> &context,
-    const std::shared_ptr<UIManager> &manager) {
+    const std::shared_ptr<UIManager> &manager, std::function<void()> frame) {
   auto clock = std::make_shared<AnimationClock>();
   clock->context = context;
   clock->commits = std::make_unique<MergedValueDispatcher>(
@@ -87,6 +89,15 @@ std::shared_ptr<AnimationClock> installAnimations(jsi::Runtime &rt, jsi::Object 
       [owner = clock.get()](auto &updates) { owner->commits->dispatch(updates); },
       [context](SurfaceId surface, const RawValue &raw, SharedColor &result) {
         fromRawValue(PropsParserContext{surface, *context}, raw, result);
+      },
+      [weak = std::weak_ptr(clock), frame = std::move(frame)](auto &&, bool) {
+        if (auto owner = weak.lock()) {
+          owner->running = true;
+          frame();
+        }
+      },
+      [weak = std::weak_ptr(clock)](bool) {
+        if (auto owner = weak.lock()) owner->running = false;
       });
   context->insert("UniKitAnimatedNodes", std::weak_ptr(clock->nodes));
   clock->module = std::make_shared<AnimatedModule>(queue, std::make_shared<NativeAnimatedNodesManagerProvider>());
@@ -100,6 +111,8 @@ void stopAnimations(AnimationClock &clock) {
   clock.nodes.reset();
   clock.module.reset();
 }
+
+bool Scene::animating() const { return animations && animations->running.load(); }
 
 void Scene::advanceAnimations(std::span<const int> mounted) {
   if (!animations) return;

@@ -16,6 +16,7 @@
   CADisplayLink *link;
   int result;
   bool benchmark;
+  double lastRender;
   int submitted, completed;
   uint64_t presentationID;
   std::vector<double> presented;
@@ -26,6 +27,7 @@
   bool updating, composing;
 }
 - (id<MTLCommandQueue>)renderQueue;
+- (BOOL)canSuspend;
 - (void)start;
 - (void)finish;
 - (void)fail:(const char *)message;

@@ -22,6 +22,9 @@ static void require(bool ok, const char *message) {
   result = 1;
   started = CACurrentMediaTime();
   [super start];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1400 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    self->link.paused = NO;
+  });
   if (korean) dispatch_async(dispatch_get_main_queue(), ^{
     [NSApp activateIgnoringOtherApps:YES];
     [self.window makeKeyAndOrderFront:nil];

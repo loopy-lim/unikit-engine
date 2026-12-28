@@ -54,6 +54,7 @@ NSColor *ink(uint32_t rgba) {
 }
 - (void)selectionChanged:(NSNotification *)notification {
   if (updating || !field || notification.object != field.currentEditor) return;
+  link.paused = NO;
   auto node = [self inputNode];
   NSTextView *editor = notification.object;
   if (editor.hasMarkedText) composing = true;
@@ -162,7 +163,10 @@ NSColor *ink(uint32_t rgba) {
   }
 }
 - (void)controlTextDidChange:(NSNotification *)notification {
-  if (notification.object == field) [self sendEdit:2];
+  if (notification.object == field) {
+    link.paused = NO;
+    [self sendEdit:2];
+  }
 }
 - (void)controlTextDidEndEditing:(NSNotification *)notification {
   if (notification.object == field && !updating) [self blurInput];
