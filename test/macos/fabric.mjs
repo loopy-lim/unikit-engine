@@ -7,7 +7,8 @@ import {project} from '../../src/project.mjs';
 import {metroConfig} from '../../src/runtime.mjs';
 
 if (process.platform !== 'darwin') throw new Error('Requires macOS');
-const benchmark = process.argv[2] === '--benchmark';
+const bunBenchmark = process.argv[2] === '--benchmark-bun';
+const benchmark = bunBenchmark || process.argv[2] === '--benchmark';
 const root = mkdtempSync(join(tmpdir(), 'unikit-fabric-'));
 try {
   for (const file of ['package.json', 'bun.lock']) copyFileSync(`runtime/js/${file}`, join(root, file));
@@ -23,13 +24,24 @@ try {
   const {metro, config} = await metroConfig(p);
   const out = join(root, 'app.bundle.js');
   await metro.runBuild(config, {entry: p.entry, platform: 'ios', dev: false, minify: false, out});
-  const host = benchmark ? doctor.host : resolve('.build/portable/fabric-test');
   const args = [resolve('runtime/portable/init.js'), out];
-  if (benchmark) args.push(p.app, '--benchmark');
-  for (let i = 0; i < (benchmark ? 5 : 1); ++i) {
-    execFileSync(host, args, {cwd: root, stdio: 'inherit', timeout: 20000});
-  }
-  if (!benchmark) {
+  const options = {cwd: root, stdio: 'inherit', timeout: 20000};
+  if (bunBenchmark) {
+    const modes = process.argv[3] ? ['baseline', 'full', 'partial'] : ['full', 'partial'];
+    for (let i = 0; i < 5; ++i) {
+      for (const mode of modes) {
+        const baseline = mode === 'baseline';
+        const runner = resolve(baseline ? process.argv[3] : 'runtime/portable', 'bun.mjs');
+        const addon = resolve(baseline ? process.argv[3] : '.build/portable', 'bun-app-test.node');
+        console.log(`round=${i + 1} variant=${mode}`);
+        execFileSync('bun', [runner, addon, ...args, p.app], {...options,
+          env: {...process.env, UNIKIT_TEST_RENDER: baseline ? 'partial' : mode}});
+      }
+    }
+  } else if (benchmark) {
+    for (let i = 0; i < 5; ++i) execFileSync(doctor.host, [...args, p.app, '--benchmark'], options);
+  } else {
+    execFileSync(resolve('.build/portable/fabric-test'), args, options);
     copyFileSync('test/macos/animation.js', join(root, 'animation.js'));
     const motion = join(root, 'animation.bundle.js');
     await metro.runBuild(config, {entry: 'animation.js', platform: 'ios', dev: false, minify: false, out: motion});

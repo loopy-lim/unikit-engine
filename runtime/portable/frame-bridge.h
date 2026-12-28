@@ -24,7 +24,7 @@ class FrameBridge {
 
  public:
   std::unique_ptr<WindowHost> window();
-  bool pump(Host &host);
+  bool pump(Host &host, bool *didTick = nullptr);
   void fail(std::string message);
   void close();
 };

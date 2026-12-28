@@ -34,6 +34,7 @@ export function launch(options) {
 if (!isMainThread) {
   const {addon, init, bundle, app, modules, storage, update} = workerData;
   const native = require(addon);
+  const afterMicrotasks = globalThis.queueMicrotask;
   const schedule = globalThis.setInterval;
   const cancel = globalThis.clearInterval;
   const defer = globalThis.setTimeout;
@@ -83,10 +84,15 @@ if (!isMainThread) {
       parentPort.close();
     }, 0);
   }
-  const timer = schedule(() => {
-    try { if (!native.pump()) finish(); }
-    catch (error) { finish(error); }
-  }, 4);
+  function pump(followUp = false) {
+    if (closing) return;
+    try {
+      const tick = native.pump();
+      if (tick === false) finish();
+      else if (tick && !followUp) afterMicrotasks(() => pump(true));
+    } catch (error) { finish(error); }
+  }
+  const timer = schedule(pump, 4);
   process.on('uncaughtException', finish);
   process.on('unhandledRejection', finish);
   parentPort.postMessage('ready');

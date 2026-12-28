@@ -91,7 +91,7 @@ struct FrameBridge::Window final : WindowHost {
 
 std::unique_ptr<WindowHost> FrameBridge::window() { return std::make_unique<Window>(*this); }
 
-bool FrameBridge::pump(Host &host) {
+bool FrameBridge::pump(Host &host, bool *didTick) {
   std::deque<Input> batch;
   uint64_t sequence;
   bool tick, stop;
@@ -104,6 +104,8 @@ bool FrameBridge::pump(Host &host) {
   }
   for (auto &event : batch) event(host);
   if (stop) return false;
+  if (didTick) *didTick = tick;
+  host.drainPendingTasks();
   if (tick) host.tick();
   auto &scene = host.scene;
   if (!scene.changes) {

@@ -90,6 +90,7 @@ std::string storagePath() {
   try { host->scroll(p.x, p.y, -step * event.scrollingDeltaX, -step * event.scrollingDeltaY); }
   catch (const std::exception &e) { [self fail:e.what()]; }
 }
+- (id<MTLCommandQueue>)renderQueue { return queue; }
 - (void)start {
   for (NSNotificationName name in @[NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification,
       NSApplicationDidHideNotification, NSApplicationDidUnhideNotification])
@@ -107,7 +108,7 @@ std::string storagePath() {
   if (!queue) throw std::runtime_error("Metal command queue unavailable");
   GrMtlBackendContext backend;
   backend.fDevice.retain((__bridge const void *)metal.device);
-  backend.fQueue.retain((__bridge const void *)queue);
+  backend.fQueue.retain((__bridge const void *)[self renderQueue]);
   context = GrDirectContexts::MakeMetal(backend);
   if (!context) throw std::runtime_error("Skia Metal unavailable");
   self.layer = metal;

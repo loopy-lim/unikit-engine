@@ -130,6 +130,7 @@ struct Host final : WindowHost {
   void dispatchScroll(const fb_scroll &event) override;
   void acceptScroll(const fb_scroll &event, uint64_t sequence);
   void edit(int tag, uint32_t phase, std::string text, int start, int end) override;
+  void drainPendingTasks();
   void update() override;
   void stop() override;
 };

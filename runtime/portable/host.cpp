@@ -258,6 +258,14 @@ void Host::openURL(const std::string &url) {
   r.rt.global().getPropertyAsFunction(r.rt, "__openURL").call(r.rt, jsi::String::createFromUtf8(r.rt, url));
   r.drain();
 }
+void Host::drainPendingTasks() {
+  auto &queue = *runtime->queue;
+  {
+    std::lock_guard lock(queue.mutex);
+    if (queue.tasks.empty()) return;
+  }
+  runtime->drain();
+}
 void Host::update() {
   auto &r = *runtime;
   r.pollImages(scene);

@@ -25,6 +25,7 @@
   uint64_t fieldGeneration;
   bool updating, composing;
 }
+- (id<MTLCommandQueue>)renderQueue;
 - (void)start;
 - (void)finish;
 - (void)fail:(const char *)message;

@@ -38,7 +38,7 @@ napi_value openWindow(napi_env env, napi_callback_info info) {
   const char *argv[] = {"bun", "", "", name.c_str()};
   Class view = DesktopView.class;
 #ifdef UNIKIT_APP_CHECK
-  view = NSClassFromString(name == "AnimationCheck" ? @"AnimationCheck" : @"AppCheck");
+  view = NSClassFromString(name == "AnimationCheck" ? @"AnimationCheck" : name == "Motion" ? @"MotionCheck" : @"AppCheck");
 #endif
   int code = runMacApp(4, argv, view, [](const char *const *, float, std::string, const char *) { return bridge.window(); });
   bridge.close();
@@ -62,10 +62,12 @@ napi_value start(napi_env env, napi_callback_info info) {
 
 napi_value pump(napi_env env, napi_callback_info) {
   if (!worker) throw std::runtime_error("Missing Bun worker");
-  bool running = bridge.pump(*worker);
+  bool tick = false;
+  bool running = bridge.pump(*worker, &tick);
   if (!running) worker->stop();
   napi_value result;
-  napi_get_boolean(env, running, &result);
+  if (running && !tick) napi_get_undefined(env, &result);
+  else napi_get_boolean(env, running, &result);
   return result;
 }
 

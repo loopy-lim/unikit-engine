@@ -231,7 +231,9 @@ int main(int argc, char **argv) {
     check(640, 0xff23486b, "640: 2");
     FrameBridge bridge;
     auto window = bridge.window();
-    bridge.pump(host);
+    bool tick = false;
+    if (!bridge.pump(host, &tick) || !tick) throw std::runtime_error("Missing initial worker tick");
+    if (!bridge.pump(host, &tick) || tick) throw std::runtime_error("Microtask follow-up advanced the frame clock");
     window->tick();
     auto &ui = window->scene;
     ui.nodes.at(1).text = "UI-only";
