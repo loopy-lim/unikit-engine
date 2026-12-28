@@ -23,5 +23,10 @@ jobs:
       - name: Install the pinned compiler and LLVM tools
         working-directory: runtime
         run: rustup toolchain install --profile minimal --component llvm-tools-preview --no-self-update
+      - name: Install Linux Clang and LLVM command-line tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang llvm
       - name: Run C, C++ and Rust wire checks
         run: python -B test/abi/check.py --native
