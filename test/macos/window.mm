@@ -49,6 +49,10 @@ int main(int argc, char **argv) {
   @autoreleasepool {
     if (argc != 3 && argc != 4) return 1;
     [NSApplication sharedApplication];
+    if (argc == 4 && !NSScreen.screens.count) {
+      fprintf(stderr, "--show requires a macOS graphical session; omit it for the hidden check\n");
+      return 1;
+    }
     init_commands();
     auto js = facebook::jsc::makeJSCRuntime();
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 120)

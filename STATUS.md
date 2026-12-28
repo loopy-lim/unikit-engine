@@ -33,8 +33,8 @@ UniKit Desktop은 개발 중인 실험판이다. **기존 앱을 실행하는 �
 ## macOS 및 Windows 검사
 
 - [macOS 카운터](test/macos/README.md)는 Metro에서 빌드한 RN 0.89.1 예제를 시스템 JavaScriptCore로 실행한다. M1 Max MacBook Pro(macOS 26.6.2 ARM64)와 macOS 15.8.2 x86_64 VM에서 AppKit 창의 마운트·크기 변경, 두 번의 `performClick:`, Rust 명령 호출과 React 상태 변경, 표면 해제를 확인했다. 범용 C++ Fabric·Skia 호스트가 아니다.
-- [Windows 카운터](test/windows/README.md)는 같은 컴포넌트와 Rust 명령을 Node.js·Win32에 연결하는 예제다. Windows 앱 호스트나 Linux용 AOT를 실행하지 않는다.
-- [ABI 검사](test/abi/README.md)는 C17·C++20과 Rust 구조체의 레이아웃 32개 항목과 함수 호출을 검사한다. macOS는 Apple Silicon과 x86_64 VM에서, [Linux x86_64·ARM64 및 Windows x64](https://github.com/loopy-lim/unikit-desktop/actions/runs/52273126737)는 GitHub 호스팅 러너에서 네이티브로 실행했다. 이 결과에는 앱 마운트나 렌더링이 포함되지 않는다.
+- [Windows 카운터](test/windows/README.md)는 같은 컴포넌트와 Rust 명령을 Node.js·Win32에 연결한다. [Windows Server 2025 x64](https://github.com/loopy-lim/unikit-desktop/actions/runs/52274080949/job/161657903986)에서 숨긴 창의 실제 버튼 위치·제목, 크기 변경, `BM_CLICK` 두 번과 해제를 확인했다. 두 OS 모두 자동 클릭 검사이며 물리 마우스를 사용한 검사는 아니다.
+- [ABI 검사](test/abi/README.md)는 C17·C++20과 Rust 구조체의 레이아웃 32개 항목과 함수 호출을 검사한다. macOS는 Apple Silicon과 x86_64 VM에서, [Linux와 Windows의 x86_64·ARM64](https://github.com/loopy-lim/unikit-desktop/actions/runs/52274080949)는 GitHub 호스팅 러너에서 네이티브로 실행했다. 이 결과에는 앱 마운트나 렌더링이 포함되지 않는다.
 
 ## 다음 검증
 

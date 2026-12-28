@@ -21,6 +21,6 @@ APPKIT_RESIZE RN_FABRIC_JS JSI_HOST_COMMAND 28 -> 35 -> 42 OK
 UNMOUNT OK
 ```
 
-자동 검사의 클릭은 `performClick:`이다. 실제 마우스 입력이나 디스플레이 성능을 측정하지 않는다. 이 어댑터는 예제의 `View → Text → RawText` 트리와 동기식 상태 변경만 처리한다. 타이머, 여러 컨트롤, 일반 RN 모듈, C++ Fabric 마운팅, Skia, Hermes Worklets, Bun AOT는 지원하지 않는다.
+`--show`는 디스플레이가 연결된 그래픽 세션에서 실행한다. 화면이 없는 SSH 세션에서는 `--show`를 생략한다. 자동 검사의 클릭은 `performClick:`이다. 실제 마우스 입력이나 디스플레이 성능을 측정하지 않는다. 이 어댑터는 예제의 `View → Text → RawText` 트리와 동기식 상태 변경만 처리한다. 타이머, 여러 컨트롤, 일반 RN 모듈, C++ Fabric 마운팅, Skia, Hermes Worklets, Bun AOT는 지원하지 않는다.
 
 이미 신뢰할 수 있는 동일 버전의 `ReactCommon` 소스와 이 예제의 Metro 번들을 준비한 환경에서는 `bash test/macos/check.sh /path/to/ReactCommon /path/to/app.bundle.js`로 JS 설치와 번들 생성을 생략할 수 있다. 이때도 Rust 의존성과 Xcode가 필요하다. 외부에서 받은 임의의 JS 파일을 전달하지 않는다.

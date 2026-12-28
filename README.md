@@ -5,9 +5,9 @@
 | 환경 | 실행할 수 있는 범위 |
 | --- | --- |
 | Linux x86_64 | Metro 개발 모드, Fast Refresh, AOT 빌드·재실행, 앱 폴더 패키징 |
-| Linux ARM64 | 실험용 빌드 경로와 대상 호스트를 이용한 패키징. 앱 검사는 QEMU에서 수행 |
+| Linux ARM64 | 네이티브 ABI 검사, 실험용 빌드 경로와 교차 패키징. 앱 검사는 QEMU에서 수행 |
 | macOS | AppKit에서 React Native 카운터 예제 실행, C/C++ ↔ Rust ABI 검사 |
-| Windows x64 | MSVC 대상 ABI 검사와 실험용 Win32 카운터. 범용 앱 호스트는 제공하지 않음 |
+| Windows | x64·ARM64 네이티브 ABI 검사, x64 Win32 카운터 예제. 범용 앱 호스트는 제공하지 않음 |
 
 [현재 검증 범위](STATUS.md) · [Linux 사용법](docs/linux.md) · [런타임 빌드와 구조](runtime/README.md) · [Mac 예제](test/macos/README.md) · [Windows 예제](test/windows/README.md) · [ABI 검사](test/abi/README.md)
 
