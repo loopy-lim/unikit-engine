@@ -1,0 +1,12 @@
+enable_language(OBJCXX)
+set(CMAKE_OBJCXX_STANDARD 20)
+get_filename_component(project_root "${CMAKE_CURRENT_SOURCE_DIR}" DIRECTORY)
+add_compile_options("-ffile-prefix-map=${project_root}=.")
+add_compile_definitions(GLOG_USE_GLOG_EXPORT RN_ALLOW_FRAMEWORKS)
+find_path(FOLLY folly/dynamic.h REQUIRED)
+find_library(folly_lib folly REQUIRED)
+find_library(fmt_lib fmt REQUIRED)
+find_library(glog_lib glog REQUIRED)
+set(platform_libs ${folly_lib} ${fmt_lib} ${glog_lib} "-framework AppKit"
+    "-framework Metal" "-framework QuartzCore" "-framework CoreText" "-framework CoreGraphics" icucore)
+set(platform_sources portable/apple-fonts.cpp portable/image.mm "${RN}/jsi/jsi/jsi.cpp")

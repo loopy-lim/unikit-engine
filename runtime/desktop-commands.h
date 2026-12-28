@@ -10,9 +10,14 @@
 namespace facebook::react {
 class DesktopCommands {
 public:
+  explicit DesktopCommands(bool handleFocus = false) : handleFocus_(handleFocus) {}
   struct Text {
     int32_t tag, count, start, end;
     std::optional<std::string> value;
+  };
+  struct Focus {
+    int32_t tag;
+    bool active;
   };
   struct Refresh {
     int32_t tag;
@@ -20,9 +25,13 @@ public:
   };
   struct Entry {
     std::weak_ptr<const EventEmitter> emitter;
-    std::variant<fb_scroll_command, Text, Refresh> command;
+    std::variant<fb_scroll_command, Text, Refresh, Focus> command;
   };
   void enqueue(const ShadowNode &node, const std::string &name, const folly::dynamic &args) {
+    if (handleFocus_ && (name == "focus" || name == "blur")) {
+      push({node.getEventEmitter(), Focus{node.getTag(), name == "focus"}}, 0);
+      return;
+    }
     if (name == "setNativeRefreshing") {
       if (!args.isArray() || args.size() != 1 || !args[0].isBool())
         throw std::invalid_argument("Invalid refresh command");
@@ -85,6 +94,7 @@ private:
     pending_.push_back(std::move(entry));
     bytes_ += bytes;
   }
+  const bool handleFocus_;
   std::mutex mutex_;
   std::vector<Entry> pending_;
   size_t bytes_ = 0;

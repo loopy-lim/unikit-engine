@@ -1,0 +1,104 @@
+#include "bun-jsi.h"
+#include "frame-bridge.h"
+#include "mac.h"
+#include <array>
+#include <stdexcept>
+
+#ifdef UNIKIT_APP_CHECK
+void installFrameProbe(napi_env env);
+#endif
+
+namespace {
+FrameBridge bridge;
+thread_local std::unique_ptr<Host> worker;
+
+std::string argument(napi_env env, napi_value arg, size_t limit = 16384) {
+  size_t n = 0;
+  if (napi_get_value_string_utf8(env, arg, nullptr, 0, &n) != napi_ok || n > limit)
+    throw std::runtime_error("Invalid UniKit argument");
+  std::string result(n, 0);
+  if (napi_get_value_string_utf8(env, arg, result.data(), n + 1, &n) != napi_ok || result.find('\0') != std::string::npos)
+    throw std::runtime_error("Invalid UniKit string");
+  return result;
+}
+
+template<size_t N> auto args(napi_env env, napi_callback_info info) {
+  size_t count = N;
+  std::array<napi_value, N> argv;
+  if (napi_get_cb_info(env, info, &count, argv.data(), nullptr, nullptr) != napi_ok || count != N)
+    throw std::runtime_error("Missing UniKit arguments");
+  std::array<std::string, N> result;
+  for (size_t i = 0; i < N; ++i) result[i] = argument(env, argv[i], i == 4 ? 32u << 20 : 16384);
+  return result;
+}
+
+napi_value openWindow(napi_env env, napi_callback_info info) {
+  if (![NSThread isMainThread]) throw std::runtime_error("Window requires the main thread");
+  auto [name] = args<1>(env, info);
+  const char *argv[] = {"bun", "", "", name.c_str()};
+  Class view = DesktopView.class;
+#ifdef UNIKIT_APP_CHECK
+  view = NSClassFromString(name == "AnimationCheck" ? @"AnimationCheck" : @"AppCheck");
+#endif
+  int code = runMacApp(4, argv, view, [](const char *const *, float, std::string, const char *) { return bridge.window(); });
+  bridge.close();
+  napi_value result;
+  napi_create_int32(env, code, &result);
+  return result;
+}
+
+napi_value start(napi_env env, napi_callback_info info) {
+  if ([NSThread isMainThread] || worker) throw std::runtime_error("Start a dedicated Bun worker");
+  auto [init, bundle, name, storage, update] = args<5>(env, info);
+#ifdef UNIKIT_APP_CHECK
+  if (name == "AnimationCheck") installFrameProbe(env);
+#endif
+  std::optional<std::string> source;
+  if (!update.empty()) source = std::move(update);
+  worker = std::make_unique<Host>(bunRuntime(env), init.c_str(), bundle.c_str(), name.c_str(),
+                                  800, 600, 1, storage, "inactive", std::move(source), true);
+  return nullptr;
+}
+
+napi_value pump(napi_env env, napi_callback_info) {
+  if (!worker) throw std::runtime_error("Missing Bun worker");
+  bool running = bridge.pump(*worker);
+  if (!running) worker->stop();
+  napi_value result;
+  napi_get_boolean(env, running, &result);
+  return result;
+}
+
+napi_value dispose(napi_env, napi_callback_info) {
+  worker.reset();
+  return nullptr;
+}
+
+napi_value fail(napi_env env, napi_callback_info info) {
+  auto [message] = args<1>(env, info);
+  bridge.fail(std::move(message));
+  return nullptr;
+}
+
+template<napi_callback fn> napi_value guarded(napi_env env, napi_callback_info info) {
+  @autoreleasepool {
+    try { return fn(env, info); }
+    catch (const std::exception &e) { napi_throw_error(env, nullptr, e.what()); }
+    return nullptr;
+  }
+}
+}
+
+NAPI_MODULE_INIT() {
+  auto bind = [&](const char *name, napi_callback fn) {
+    napi_value f;
+    napi_create_function(env, name, NAPI_AUTO_LENGTH, fn, nullptr, &f);
+    napi_set_named_property(env, exports, name, f);
+  };
+  bind("open", guarded<openWindow>);
+  bind("start", guarded<start>);
+  bind("pump", guarded<pump>);
+  bind("fail", guarded<fail>);
+  bind("dispose", guarded<dispose>);
+  return exports;
+}

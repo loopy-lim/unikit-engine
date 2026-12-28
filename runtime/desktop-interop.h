@@ -1,7 +1,9 @@
 #pragma once
 #include <jsi/jsi.h>
 #include "desktop-svg.h"
+#ifndef UNIKIT_PORTABLE
 #include "desktop-gestures.h"
+#endif
 
 inline void installDesktopViewConfigs(facebook::jsi::Runtime &rt) {
   namespace js = facebook::jsi;
@@ -33,10 +35,12 @@ inline void installDesktopViewConfigs(facebook::jsi::Runtime &rt) {
           config.setProperty(rt, bubbles ? "bubblingEventTypes" : "directEventTypes", std::move(direct));
           constants.setProperty(rt, name, std::move(config));
         };
+        facebook::react::addDesktopSvgConfigs(view);
+#ifndef UNIKIT_PORTABLE
         view("RCTDragDropView", {"mode", "scope", "dropTypes"}, {"DragEnter", "DragOver", "DragLeave", "Drop"});
         view("ContextMenu", {"actions", "disabled"}, {"Press", "Cancel"}, true);
-        facebook::react::addDesktopSvgConfigs(view);
         facebook::react::addDesktopGestureConfigs(view);
+#endif
         constants.setProperty(rt, "genericDirectEventTypes", js::Object(rt));
         constants.setProperty(rt, "genericBubblingEventTypes", js::Object(rt));
         return constants;

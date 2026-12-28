@@ -1,0 +1,222 @@
+import {execFileSync} from 'node:child_process';
+import {accessSync, chmodSync, constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {relocateMacHost, signMac} from './mac-runtime.mjs';
+import {digest, json} from './project.mjs';
+import {updateKey, updates} from './updates.mjs';
+import {launchWindows, metroConfig, stageAssets} from './runtime.mjs';
+
+const init = fileURLToPath(new URL('../runtime/portable/init.js', import.meta.url));
+const prebuilt = fileURLToPath(new URL('../prebuilt/', import.meta.url));
+const metadata = existsSync(prebuilt) ? json(join(prebuilt, 'runtime.json')) : null;
+
+export const macEngine = metadata ? 'jsc' : 'bun';
+const portable = fileURLToPath(new URL('../runtime/portable/', import.meta.url));
+
+export function macHost(engine = macEngine) {
+  if (metadata && engine === 'bun') throw new Error('Bun requires a source build of UniKit');
+  const file = engine === 'bun' ? 'unikit_bun.node' : 'rn-host';
+  const host = metadata ? join(prebuilt, 'MacOS', file) : fileURLToPath(new URL(`../.build/portable/${file}`, import.meta.url));
+  if (metadata) {
+    const os = execFileSync('/usr/bin/sw_vers', ['-productVersion'], {encoding: 'utf8'}).trim();
+    if (metadata.arch !== process.arch || os.localeCompare(metadata.minimum, 'en', {numeric: true}) < 0) {
+      throw new Error(`Requires macOS ${metadata.minimum}+ ${metadata.arch}`);
+    }
+  }
+  try {
+    accessSync(host, constants.X_OK);
+    return host;
+  } catch {
+    throw new Error(metadata ? 'Missing prebuilt macOS host: reinstall @unikit-bridge/engine' :
+      'Missing macOS host: run bash runtime/portable/build-macos.sh');
+  }
+}
+
+export async function bundleMacApp(p, dir) {
+  const {metro, config} = await metroConfig(p);
+  config.resolver.useWatchman = false;
+  const out = join(dir, 'app.bundle.js');
+  const {assets} = await metro.runBuild(config, {entry: p.entry, platform: 'ios', dev: false, minify: false, assets: true, out});
+  stageAssets(dir, assets);
+  return out;
+}
+
+export async function macos(p, engine = macEngine, modules = []) {
+  const host = macHost(engine);
+  if (modules.length && engine !== 'bun') throw new Error('--module requires Bun');
+  const dir = mkdtempSync(join(tmpdir(), 'unikit-macos-'));
+  try {
+    const out = await bundleMacApp(p, dir);
+    if (engine === 'bun') {
+      await launchWindows(p, 'bun', undefined, start => start([join(portable, 'bun.mjs'), host, init, out, p.app, ...modules]));
+    } else {
+      await launchWindows(p, host, undefined, start => start([init, out, p.app]));
+    }
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+}
+
+function appName(p) {
+  if (p.app !== p.app.trim() || /^[.]/.test(p.app) || /[/:\\\p{Cc}]/u.test(p.app) || Buffer.byteLength(p.app) > 100) {
+    throw new Error('Invalid macOS app name');
+  }
+  return `${p.app}.app`;
+}
+
+function verify(bundle, app) {
+  const info = join(bundle, 'Contents', 'Info.plist');
+  if (!lstatSync(bundle, {throwIfNoEntry: false})?.isDirectory() || !existsSync(info) ||
+      execFileSync('/usr/bin/plutil', ['-extract', 'UniKitApp', 'raw', '-o', '-', info], {encoding: 'utf8'}).trim() !== app) {
+    throw new Error(`Expected a UniKit build at ${bundle}`);
+  }
+  execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);
+}
+
+export async function runMacApp(p, output = join(p.root, 'dist'), update) {
+  const bundle = join(output, appName(p));
+  verify(bundle, p.app);
+  if (update) {
+    const path = join(bundle, 'Contents', 'Resources', 'unikit.json');
+    if (!existsSync(path)) throw new Error('Build with --engine bun --update-key first');
+    await updates(json(path)).stage(update);
+  }
+  return launchWindows(p, join(bundle, 'Contents', 'MacOS', 'rn-host'), undefined, start => start([]));
+}
+
+function writeInfo(p, id, contents, minimum) {
+  const version = /^\d+\.\d+\.\d+/.exec(json(join(p.root, 'package.json')).version)?.[0] ?? '1.0.0';
+  const info = {
+    CFBundleExecutable: 'rn-host', CFBundlePackageType: 'APPL', CFBundleInfoDictionaryVersion: '6.0',
+    CFBundleIdentifier: id,
+    CFBundleName: p.app, CFBundleDisplayName: p.app, CFBundleVersion: '1', CFBundleShortVersionString: version,
+    LSMinimumSystemVersion: minimum, NSHighResolutionCapable: true, UniKitApp: p.app,
+  };
+  execFileSync('/usr/bin/plutil', ['-convert', 'xml1', '-o', join(contents, 'Info.plist'), '-'], {input: JSON.stringify(info)});
+}
+
+function compileAot(temp, executable, resources) {
+  const arch = process.arch === 'arm64' ? 'aarch64' : 'x64';
+  const compiler = fileURLToPath(new URL(`../.build/bun-aot/bun-darwin-${arch}/bun`, import.meta.url));
+  if (!existsSync(compiler)) throw new Error('Run bash runtime/portable/setup-aot.sh first');
+  const revision = execFileSync(compiler, ['--revision'], {encoding: 'utf8'}).trim();
+  if (revision !== '1.5.0+9749a871a') throw new Error(`Expected Bun 1.5.0+9749a871a for AOT, got ${revision}`);
+  const boot = readFileSync(join(resources, 'init.js'), 'utf8');
+  const bundle = readFileSync(join(resources, 'app.bundle.js'), 'utf8');
+  writeFileSync(join(temp, 'compiled.mjs'), `globalThis.__unikitAotInit = function () {\n${boot}\n};\nglobalThis.__unikitAotEntry = function () {\n${bundle}\n};\n`);
+  writeFileSync(join(temp, 'entry.mjs'), `import './compiled.mjs';\nimport ${JSON.stringify(join(portable, 'standalone.mjs'))};\n`);
+  execFileSync(compiler, ['compile', '--no-script', '--no-compile-function-source', '--aot-allow-code-from-disk',
+    `--outfile=${executable}`, './entry.mjs'], {cwd: temp, maxBuffer: 16 * 1024 * 1024});
+  rmSync(join(resources, 'app.bundle.js'));
+  rmSync(join(resources, 'init.js'));
+}
+
+function bundleBun(host, temp, contents, p, id, publicKey, modules, aot) {
+  const {app} = p;
+  const resolve = createRequire(join(p.root, 'package.json')).resolve;
+  const addons = { 'unikit_bun.node': host };
+  const names = modules.map((name, index) => {
+    const file = resolve(name);
+    if (!file.endsWith('.node')) throw new Error(`Only Node-API .node files can be packaged: ${name}`);
+    if (Object.values(addons).includes(file)) throw new Error(`Duplicate native library: ${name}`);
+    const target = `module-${index}.node`;
+    addons[target] = file;
+    return target;
+  });
+  const executable = join(temp, 'rn-host');
+  const resources = join(contents, 'Resources');
+  if (aot) compileAot(temp, executable, resources);
+  else execFileSync('bun', ['build', '--compile', '--bytecode', '--format=esm', '--no-compile-autoload-dotenv',
+    '--no-compile-autoload-bunfig', `--outfile=${executable}`, 'standalone.mjs'], {cwd: portable});
+  const metadata = relocateMacHost(executable, contents, undefined, addons);
+  const files = [executable, ...Object.values(addons)];
+  if (!aot) files.push(init, join(resources, 'app.bundle.js'));
+  const hashes = files.map(path => digest(readFileSync(path)));
+  const runtime = digest(JSON.stringify([app, id, ...hashes]));
+  writeFileSync(join(resources, 'unikit.json'), JSON.stringify({app, id, runtime, publicKey, modules: names, aot}));
+  return metadata;
+}
+
+export async function buildMacApp(p, output = join(p.root, 'dist'), id, packageDisk = false, options = {}) {
+  const {engine = macEngine, key, modules = [], aot = false} = options;
+  if (aot && engine !== 'bun') throw new Error('--aot requires Bun');
+  const host = macHost(engine);
+  if (modules.length && engine !== 'bun') throw new Error('--module requires Bun');
+  id ??= `dev.unikit.app-${digest(p.app).slice(0, 16)}`;
+  if (key && engine !== 'bun') throw new Error('--update-key requires Bun');
+  const publicKey = key && updateKey(readFileSync(key, 'utf8'));
+  const name = appName(p);
+  const dest = join(output, name);
+  const dmg = join(output, `${p.app}.dmg`);
+  const stat = file => lstatSync(file, {throwIfNoEntry: false});
+  const previous = stat(dest);
+  if (previous) verify(dest, p.app);
+  const disk = packageDisk && stat(dmg);
+  const checksum = packageDisk && stat(`${dmg}.sha256`);
+  if (packageDisk) {
+    if ((disk || checksum) && (!disk?.isFile() || !checksum?.isFile() || checksum.size !== 65 ||
+        readFileSync(`${dmg}.sha256`, 'utf8') !== `${digest(readFileSync(dmg))}\n`)) {
+      throw new Error(`Refusing to replace an unmanaged disk image: ${dmg}`);
+    }
+  }
+  mkdirSync(output, {recursive: true});
+  const temp = mkdtempSync(join(output, '.unikit-package-'));
+  const volume = join(temp, 'volume');
+  const bundle = join(volume, name);
+  const contents = join(bundle, 'Contents');
+  const resources = join(contents, 'Resources');
+  let keepBackup = false;
+  try {
+    mkdirSync(resources, {recursive: true});
+    await bundleMacApp(p, resources);
+    copyFileSync(init, join(resources, 'init.js'));
+    if (metadata) {
+      for (const dir of ['MacOS', 'Frameworks']) cpSync(join(prebuilt, dir), join(contents, dir), {recursive: true});
+      chmodSync(join(contents, 'MacOS', 'rn-host'), 0o755);
+      cpSync(join(prebuilt, 'licenses'), join(resources, 'licenses'), {recursive: true});
+    }
+    const {minimum} = metadata ?? (engine === 'bun' ? bundleBun(host, temp, contents, p, id, publicKey, modules, aot) : relocateMacHost(host, contents));
+    writeInfo(p, id, contents, minimum);
+    signMac(bundle);
+    verify(bundle, p.app);
+    const image = join(temp, 'installer.dmg');
+    if (packageDisk) {
+      symlinkSync('/Applications', join(volume, 'Applications'));
+      execFileSync('/usr/bin/hdiutil', ['create', '-quiet', '-fs', 'HFS+', '-format', 'UDZO', '-volname', p.app,
+        '-srcfolder', volume, image]);
+      execFileSync('/usr/bin/hdiutil', ['verify', '-quiet', image]);
+      writeFileSync(`${image}.sha256`, `${digest(readFileSync(image))}\n`);
+    }
+    const outputs = [[bundle, dest, previous]];
+    if (packageDisk) outputs.push([image, dmg, disk], [`${image}.sha256`, `${dmg}.sha256`, checksum]);
+    const rollback = [];
+    try {
+      for (const [source, target, original] of outputs) {
+        const current = stat(target);
+        if (current?.ino !== original?.ino || current?.ctimeMs !== original?.ctimeMs) {
+          throw new Error(`Output changed during build: ${target}`);
+        }
+        if (original) {
+          const backup = `${source}.old`;
+          renameSync(target, backup);
+          rollback.push(() => renameSync(backup, target));
+        }
+        renameSync(source, target);
+        rollback.push(() => renameSync(target, source));
+      }
+    } catch (error) {
+      keepBackup = true;
+      for (const undo of rollback.reverse()) undo();
+      keepBackup = false;
+      throw error;
+    }
+    console.log(`Built ${dest}`);
+    if (packageDisk) console.log(`Packaged ${dmg}`);
+  } finally {
+    if (keepBackup) console.error(`Restore previous build from ${temp}`);
+    else rmSync(temp, {recursive: true, force: true});
+  }
+}

@@ -1,0 +1,115 @@
+#include "animation.h"
+#include "host.h"
+#include <React/RendererCore.h>
+#include <react/renderer/animated/AnimatedModule.h>
+#include <react/renderer/components/view/BaseViewProps.h>
+#include <react/renderer/components/view/conversions.h>
+#include <react/renderer/uimanager/UIManager.h>
+#include <react/renderer/uimanager/UIManagerBinding.h>
+#include <algorithm>
+#include <bit>
+#include <folly/ScopeGuard.h>
+#include <mutex>
+
+using namespace facebook::react;
+namespace jsi = facebook::jsi;
+
+namespace facebook::react {
+NativeAnimatedNodesManagerProvider::NativeAnimatedNodesManagerProvider(
+    NativeAnimatedNodesManager::StartOnRenderCallback start,
+    NativeAnimatedNodesManager::StopOnRenderCallback stop,
+    NativeAnimatedNodesManager::FrameRateListenerCallback listener)
+    : startOnRenderCallback_(std::move(start)), stopOnRenderCallback_(std::move(stop)),
+      frameRateListenerCallback_(std::move(listener)) {}
+
+std::shared_ptr<NativeAnimatedNodesManager> NativeAnimatedNodesManagerProvider::getOrCreate(
+    jsi::Runtime &rt, std::shared_ptr<CallInvoker>) {
+  auto binding = UIManagerBinding::getBinding(rt);
+  auto context = binding->getUIManager().getContextContainer();
+  auto nodes = context->find<std::weak_ptr<NativeAnimatedNodesManager>>("UniKitAnimatedNodes");
+  if (!nodes || nodes->expired()) throw jsi::JSError(rt, "No active UniKit animation clock");
+  return nodes->lock();
+}
+}
+
+struct AnimationClock {
+  std::mutex mutex;
+  std::shared_ptr<ContextContainer> context;
+  std::shared_ptr<AnimatedModule> module;
+  std::shared_ptr<NativeAnimatedNodesManager> nodes;
+  std::unique_ptr<MergedValueDispatcher> commits;
+  Scene *target = nullptr;
+
+  void apply(Tag tag, const folly::dynamic &props) {
+    if (!target || !props.isObject()) return;
+    auto it = target->nodes.find(tag);
+    if (it == target->nodes.end()) return;
+    auto &p = it->second.props;
+    if (auto opacity = props.get_ptr("opacity"); opacity && opacity->isNumber()) {
+      float next = std::clamp(float(opacity->asDouble()), 0.f, 1.f);
+      if (p.opacity != next) {
+        p.opacity = next;
+        target->changed(tag);
+      }
+    }
+    if (auto transform = props.get_ptr("transform"); transform && transform->isArray()) {
+      Transform parsed;
+      fromRawValue(PropsParserContext{1, *context}, RawValue(*transform), parsed);
+      auto m = BaseViewProps::resolveTransform({p.layout.width, p.layout.height}, parsed, {}).matrix;
+      const float affine[] = {m[0], m[1], m[4], m[5], m[12], m[13]};
+      if (!std::equal(std::begin(affine), std::end(affine), p.affine)) {
+        std::copy_n(affine, 6, p.affine);
+        target->changed(tag);
+      }
+    }
+    if (auto color = props.get_ptr("backgroundColor"); color && color->isNumber()) {
+      auto next = std::rotl(uint32_t(color->asInt()), 8);
+      if (p.style.background_rgba != next) {
+        p.style.background_rgba = next;
+        target->changed(tag);
+      }
+    }
+  }
+};
+
+std::shared_ptr<AnimationClock> installAnimations(jsi::Runtime &rt, jsi::Object &modules,
+    const std::shared_ptr<CallInvoker> &queue, const std::shared_ptr<ContextContainer> &context,
+    const std::shared_ptr<UIManager> &manager) {
+  auto clock = std::make_shared<AnimationClock>();
+  clock->context = context;
+  clock->commits = std::make_unique<MergedValueDispatcher>(
+      [queue](std::function<void()> &&task) { queue->invokeAsync(std::move(task)); },
+      [weak = std::weak_ptr(manager)](std::unordered_map<Tag, folly::dynamic> &&changes) {
+        if (auto ui = weak.lock()) ui->updateShadowTree(std::move(changes));
+      });
+  clock->nodes = std::make_shared<NativeAnimatedNodesManager>(
+      [owner = clock.get()](Tag tag, const folly::dynamic &props) { owner->apply(tag, props); },
+      [owner = clock.get()](auto &updates) { owner->commits->dispatch(updates); },
+      [context](SurfaceId surface, const RawValue &raw, SharedColor &result) {
+        fromRawValue(PropsParserContext{surface, *context}, raw, result);
+      });
+  context->insert("UniKitAnimatedNodes", std::weak_ptr(clock->nodes));
+  clock->module = std::make_shared<AnimatedModule>(queue, std::make_shared<NativeAnimatedNodesManagerProvider>());
+  TurboModuleWithJSIBindings::installJSIBindings(clock->module, rt);
+  modules.setProperty(rt, "NativeAnimatedModule", jsi::Object::createFromHostObject(rt, clock->module));
+  return clock;
+}
+
+void stopAnimations(AnimationClock &clock) {
+  std::lock_guard lock(clock.mutex);
+  clock.nodes.reset();
+  clock.module.reset();
+}
+
+void Scene::advanceAnimations(std::span<const int> mounted) {
+  if (!animations) return;
+  auto &clock = *animations;
+  std::lock_guard lock(clock.mutex);
+  if (!clock.nodes) return;
+  clock.target = this;
+  auto reset = folly::makeGuard([&clock] { clock.target = nullptr; });
+  clock.nodes->onRender();
+  if (!mounted.empty() && clock.nodes->hasManagedProps()) {
+    for (int tag : mounted) clock.apply(tag, clock.nodes->getManagedProps(tag));
+  }
+}

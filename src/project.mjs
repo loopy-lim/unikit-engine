@@ -27,7 +27,7 @@ export function resolveHost(env = process.env, arch = process.arch) {
   }
   const target = env.UNIKIT_DESKTOP_HOST || fileURLToPath(new URL('../.build/runtime/rn-host', import.meta.url));
   if (!statSync(target, { throwIfNoEntry: false })) {
-    const build = arch === 'x64' && process.arch === arch ? 'Run bun run runtime:build in unikit-desktop or set' : 'Set';
+    const build = arch === 'x64' && process.arch === arch ? 'Run bun run runtime:build in unikit-engine or set' : 'Set';
     throw new Error(`Missing runtime: ${target}. ${build} UNIKIT_DESKTOP_HOST to a Linux ${arch} host`);
   }
   const host = realpathSync(target);
@@ -77,7 +77,7 @@ export function resolveEntry(root, main, override) {
   }
   const file = candidates.find(path => statSync(path, { throwIfNoEntry: false })?.isFile());
   if (!file) throw new Error(`Missing entry ${requested}: use --entry FILE`);
-  return inside(root, realpathSync(file));
+  return inside(realpathSync(root), realpathSync(file));
 }
 
 export function metroRequire(require) {

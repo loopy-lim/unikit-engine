@@ -1,12 +1,19 @@
 #include "mount.h"
-#ifdef UNIKIT_DESKTOP_COMPONENTS
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
 #include "desktop-components.h"
-#include "desktop-overlays.h"
 #include "desktop-svg.h"
+#endif
+#ifdef UNIKIT_PORTABLE
+void portableFocus(void *, int32_t, bool);
+#endif
+#ifdef UNIKIT_DESKTOP_COMPONENTS
+#include "desktop-overlays.h"
 #include "desktop-effects.h"
 #include <react/renderer/components/root/RootShadowNode.h>
 #include "desktop-gestures.h"
 #include <react/renderer/components/text/SelectableParagraphShadowNode.h>
+#endif
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
 #include <react/renderer/components/scrollview/ScrollViewEventEmitter.h>
 #endif
 #include <React/RendererCore.h>
@@ -194,7 +201,7 @@ struct Mount {
   std::unordered_map<Tag, uint64_t> generations;
   uint64_t serial = 0;
   std::unordered_map<Tag, std::shared_ptr<const EventEmitter>> emitters;
-#ifdef UNIKIT_DESKTOP_COMPONENTS
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
   struct ScrollRegistration {
     ScrollViewShadowNode::ConcreteState::Shared state;
     double interval = 0;
@@ -224,6 +231,7 @@ struct Mount {
   };
   std::unordered_map<Tag, ScrollRegistration> scrollStates;
   std::unordered_map<Tag, std::pair<uint64_t, std::string>> remote;
+#ifdef UNIKIT_DESKTOP_COMPONENTS
   std::unordered_map<Tag, DesktopModalShadowNode::ConcreteState::Shared> modalStates;
   struct MenuRegistration {
     uint64_t changed;
@@ -231,6 +239,7 @@ struct Mount {
     std::shared_ptr<const ContextMenuProps> props;
   };
   std::unordered_map<Tag, MenuRegistration> menus;
+#endif
 
   static void finishImage(const ImageEventEmitter &emitter, const std::string &uri, int width, int height) {
     if (width > 0 && height > 0) {
@@ -290,34 +299,41 @@ struct Mount {
 #ifdef UNIKIT_DESKTOP_COMPONENTS
       else if (isDesktopGestureComponent(view.componentHandle))
         item.kind = 1;
+#endif
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
       else if (view.componentHandle == DesktopScreen::Handle())
         item.kind = 8;
       else if (view.componentHandle == DesktopRefresh::Handle())
         item.kind = 14;
       else if (view.componentHandle == DesktopNavigation::Handle() ||
-               view.componentHandle == DesktopSafeView::Handle() ||
-               view.componentHandle == DesktopScreenContainer::Handle() ||
-               view.componentHandle == DesktopProvider::Handle() ||
-               view.componentHandle == ScrollContentViewShadowNode::Handle())
+               view.componentHandle == DesktopScreenContainer::Handle())
         item.kind = 1;
-      else if (view.componentHandle == ScrollViewShadowNode::Handle())
-        item.kind = 5;
-      else if (view.componentHandle == TextInputShadowNode::Handle())
-        item.kind = 6;
       else if (view.componentHandle == DesktopSpinner::Handle())
         item.kind = 7;
-      else if (view.componentHandle == DesktopImage::Handle())
-        item.kind = 4;
-      else if (view.componentHandle == DesktopDrop::Handle())
-        item.kind = 11;
       else if (auto kind = desktopSvgKind(view.componentHandle))
         item.kind = kind;
+#endif
+#ifdef UNIKIT_DESKTOP_COMPONENTS
+      else if (view.componentHandle == DesktopDrop::Handle())
+        item.kind = 11;
       else if (view.componentHandle == SelectableParagraphShadowNode::Handle())
         item.kind = 2;
       else if (view.componentHandle == DesktopModalShadowNode::Handle())
         item.kind = 9;
       else if (view.componentHandle == DesktopContextMenu::Handle())
         item.kind = 10;
+#endif
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
+      else if (view.componentHandle == ScrollContentViewShadowNode::Handle() ||
+               view.componentHandle == DesktopSafeView::Handle() ||
+               view.componentHandle == DesktopProvider::Handle())
+        item.kind = 1;
+      else if (view.componentHandle == TextInputShadowNode::Handle())
+        item.kind = 6;
+      else if (view.componentHandle == DesktopImage::Handle())
+        item.kind = 4;
+      else if (view.componentHandle == ScrollViewShadowNode::Handle())
+        item.kind = 5;
 #endif
       else if (view.componentHandle == ParagraphShadowNode::Handle())
         item.kind = 2;
@@ -436,6 +452,8 @@ struct Mount {
             action.append(bytes);
           item.actions_len = bytes.size() - item.actions_offset;
         }
+#endif
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
         if (item.kind == 8) {
           const auto active = static_cast<const ScreenProps &>(*view.props).activityState;
           if (active != 0 && active != 1 && active != 2)
@@ -448,6 +466,8 @@ struct Mount {
           const auto &spinner = static_cast<const SpinnerProps &>(*view.props);
           item.style.text_rgba = spinner.animating ? rgba(spinner.color) : 0;
         }
+#endif
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
         if (item.kind == 6) {
           const auto &input = static_cast<const TextInputProps &>(*view.props);
           if (input.text.size() > FB_MAX_INPUT_BYTES)
@@ -556,15 +576,17 @@ struct Mount {
       if (change.type == M::Delete) {
         generations.erase(view.tag);
         emitters.erase(view.tag);
-#ifdef UNIKIT_DESKTOP_COMPONENTS
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
         scrollStates.erase(view.tag);
+        remote.erase(view.tag);
+#endif
+#ifdef UNIKIT_DESKTOP_COMPONENTS
         modalStates.erase(view.tag);
         menus.erase(view.tag);
-        remote.erase(view.tag);
 #endif
       }
     }
-#ifdef UNIKIT_DESKTOP_COMPONENTS
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
     std::unordered_map<std::string_view, uint32_t> offsets;
     for (auto index : imageUpdates) {
       const auto &view = transaction.getMutations()[index].newChildShadowView;
@@ -597,7 +619,7 @@ struct Mount {
                    results.data()};
     if (fb_mount(frameContext ? frameContext : ctx, &batch))
       throw std::runtime_error("Rust rejected mounting transaction");
-#ifdef UNIKIT_DESKTOP_COMPONENTS
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
     for (size_t i = 0; i < results.size(); ++i) {
       const auto &change = transaction.getMutations()[imageUpdates[i]];
       const auto &view = change.newChildShadowView;
@@ -759,7 +781,7 @@ MountSink makeMount(void *ctx, uint64_t epoch) {
         return std::count_if(mount->observed.begin(), mount->observed.end(),
                              [](auto &ref) { return !ref.expired(); });
       }
-#ifdef UNIKIT_DESKTOP_COMPONENTS
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
       ,
       [mount](const fb_scroll &s) -> std::optional<ScrollEvent> {
         if (s.epoch != mount->epoch || !mount->generations.contains(s.tag) ||
@@ -802,6 +824,16 @@ MountSink makeMount(void *ctx, uint64_t epoch) {
         return event;
       },
       [mount](const DesktopCommands::Entry &entry, const std::shared_ptr<const EventEmitter> &emitter) {
+        if (const auto *focus = std::get_if<DesktopCommands::Focus>(&entry.command)) {
+#ifdef UNIKIT_PORTABLE
+          auto it = mount->emitters.find(focus->tag);
+          if (it != mount->emitters.end() && it->second == emitter &&
+              std::dynamic_pointer_cast<const TextInputEventEmitter>(emitter))
+            portableFocus(mount->ctx, focus->tag, focus->active);
+#endif
+          return;
+        }
+#ifdef UNIKIT_DESKTOP_COMPONENTS
         if (const auto *refresh = std::get_if<DesktopCommands::Refresh>(&entry.command)) {
           auto it = mount->emitters.find(refresh->tag);
           if (it == mount->emitters.end() || it->second != emitter ||
@@ -812,6 +844,7 @@ MountSink makeMount(void *ctx, uint64_t epoch) {
             throw std::runtime_error("Refresh command delivery failed");
           return;
         }
+#endif
         if (const auto *text = std::get_if<DesktopCommands::Text>(&entry.command)) {
           auto it = mount->emitters.find(text->tag);
           if (it == mount->emitters.end() || it->second != emitter ||
@@ -824,6 +857,7 @@ MountSink makeMount(void *ctx, uint64_t epoch) {
             throw std::runtime_error("Text command delivery failed");
           return;
         }
+#ifdef UNIKIT_DESKTOP_COMPONENTS
         auto command = std::get<fb_scroll_command>(entry.command);
         if (!mount->scrollStates.contains(command.tag) || mount->emitters.at(command.tag) != emitter)
           return;
@@ -831,6 +865,7 @@ MountSink makeMount(void *ctx, uint64_t epoch) {
         command.generation = mount->generations.at(command.tag);
         if (fb_scroll_to(mount->ctx, &command))
           throw std::runtime_error("Scroll command delivery failed");
+#endif
       },
       [mount](const fb_input &input, const std::string &text, int32_t count, int32_t start, int32_t end) {
         if (input.epoch != mount->epoch || !mount->generations.contains(input.tag) ||
@@ -877,6 +912,8 @@ MountSink makeMount(void *ctx, uint64_t epoch) {
         Mount::finishImage(*emitter, it->second.second, image.width, image.height);
         mount->remote.erase(it);
       },
+#endif
+#ifdef UNIKIT_DESKTOP_COMPONENTS
       [mount](const fb_input &event, int32_t index, const std::string &data) {
         if (mount->epoch != event.epoch || !mount->generations.contains(event.tag) ||
             mount->generations.at(event.tag) != event.generation)
