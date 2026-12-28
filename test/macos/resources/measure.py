@@ -6,8 +6,9 @@ import sys
 import time
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageChops
 
+cwd = Path.cwd()
 root = Path('.build/resources').resolve()
 os.chdir(root)
 os.environ.pop('ELECTRON_RUN_AS_NODE', None)
@@ -18,6 +19,7 @@ def usage(pid):
     rows = sp.check_output(['./usage', str(pid)], text=True).splitlines()
     data = [list(map(float, row.split())) for row in rows]
     return {'time': time.monotonic(), 'pids': sorted(int(row[0]) for row in data),
+            'peak': data[0][4] / 2**20 if len(data) == 1 else None,
             'cpu': sum(row[1] for row in data), 'footprint': sum(row[2] for row in data) / 2**20,
             'rss': sum(row[3] for row in data) / 2**20}
 
@@ -35,6 +37,11 @@ def screenshot(pid, path):
         if not 230000 < blue < 310000:
             raise RuntimeError(f'Missing 100-cell grid in {path}: {blue}')
         return size, round(yellow / (3 * 24 * 4), 2)
+
+
+def content_pixels(path):
+    with Image.open(path) as image:
+        return image.crop((0, 64, image.width, image.height)).convert('RGB')
 
 
 def measure(name, round_id, profile=False):
@@ -86,11 +93,18 @@ def measure(name, round_id, profile=False):
             raise RuntimeError(f'{prefix}: unexpected screen {size} {mid_size} {end_size}, progress {idle} {mid} {end}')
         if name == 'electron' and result['active']['processes'] < 4:
             raise RuntimeError('Missing Electron helpers')
-        if name in ('hermes', 'hermes-rustra', 'default'):
+        if name in ('hermes', 'hermes-rustra', 'default', 'baseline'):
             output = Path(prefix + '.log').read_text()
-            marker = {'hermes-rustra': 'RUSTRA_HERMES_ADD_OK', 'default': 'RUSTRA_ENGINE_OK'}.get(name, '')
+            marker = {'hermes-rustra': 'RUSTRA_HERMES_ADD_OK', 'default': 'RUSTRA_ENGINE_OK', 'baseline': 'RUSTRA_ENGINE_OK'}.get(name, '')
             if 'RESOURCE_DONE 100 ' not in output or marker not in output:
                 raise RuntimeError(f'{prefix}: missing workload or Rustra call')
+        if name in ('default', 'baseline'):
+            at(10.5)
+            settled = usage(proc.pid)
+            if settled['pids'] != [proc.pid] or settled['peak'] < max(s['footprint'] for series in samples.values() for s in series):
+                raise RuntimeError(f'{prefix}: invalid single-process peak')
+            result['peak'] = settled['peak']
+            result['settled'] = settled['footprint']
         for profiler in profilers:
             if profiler.wait(timeout=5) != 0:
                 raise RuntimeError(f'{prefix}: sample failed')
@@ -119,7 +133,10 @@ if __name__ == '__main__':
     default = sys.argv[1:] == ['--compare-default']
     if default or 'default' in sys.argv[1:]:
         apps = {'bun': 'default-bun/ResourceProbe.app', 'default': 'default/ResourceProbe.app'}
-    if sys.argv[1:] and not (compare or hermes or default):
+    memory = len(sys.argv) == 3 and sys.argv[1] == '--compare-memory'
+    if memory:
+        apps = {'baseline': cwd / sys.argv[2] / 'ResourceProbe.app', 'default': 'default/ResourceProbe.app'}
+    if sys.argv[1:] and not (compare or hermes or default or memory):
         for app in sys.argv[1:]:
             measure(app, 'profile', True)
     else:
@@ -132,11 +149,23 @@ if __name__ == '__main__':
         for path in apps.values():
             if not Path(path).is_dir():
                 raise FileNotFoundError(path)
-        prefix = 'default-' if default else 'hermes-' if hermes else 'idle-' if compare else ''
+        prefix = 'memory-' if memory else 'default-' if default else 'hermes-' if hermes else 'idle-' if compare else ''
         runs = [measure(name, f'{prefix}{i}') for i in range(1, 6) for name in apps]
         if len({tuple(r['size']) for r in runs}) != 1:
             raise RuntimeError('Window sizes differ')
+        if memory:
+            for i in range(1, 6):
+                for phase in ('idle', 'end'):
+                    before = content_pixels(f'{prefix}{i}-baseline-{phase}.png')
+                    after = content_pixels(f'{prefix}{i}-default-{phase}.png')
+                    if ImageChops.difference(before, after).getbbox():
+                        raise RuntimeError(f'Content pixels changed in round {i}: {phase}')
+            print('IDLE END PIXEL_PARITY OK')
         for name in apps:
+            if memory:
+                for metric in ('peak', 'settled'):
+                    values = [r[metric] for r in runs if r['app'] == name]
+                    print(name, metric, *(round(v, 3) for v in (stats.median(values), min(values), max(values))))
             for phase in ('idle', 'active'):
                 for metric in ('footprint', 'rss', 'cpu'):
                     values = [r[phase][metric] for r in runs if r['app'] == name]

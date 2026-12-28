@@ -31,12 +31,14 @@ try {
   const options = {cwd: root, stdio: 'inherit', timeout: 20000};
   if (bunBenchmark) {
     const bytecode = hermesBenchmark && compileHermes(root, out);
-    const modes = hermesBenchmark ? ['partial', rustra ? 'rustra' : 'hermes'] : process.argv[3] ? ['baseline', 'full', 'partial'] : ['full', 'partial'];
+    const modes = rustra && process.argv[3] ? ['rustra-baseline', 'rustra'] :
+      hermesBenchmark ? ['partial', rustra ? 'rustra' : 'hermes'] : process.argv[3] ? ['baseline', 'full', 'partial'] : ['full', 'partial'];
     for (let i = 0; i < 5; ++i) {
       for (const mode of modes) {
         console.log(`round=${i + 1} variant=${mode}`);
-        if (mode === 'hermes' || mode === 'rustra') {
-          execFileSync(resolve(`.build/portable/${mode}-app-test`), [...bytecode, p.app], {...options,
+        if (mode === 'hermes' || mode === 'rustra' || mode === 'rustra-baseline') {
+          const host = mode === 'rustra-baseline' ? resolve(process.argv[3], 'rustra-app-test') : resolve(`.build/portable/${mode}-app-test`);
+          execFileSync(host, [...bytecode, p.app], {...options,
             env: {...process.env, UNIKIT_TEST_RENDER: 'full'}});
           continue;
         }

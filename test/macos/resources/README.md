@@ -2,7 +2,32 @@
 
 같은 화면을 UniKit Engine의 Bun 빌드, Electron의 DOM, NSH의 QuickJS·AppKit으로 각각 실행한다. 세 앱은 별도의 UI 구현을 사용하며 `work.js`로 갱신 횟수와 시점을 맞춘다. 엔진 자체의 고정 비용이나 같은 React 코드를 실행한 결과로 해석하지 않는다.
 
-## 기본 Hermes + Rustra와 선택형 Bun
+## Hermes + Rustra: 흰 여백을 제외한 Metal 버퍼
+
+`fc3c90c`와 변경 후 앱을 M1 Max, macOS 26.6.2, AC 전원, Release `-O3`에서 5회씩 교차 실행했다. 창은 425×1075포인트, 2배율이었다. 시작 시 BTLEServer가 한 코어의 87%, WindowServer가 46%를 사용했고 열 경고는 없었다. 앱 HBC의 소스 해시와 실행 코드가 같고 디버그 경로는 달랐다. Rustra 호출과 100회 갱신을 10회 모두 확인했다. 대기·진행·완료 캡처 30장 중 대기·완료 화면은 제목 표시줄 아래 RGB 픽셀을 전후 대조해 모두 일치했다.
+
+| physical footprint (MiB) | 변경 전 중앙값 (범위) | 변경 후 중앙값 (범위) |
+| --- | ---: | ---: |
+| 대기 | 43.47 (43.20~43.56) | 34.74 (34.53~37.70) |
+| 갱신 | 49.68 (49.33~49.81) | 41.81 (41.55~43.99) |
+| 갱신 후 | 46.42 (46.02~46.53) | 38.64 (38.42~40.89) |
+| 시작부터 갱신 후까지 최고치 | 55.44 (55.22~55.63) | 43.13 (42.91~48.61) |
+
+갱신 중 50MiB 초과 표본은 70개 중 22개에서 0개로 줄었다. 갱신 후 수치는 창 확인 10.5초 뒤에 측정했다. 최고치는 그때까지 macOS가 기록한 단일 프로세스의 `ri_lifetime_max_phys_footprint`로, 250ms 표본 사이의 피크도 포함한다. 갱신 CPU는 10.93%(9.75~11.45)와 10.07%(9.29~11.06)로 범위가 겹쳤다.
+
+별도 계측에서 창 관리자가 시작 직후 창을 재배치할 때 이전 크기와 새 크기의 Metal 버퍼가 겹쳤다. 흰 여백을 Core Animation이 채우면 같은 배율에서 이 화면의 버퍼 높이를 절반까지 줄일 수 있다. 화면 전체를 사용하는 앱, 다른 창 크기, 장시간 사용이나 OTA 적용 시에도 50MiB 이하라는 뜻은 아니다.
+
+별도 800×600포인트 Motion 검사는 가장자리까지 그리므로 버퍼가 줄지 않는다. 내장 120Hz에서 변경 전 118.81fps(117.25~120.00), 변경 후 119.20fps(119.20~119.60)로 표시 속도 차이는 뚜렷하지 않았다. 두 구성 모두 5회, 이동·GPU 명령 버퍼 각 1,500건과 픽셀 검사를 확인했다. 표시 시각 누락은 전후 7/9건, 중복은 없었고 12.5ms 초과 간격은 14/1493과 8/1491이었다.
+
+비교 전 `fc3c90c`에서 아래 `prepare.mjs --default`로 만든 `.build/resources/default/ResourceProbe.app`과 `.build/portable/rustra-app-test`를 별도 폴더 `BEFORE`에 복사한다. 새 호스트를 빌드한 뒤 다음을 실행한다.
+
+```sh
+node test/macos/resources/prepare.mjs --default
+python3 -B test/macos/resources/measure.py --compare-memory "$BEFORE"
+node test/macos/fabric.mjs --benchmark-default "$BEFORE"
+```
+
+## 이전 비교: 기본 Hermes + Rustra와 선택형 Bun
 
 ```sh
 bash runtime/portable/build-macos.sh
