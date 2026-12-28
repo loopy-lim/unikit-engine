@@ -25,7 +25,12 @@ const server = createServer((req, res) => {
   res.setHeader('Set-Cookie', 'privateMarker=1');
   res.setHeader('Content-Type', name === 'blue' ? 'image/gif' : 'Image/PNG; fixture=1');
   if (name === 'redirect') res.writeHead(302, {Location: '/forbidden'});
-  if (name === 'large') res.setHeader('Content-Length', 16 * 1024 * 1024 + 1);
+  if (name === 'large') {
+    res.setHeader('Content-Length', 16 * 1024 * 1024 + 1);
+    res.write(Buffer.concat([green, Buffer.alloc(8192)]));
+    res.on('close', () => closed.add(name));
+    return;
+  }
   if (['slow', 'remove', 'pending-size'].includes(name)) {
     res.write(green.subarray(0, 4));
     res.on('close', () => {
@@ -69,7 +74,7 @@ try {
     env.UNIKIT_DESKTOP_IMAGE_LOOPBACK_PORT = String(server.address().port);
     await run();
     assert.deepEqual(requests.sort(), ['blue', 'green', 'invalid', 'large', 'pending-size', 'redirect', 'remove', 'slow']);
-    assert.deepEqual([...closed].sort(), ['pending-size', 'remove', 'slow']);
+    assert.deepEqual([...closed].sort(), ['large', 'pending-size', 'remove', 'slow']);
     console.log('DEDUP MIME LIMIT NO_REDIRECT CANCEL SHUTDOWN OK');
   }
 } finally {
