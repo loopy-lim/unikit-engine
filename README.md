@@ -59,14 +59,14 @@ APP=/absolute/path/to/your-react-native-app
 
 ## macOS에서 앱 실행
 
-macOS 26.0 이상 Apple Silicon용 로컬 패키지는 시스템 JavaScriptCore를 사용합니다. [제작 방법](docs/macos.md)에 따라 엔진 저장소에서 `npm run pack:macos`를 한 번 실행합니다. `.build/macos/`에 만들어진 패키지를 **앱 폴더**에서 설치하세요.
+macOS 26.0 이상 Apple Silicon용 로컬 패키지는 Hermes + Rustra를 사용합니다. [제작 방법](docs/macos.md)에 따라 엔진 저장소에서 `npm run pack:macos`를 한 번 실행합니다. `.build/macos/`에 만들어진 패키지를 **앱 폴더**에서 설치하세요.
 
 ```sh
 npm install -D /absolute/path/to/unikit-bridge-engine-0.1.0-alpha.0.tgz
 npx unikit-engine
 ```
 
-Bun을 사용하려면 엔진 저장소에서 `bash runtime/portable/build-macos.sh`로 한 번 빌드한 뒤 `./bin/unikit-engine.mjs /path/to/app`으로 실행하세요. [실험적 AOT, 모듈 로딩과 서명한 JS 교체](docs/macos.md)는 소스 빌드에서 지원합니다.
+기본 앱에는 Bun이 필요 없습니다. [서명된 Hermes OTA](docs/macos.md#hermes-ota)로 앱 코드만 교체할 수 있습니다. Bun API나 네이티브 모듈이 필요하면 엔진 저장소에서 `bash runtime/portable/build-macos.sh`로 빌드한 뒤 `./bin/unikit-engine.mjs /path/to/app --engine bun`으로 실행하세요.
 
 `build`는 `dist/`에 독립 실행 `.app`을 만들고 `package`는 다시 빌드해 `.dmg`까지 만듭니다. 로컬 검사용 서명이며 Apple 공증은 받지 않았습니다. `dev`는 프로덕션 JS 번들을 한 번 실행합니다. Fast Refresh와 Linux용 AOT는 지원하지 않습니다.
 

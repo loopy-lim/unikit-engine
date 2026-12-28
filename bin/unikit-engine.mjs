@@ -12,8 +12,8 @@ import { packageApp, validPackageId } from '../src/package.mjs';
 const mac = process.platform === 'darwin';
 const platform = mac ? 'macos' : process.platform === 'win32' ? 'windows' : process.platform;
 const name = basename(process.argv[1], '.mjs') === 'unikit-desktop' ? 'unikit-desktop' : 'unikit-engine';
-const usage = `${name} ${mac ? '<doctor|build|run|dev|package>' : '<doctor|build|run|dev|link|package>'} [project] [--platform macos|linux] ` +
-  (mac ? '[--entry FILE] [--app NAME] [build|run|package: --output DIR] [doctor|dev|build|package: --engine bun|jsc|hermes|hermes-rustra] [dev|build|package: --module PACKAGE] [build|package: --aot --id ID --update-key PUBLIC_PEM] [run: --update HTTPS_URL_OR_FILE]' : '[package: --id ID --output DIR [--target linux-x64|linux-arm64]] [--entry FILE] [--app NAME] [dev|run: --url URL] [dev|run: --listen-urls SCHEME] [dev|run: --allow-notifications] [dev|run: --windows 1..4] [link: --url URL|-] [dev: --aot | --inspect]');
+const usage = `${name} ${mac ? '<doctor|build|run|dev|package|patch>' : '<doctor|build|run|dev|link|package>'} [project] [--platform macos|linux] ` +
+  (mac ? '[--entry FILE] [--app NAME] [build|run|package|patch: --output DIR] [patch: --version N --sign-key PRIVATE_PEM] [doctor|dev|build|package: --engine bun|jsc|hermes|hermes-rustra] [dev|build|package: --module PACKAGE] [build|package: --aot --id ID --update-key PUBLIC_PEM] [run: --update HTTPS_URL_OR_FILE]' : '[package: --id ID --output DIR [--target linux-x64|linux-arm64]] [--entry FILE] [--app NAME] [dev|run: --url URL] [dev|run: --listen-urls SCHEME] [dev|run: --allow-notifications] [dev|run: --windows 1..4] [link: --url URL|-] [dev: --aot | --inspect]');
 
 const help = `${name} [project]    Run a React Native app here or at ./path/to/app
 ${name} build        Build the app
@@ -54,6 +54,7 @@ async function main() {
     platform: { type: 'string', multiple: true }, inspect: { type: 'boolean', multiple: true },
     engine: { type: 'string' }, module: { type: 'string', multiple: true },
     'update-key': { type: 'string' }, update: { type: 'string' },
+    'sign-key': { type: 'string' }, version: { type: 'string' },
     id: { type: 'string', multiple: true }, output: { type: 'string', multiple: true }, target: { type: 'string', multiple: true },
     url: { type: 'string', multiple: true }, 'listen-urls': { type: 'string', multiple: true },
     'allow-notifications': { type: 'boolean', multiple: true }, windows: { type: 'string', multiple: true },
@@ -63,7 +64,10 @@ async function main() {
   const path = positionals[0];
   if (positionals.length === 1 && (isAbsolute(path) || /^\.{1,2}(?:\/|$)/.test(path))) positionals.unshift('dev');
   const [command = 'dev', directory = '.'] = positionals;
-  if (!['doctor', 'dev', 'build', 'run', 'link', 'package'].includes(command) || positionals.length > 2) throw new Error(usage);
+  const patch = mac && command === 'patch';
+  if ((!patch && !['doctor', 'dev', 'build', 'run', 'link', 'package'].includes(command)) || positionals.length > 2) throw new Error(usage);
+  if (patch ? !values['sign-key'] || !/^[1-9]\d*$/.test(values.version) || !Number.isSafeInteger(Number(values.version))
+            : values['sign-key'] !== undefined || values.version !== undefined) throw new Error(usage);
   if (values.platform && values.platform.length !== 1) throw new Error(usage);
   const requested = values.platform?.[0] ?? platform;
   if (!['macos', 'linux'].includes(requested)) throw new Error('Unsupported platform: choose macos or linux');
@@ -76,7 +80,7 @@ async function main() {
   if (mac) {
     if (command === 'link' || values.target ||
         (values.id && (values.id.length !== 1 || !(packaging || command === 'build'))) ||
-        (values.output && (values.output.length !== 1 || !['build', 'run', 'package'].includes(command)))) throw new Error(usage);
+        (values.output && (values.output.length !== 1 || !['build', 'run', 'package', 'patch'].includes(command)))) throw new Error(usage);
   } else if ((values.id?.length ?? 0) !== Number(packaging) || (values.output?.length ?? 0) !== Number(packaging)) throw new Error(usage);
   if ((values.id && !validPackageId(values.id[0])) || (values.output && !values.output[0].trim())) throw new Error(usage);
   if (values.target && (!packaging || values.target.length !== 1 || !['linux-x64', 'linux-arm64'].includes(values.target[0]))) {
@@ -111,12 +115,14 @@ async function main() {
     if (values.inspect || values.windows || scheme || initialURL || notices.length) {
       throw new Error(usage);
     }
-    const { macos, macHost, macEngine, buildMacApp, runMacApp } = await import('../src/macos.mjs');
-    const engine = values.engine ?? macEngine;
+    const { macos, macHost, macEngine, buildMacApp, runMacApp, patchMacApp } = await import('../src/macos.mjs');
+    const engine = values.engine ?? (values.aot || values.module ? 'bun' : macEngine);
     if (command === 'doctor') return console.log(JSON.stringify({ ...p, platform, engine, host: macHost(engine) }, null, 2));
     const key = values['update-key'] && resolve(values['update-key']);
     const update = values.update && (/^\w+:/.test(values.update) ? values.update : resolve(values.update));
+    const signingKey = patch && resolve(values['sign-key']);
     process.chdir(p.root);
+    if (patch) return patchMacApp(p, output, Number(values.version), signingKey);
     if (command === 'dev') return macos(p, engine, values.module);
     if (command === 'run') return runMacApp(p, output, update);
     return buildMacApp(p, output, values.id?.[0], packaging, {engine, key, modules: values.module, aot: values.aot});

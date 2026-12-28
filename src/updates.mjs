@@ -1,4 +1,4 @@
-import {createHash, createPublicKey, randomUUID, verify} from 'node:crypto';
+import {createHash, createPublicKey, randomUUID, sign, verify} from 'node:crypto';
 import {linkSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
@@ -22,8 +22,43 @@ export function signingData(runtime, version, bundle) {
   return Buffer.from(JSON.stringify(['unikit-js-v1', runtime, version, hash]));
 }
 
+const hbcMagic = Buffer.from('c61fbc03c103191f', 'hex');
+const hbcHeader = 48;
+const hbcOffset = hbcHeader + 64;
+
+function hbcSigningData(bytes) {
+  const hash = createHash('sha256').update(bytes.subarray(hbcOffset)).digest();
+  return Buffer.concat([bytes.subarray(0, hbcHeader), hash]);
+}
+
+export function signHermesUpdate(config, version, bundle, privateKey) {
+  if (config.format !== 'UKHBC001' || !config.publicKey) throw new Error('Build Hermes with --update-key first');
+  if (!Number.isSafeInteger(version) || version < 1) throw new Error('Expected a positive update version');
+  if (bundle.length > limit - hbcOffset) throw new Error('Update exceeds 32 MiB');
+  const bytes = Buffer.alloc(hbcOffset + bundle.length);
+  bytes.write(config.format);
+  bytes.writeBigUInt64LE(BigInt(version), 8);
+  bytes.write(config.runtime, 16, 32, 'hex');
+  bundle.copy(bytes, hbcOffset);
+  sign(null, hbcSigningData(bytes), privateKey).copy(bytes, hbcHeader);
+  decode(config, bytes);
+  return bytes;
+}
+
 function decode(config, bytes) {
   if (!config.publicKey || bytes.length > limit) throw new Error('Updates disabled or oversized');
+  if (config.format === 'UKHBC001') {
+    const bundle = bytes.subarray(hbcOffset);
+    if (bundle.length < 128 || !bytes.subarray(0, 8).equals(Buffer.from(config.format)) ||
+        bytes.subarray(16, 48).toString('hex') !== config.runtime ||
+        !verify(null, hbcSigningData(bytes), config.publicKey, bytes.subarray(hbcHeader, hbcOffset))) {
+      throw new Error('Invalid UniKit update signature or incompatible build');
+    }
+    const version = Number(bytes.readBigUInt64LE(8));
+    if (!Number.isSafeInteger(version) || version < 1 || !bundle.subarray(0, 8).equals(hbcMagic) ||
+        bundle.readUInt32LE(8) !== 99 || bundle.readUInt32LE(32) !== bundle.length) throw new Error('Invalid Hermes update');
+    return {bundle, version};
+  }
   const {version, bundle, signature} = JSON.parse(bytes.toString('utf8'));
   if (!Number.isSafeInteger(version) || version < 1 || typeof bundle !== 'string' || !bundle || bundle.includes('\0') ||
       typeof signature !== 'string' || !verify(null, signingData(config.runtime, version, bundle), config.publicKey, Buffer.from(signature, 'base64'))) {
@@ -61,8 +96,9 @@ async function download(source) {
 export function updates(config, root = supportDirectory(config.id)) {
   if (!config.publicKey || !/^[a-f0-9]{64}$/.test(config.runtime)) throw new Error('Build with --update-key first');
   const dir = join(root, 'updates', config.runtime);
-  const pending = join(dir, 'pending.json');
-  const active = join(dir, 'active.json');
+  const ext = config.format === 'UKHBC001' ? 'ukhbc' : 'json';
+  const pending = join(dir, `pending.${ext}`);
+  const active = join(dir, `active.${ext}`);
   function current() {
     const bytes = read(active);
     return bytes && decode(config, bytes);

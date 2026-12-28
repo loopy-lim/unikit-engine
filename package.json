@@ -18,6 +18,7 @@
     "runtime:test": "bash runtime/test.sh",
     "pack:macos": "bash runtime/portable/build-macos.sh && node runtime/portable/pack.mjs",
     "release:macos": "bash runtime/portable/build-macos.sh && node runtime/portable/pack.mjs --release",
+    "test:macos:hermes": "node test/macos/hermes.mjs",
     "test:macos:bun": "node test/macos/bun.mjs",
     "bench:macos": "node test/macos/fabric.mjs --benchmark-bun",
     "test:macos:aot": "bash runtime/portable/setup-aot.sh && node test/macos/bun.mjs --aot",

@@ -73,7 +73,7 @@ try {
   const source = readFileSync(bundle, 'utf8');
   const before = digest(readFileSync(host));
   const bun = exec('bun', ['-p', 'process.execPath']).trim();
-  const doctor = JSON.parse(exec(process.execPath, [cli, 'doctor']));
+  const doctor = JSON.parse(exec(process.execPath, [cli, 'doctor', '--engine', 'bun']));
   assert.equal(doctor.engine, 'bun');
   const args = [resolve('runtime/portable/bun.mjs'), doctor.host, resolve('runtime/portable/init.js'), bundle, 'BunProbe'];
   const log = await visible(bun, [...args, './probe.node', 'probe-adapter'], bun,

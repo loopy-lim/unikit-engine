@@ -1,26 +1,27 @@
 import {execFileSync} from 'node:child_process';
-import {accessSync, chmodSync, constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {createPublicKey} from 'node:crypto';
+import {accessSync, chmodSync, constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {relocateMacHost, signMac} from './mac-runtime.mjs';
 import {digest, json} from './project.mjs';
-import {updateKey, updates} from './updates.mjs';
+import {signHermesUpdate, updateKey, updates} from './updates.mjs';
 import {launchWindows, metroConfig, stageAssets} from './runtime.mjs';
 
 const init = fileURLToPath(new URL('../runtime/portable/init.js', import.meta.url));
 const prebuilt = fileURLToPath(new URL('../prebuilt/', import.meta.url));
 const metadata = existsSync(prebuilt) ? json(join(prebuilt, 'runtime.json')) : null;
 
-export const macEngine = metadata ? 'jsc' : 'bun';
+export const macEngine = metadata ? metadata.engine ?? 'jsc' : 'hermes-rustra';
 const portable = fileURLToPath(new URL('../runtime/portable/', import.meta.url));
 
 export function macHost(engine = macEngine) {
-  if (metadata && engine !== 'jsc') throw new Error(`${engine === 'bun' ? 'Bun' : 'Hermes'} requires a source build of UniKit`);
+  if (metadata && engine !== macEngine) throw new Error(`--engine ${engine} requires a source build of UniKit`);
   const file = {bun: 'unikit_bun.node', jsc: 'rn-host', hermes: 'hermes-host', 'hermes-rustra': 'rustra-host'}[engine];
   if (typeof file !== 'string') throw new Error(`Unknown macOS engine: ${engine}`);
-  const host = metadata ? join(prebuilt, 'MacOS', file) : fileURLToPath(new URL(`../.build/portable/${file}`, import.meta.url));
+  const host = metadata ? join(prebuilt, 'MacOS', 'rn-host') : fileURLToPath(new URL(`../.build/portable/${file}`, import.meta.url));
   if (metadata) {
     const os = execFileSync('/usr/bin/sw_vers', ['-productVersion'], {encoding: 'utf8'}).trim();
     if (metadata.arch !== process.arch || os.localeCompare(metadata.minimum, 'en', {numeric: true}) < 0) {
@@ -47,7 +48,7 @@ export async function bundleMacApp(p, dir) {
 }
 
 export function compileHermes(dir, source) {
-  const compiler = join(portable, '../../.build/portable-js/node_modules/hermes-compiler/hermesc/osx-bin/hermesc');
+  const compiler = metadata ? join(prebuilt, 'hermesc') : join(portable, '../../.build/portable-js/node_modules/hermes-compiler/hermesc/osx-bin/hermesc');
   const version = execFileSync(compiler, ['-version'], {encoding: 'utf8'});
   if (!version.includes('Hermes release version: 260318099.0.9\n')) throw new Error('Expected Hermes compiler 260318099.0.9');
   const bytecode = (input, name) => {
@@ -96,13 +97,40 @@ export async function runMacApp(p, output = join(p.root, 'dist'), update) {
   verify(bundle, p.app);
   if (update) {
     const path = join(bundle, 'Contents', 'Resources', 'unikit.json');
-    if (!existsSync(path)) throw new Error('Build with --engine bun --update-key first');
+    if (!existsSync(path)) throw new Error('Build with --update-key first');
     await updates(json(path)).stage(update);
   }
   return launchWindows(p, join(bundle, 'Contents', 'MacOS', 'rn-host'), undefined, start => start([]));
 }
 
-function writeInfo(p, id, contents, minimum) {
+export async function patchMacApp(p, output = join(p.root, 'dist'), version, key) {
+  const bundle = join(output, appName(p));
+  verify(bundle, p.app);
+  const resources = join(bundle, 'Contents/Resources');
+  const path = join(resources, 'unikit.json');
+  const config = existsSync(path) && json(path);
+  if (config.format !== 'UKHBC001') throw new Error('Build Hermes with --update-key first');
+  const dir = mkdtempSync(join(tmpdir(), 'unikit-patch-'));
+  try {
+    const source = await bundleMacApp(p, dir);
+    for (const file of readdirSync(dir, {recursive: true})) {
+      if (!file.startsWith('assets/') || !lstatSync(join(dir, file)).isFile()) continue;
+      const asset = join(resources, file);
+      if (!existsSync(asset) || !readFileSync(asset).equals(readFileSync(join(dir, file)))) {
+        throw new Error(`Asset changes require a new app build: ${file}`);
+      }
+    }
+    const [, hbc] = compileHermes(dir, source);
+    const bytes = signHermesUpdate(config, version, readFileSync(hbc), readFileSync(key));
+    const dest = join(output, `update-${version}.ukhbc`);
+    writeFileSync(dest, bytes, {flag: 'wx'});
+    console.log(dest);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+}
+
+function writeInfo(p, id, contents, minimum, engine, publicKey) {
   const version = /^\d+\.\d+\.\d+/.exec(json(join(p.root, 'package.json')).version)?.[0] ?? '1.0.0';
   const info = {
     CFBundleExecutable: 'rn-host', CFBundlePackageType: 'APPL', CFBundleInfoDictionaryVersion: '6.0',
@@ -110,6 +138,16 @@ function writeInfo(p, id, contents, minimum) {
     CFBundleName: p.app, CFBundleDisplayName: p.app, CFBundleVersion: '1', CFBundleShortVersionString: version,
     LSMinimumSystemVersion: minimum, NSHighResolutionCapable: true, UniKitApp: p.app,
   };
+  if (publicKey && engine.startsWith('hermes')) {
+    const resources = join(contents, 'Resources');
+    const files = ['MacOS/rn-host', 'Frameworks/libhermesvm.dylib', 'Resources/init.hbc', 'Resources/app.bundle.hbc'];
+    const hashes = files.map(path => digest(readFileSync(join(contents, path))));
+    const runtime = digest(JSON.stringify([engine, p.app, id, publicKey, ...hashes]));
+    const {x} = createPublicKey(publicKey).export({format: 'jwk'});
+    info.UniKitUpdateKey = Buffer.from(x, 'base64url').toString('base64');
+    info.UniKitRuntime = runtime;
+    writeFileSync(join(resources, 'unikit.json'), JSON.stringify({app: p.app, id, engine, runtime, publicKey, format: 'UKHBC001'}));
+  }
   execFileSync('/usr/bin/plutil', ['-convert', 'xml1', '-o', join(contents, 'Info.plist'), '-'], {input: JSON.stringify(info)});
 }
 
@@ -161,7 +199,7 @@ export async function buildMacApp(p, output = join(p.root, 'dist'), id, packageD
   const host = macHost(engine);
   if (modules.length && engine !== 'bun') throw new Error('--module requires Bun');
   id ??= `dev.unikit.app-${digest(p.app).slice(0, 16)}`;
-  if (key && engine !== 'bun') throw new Error('--update-key requires Bun');
+  if (key && engine === 'jsc') throw new Error('--update-key requires Hermes or Bun');
   const publicKey = key && updateKey(readFileSync(key, 'utf8'));
   const name = appName(p);
   const dest = join(output, name);
@@ -197,7 +235,7 @@ export async function buildMacApp(p, output = join(p.root, 'dist'), id, packageD
       cpSync(join(prebuilt, 'licenses'), join(resources, 'licenses'), {recursive: true});
     }
     const {minimum} = metadata ?? (engine === 'bun' ? bundleBun(host, temp, contents, p, id, publicKey, modules, aot) : relocateMacHost(host, contents));
-    writeInfo(p, id, contents, minimum);
+    writeInfo(p, id, contents, minimum, engine, publicKey);
     signMac(bundle);
     verify(bundle, p.app);
     const image = join(temp, 'installer.dmg');

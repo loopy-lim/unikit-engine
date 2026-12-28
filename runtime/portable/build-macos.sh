@@ -44,3 +44,4 @@ cmake -S runtime -B .build/portable -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPI
   -DCMAKE_OBJCXX_COMPILER=/usr/bin/clang++ -DCMAKE_PREFIX_PATH="$(brew --prefix)" \
   -DRN="$js/node_modules/react-native/ReactCommon" -DDEPS="$cache" -DSKIA="$cache"
 cmake --build .build/portable --target rn-host unikit_bun bun-app-test fabric-test mac-app-test mac-remote-test -j"${JOBS:-6}"
+if [[ ${UNIKIT_BASE_ONLY:-0} != 1 ]]; then bash runtime/portable/setup-hermes.sh; fi

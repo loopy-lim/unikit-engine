@@ -48,6 +48,7 @@ try {
   const info = JSON.parse(cli('doctor', '--platform', 'macos'));
   const {host} = info;
   assert.equal(info.platform, 'macos');
+  assert.equal(info.engine, 'hermes-rustra');
   assert.equal(host, join(project, 'node_modules/@unikit-bridge/engine/prebuilt/MacOS/rn-host'));
   assert.deepEqual(JSON.parse(exec('npx', ['--offline', 'unikit-desktop', 'doctor'])), info);
   const sources = ['package.json', 'app.json', 'index.js', 'metro.config.js', 'babel.config.js'];
@@ -56,6 +57,8 @@ try {
   await launch('npx', ['--offline', 'unikit-engine'], host);
   assert.deepEqual(hashes(), beforeLaunch);
   cli('build');
+  assert.equal(readFileSync(join(bundle, 'Contents/Resources/app.bundle.hbc')).readUInt32LE(8), 99);
+  assert.ok(!existsSync(join(bundle, 'Contents/Resources/app.bundle.js')));
   await launch('npx', ['--offline', 'unikit-engine', 'run'], executable(bundle));
   const before = digest(readFileSync(executable(bundle)));
   writeFileSync(join(project, 'bad.js'), 'import "./missing-module-for-install-test";');

@@ -1,0 +1,15 @@
+[workspace]
+
+[package]
+name = "unikit-engine-core"
+version = "0.1.0-alpha.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+unikit-bridge = "=0.13.0"
+serde = { version = "1", features = ["derive"] }
+schemars = "0.8"

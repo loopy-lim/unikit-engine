@@ -1,5 +1,6 @@
 #include "mac.h"
 #include "frame-bridge.h"
+#include "hermes-update.h"
 #include <hermes/hermes.h>
 #include <include/core/SkCanvas.h>
 #include <include/core/SkSurface.h>
@@ -33,6 +34,7 @@ struct Worker {
   Clock::time_point deadline = Clock::time_point::max();
   std::jthread thread;
   bool failed = false;
+  HermesUpdate update;
 
   void wake() {
     std::lock_guard lock(mutex);
@@ -74,7 +76,8 @@ struct Worker {
       return unikit_bridge::invalidateUnikitJSI;
     };
 #endif
-    Host host(std::move(rt), args[1], args[2], args[3], 800, 600, scale, std::move(storage), state, {},
+    auto patch = update.select(storage);
+    Host host(std::move(rt), args[1], args[2], args[3], 800, 600, scale, std::move(storage), state, std::move(patch),
               [] { bridge.requestFrame(); }, [] { bridge.requestWork(); }, install);
     bridge.listen([this] { wake(); });
     try {
@@ -122,6 +125,12 @@ int main(int argc, char **argv) {
     int result = runMacApp(app ? 4 : argc, app ? args : argv, view, create);
     bridge.close();
     if (worker.thread.joinable()) worker.thread.join();
-    return worker.failed ? 1 : result;
+    if (worker.failed || result) return 1;
+    try { worker.update.confirm(); }
+    catch (const std::exception &e) {
+      fprintf(stderr, "rn-host: %s\n", e.what());
+      return 1;
+    }
+    return 0;
   }
 }

@@ -2,7 +2,7 @@
 
 그래픽 세션과 Metal 장치가 필요하다. 이번에 만든 로컬 npm 패키지와 앱은 **macOS 26.0 이상, Apple Silicon** 전용이다. 호스트와 동봉한 라이브러리의 Mach-O 최소 OS 버전 중 가장 높은 값을 적용했다. M1 Max, macOS 26.6.2 ARM64, Xcode의 Apple Clang 21, Homebrew Folly 2026.09.21.00, Node.js 22.21.1, Bun 1.4.5로 검사했다. Intel Mac용 Skia 다운로드 경로는 있으나 이 호스트를 Intel에서 실행해 보지 않았다.
 
-## 소스 빌드: Bun 워커와 공통 렌더러
+## 소스 빌드: Hermes + Rustra와 선택형 Bun
 
 ```sh
 bash runtime/portable/build-macos.sh
@@ -13,7 +13,7 @@ bash runtime/portable/build-macos.sh
 npm run test:macos:bun
 ```
 
-앱 폴더에서 `unikit-engine`만 입력하면 `dev`를 실행한다. 다른 폴더에서 `unikit-engine ./MyApp`처럼 앱을 지정할 수도 있다. 별도 설정 파일 없이 현재 OS를 사용한다. 저장소에서 실행하는 `doctor`, `dev`, `build`, `package`는 기본적으로 Bun을 사용한다. 비교할 때는 `--engine jsc`를 준다. `run`은 마지막 빌드를 검증하고 해당 실행 파일을 연다. 아래 로컬 사전 빌드 npm 패키지는 여전히 JSC 전용이다.
+앱 폴더에서 `unikit-engine`만 입력하면 `dev`를 실행한다. 다른 폴더에서 `unikit-engine ./MyApp`처럼 앱을 지정할 수도 있다. 별도 설정 파일 없이 현재 OS를 사용한다. `doctor`, `dev`, `build`, `package`의 기본값은 `hermes-rustra`다. `run`은 마지막 빌드를 검증하고 해당 실행 파일을 연다. 로컬 npm 패키지는 기본 엔진을 포함한다. 소스 빌드에서는 `--engine bun`, `--engine hermes`(Rustra 제외), `--engine jsc`도 선택할 수 있다. `--engine` 없이 `--module` 또는 `--aot`를 지정하면 기존처럼 Bun을 사용한다.
 
 `runtime/portable/bun-jsi.cpp`는 Bun의 Node-API를 RN JSI에 연결한다. JS와 Fabric·Yoga는 워커에서 실행한다. `frame-bridge.cpp`는 첫 장면을 보낸 뒤 생성·수정·삭제된 노드만 전달한다. 자식 목록과 부모 연결, 이미지 디코드 완료, 입력과 스크롤도 변경으로 기록한다. UI가 받기 전에 여러 번 갱신하면 태그별로 합친다. 이전 변경분이 도착해도 새 편집과 스크롤을 되돌리지 않으며, 태그를 재사용할 때는 생성 번호를 확인한다. 그리기와 좌표 판정은 Skia 장면에서 처리한다. CoreText 폰트 선택, 이미지 디코드, AppKit 창·IME, Metal 표시는 플랫폼 코드다. 모바일 백엔드는 구현하지 않았다.
 
@@ -21,19 +21,19 @@ Bun 워커는 입력과 Fabric 작업이 들어오면 Node-API 알림으로 깨�
 
 `gesture.cpp`는 누른 위치에서 6포인트 이상 움직이면 드래그 방향을 정하고 해당 방향의 스크롤 뷰가 있으면 기존 누름을 취소한다. 안쪽 뷰에서 다 쓰지 못한 이동 거리는 같은 축의 부모에게 넘긴다. 빠르게 놓으면 UI 스레드가 표시 시각에 맞춰 감속한다. 새 입력이나 포커스 이탈로 관성을 중단할 수 있다. 휠·트랙패드에는 macOS가 보낸 이동량만 사용한다. Bun 워커가 바쁘면 같은 뷰의 연속 이동을 마지막 위치로 합치되 드래그와 관성의 시작·종료 이벤트는 따로 보낸다. JS 콜백은 워커가 다시 실행될 때 전달된다.
 
-`animation.cpp`는 Bun 경로에서 RN의 `NativeAnimatedModule`을 설치한다. UI 스레드가 디스플레이 틱마다 RN 애니메이션 그래프를 진행하고 `opacity`, 2D `transform`, 숫자 `backgroundColor`를 장면에 적용한다. 클릭도 이 장면의 좌표로 판정한다. 완료 콜백과 Fabric 레이아웃 갱신은 워커로 돌아가므로 JS가 멈추면 지연된다. JS 드라이버나 Worklets까지 독립 실행하는 것은 아니다.
+`animation.cpp`는 Hermes와 Bun 경로에서 RN의 `NativeAnimatedModule`을 설치한다. UI 스레드가 디스플레이 틱마다 RN 애니메이션 그래프를 진행하고 `opacity`, 2D `transform`, 숫자 `backgroundColor`를 장면에 적용한다. 클릭도 이 장면의 좌표로 판정한다. 완료 콜백과 Fabric 레이아웃 갱신은 워커로 돌아가므로 JS가 멈추면 지연된다. JS 드라이버나 Worklets까지 독립 실행하는 것은 아니다.
 
 `layers.cpp`는 자식이 있고 경계에서 잘리는 `View`의 내용이 연속 프레임에서 같으면 Skia 이미지로 보관한다. 루트의 이동과 투명도는 합성 단계에서 적용한다. 자식 변경, 이미지 교체, 배율 변경 시 다시 그리며 스크롤·편집기·스피너를 포함하는 트리는 제외한다. 장면당 최대 128개 후보, 이미지 픽셀 기준 32MiB 한도다.
 
-`compositor.cpp`는 JS 워커와 독립적으로 UI 스레드에서 동작한다. 그리기 전에 장면을 순회해 변환·스크롤·클리핑을 반영한 픽셀 경계를 계산한다. 변경 전후의 경계와 사라진 노드의 옛 경계를 합쳐 다시 그릴 영역을 정한다. 그 영역과 겹치는 하위 트리만 기존 순서대로 그리며, 떨어진 변경 영역 사이의 화면은 보존한다. 소수점 좌표에서 직접 그린 결과와 캐시를 합성한 결과의 가장자리가 달라질 수 있으므로 캐시 생성·무효화 시 해당 레이어 전체를 갱신한다. 창 크기·배율·GPU 컨텍스트가 바뀌거나 영역이 너무 복잡하면 전체를 다시 그린다.
+Bun의 `compositor.cpp`는 JS 워커와 독립적으로 UI 스레드에서 동작한다. 그리기 전에 장면을 순회해 변환·스크롤·클리핑을 반영한 픽셀 경계를 계산한다. 변경 전후의 경계와 사라진 노드의 옛 경계를 합쳐 다시 그릴 영역을 정한다. 그 영역과 겹치는 하위 트리만 기존 순서대로 그리며, 떨어진 변경 영역 사이의 화면은 보존한다. 소수점 좌표에서 직접 그린 결과와 캐시를 합성한 결과의 가장자리가 달라질 수 있으므로 캐시 생성·무효화 시 해당 레이어 전체를 갱신한다. 창 크기·배율·GPU 컨텍스트가 바뀌거나 영역이 너무 복잡하면 전체를 다시 그린다.
 
 Metal이 매번 같은 drawable을 돌려준다고 가정하지 않는다. 별도 Skia 표면에 이전 화면을 유지하고, 다시 표시할 때는 변경이 없어도 완성된 화면 전체를 drawable에 복사한다. 이 표면의 예상 픽셀 크기가 128MiB를 넘거나 할당에 실패하면 drawable에 직접 전체를 그린다. 부분 그리기는 최종 복사나 그리기 전 장면 순회까지 생략하는 방식은 아니다.
 
-`build`는 `bun build --compile --bytecode`로 실행기와 워커를 내장한다. 이는 RN 앱 JS를 기계어로 AOT 컴파일하는 옵션이 아니다. 앱의 Metro JS와 에셋은 `Contents/Resources`에, 호스트 `.node`와 라이브러리는 `Contents/Frameworks`에 둔다. Bun이 없는 PATH로 독립 실행을 검사했다. 로컬 서명 빌드이며 배포 전 Bun을 포함한 재배포 조건을 확인해야 한다.
+`build --engine bun`은 `bun build --compile --bytecode`로 실행기와 워커를 내장한다. 이는 RN 앱 JS를 기계어로 AOT 컴파일하는 옵션이 아니다. 앱의 Metro JS와 에셋은 `Contents/Resources`에, 호스트 `.node`와 라이브러리는 `Contents/Frameworks`에 둔다. Bun이 없는 PATH로 독립 실행을 검사했다. 로컬 서명 빌드이며 배포 전 Bun을 포함한 재배포 조건을 확인해야 한다.
 
-### 실험적 Hermes 경량 빌드
+### Hermes 경량 빌드
 
-저장소 루트에서 한 번 준비한 뒤 앱 실행이나 빌드에 `--engine hermes`를 붙인다. 기본값은 여전히 Bun이다.
+`build-macos.sh`는 Rust 2024 에디션을 지원하는 Cargo로 [기본 코어](../runtime/portable/core/src/lib.rs)를 빌드한다. Rustra 0.13.0의 JSI 브리지와 코덱 생성기는 SHA-256을 검사한 npm 아카이브에서 가져온다. 외부 Rustra 저장소나 앱 설정은 필요 없다. 기본 코어는 `globalThis.__unikitNative.invokeTyped('runtimeInfo', {})`로 OS·CPU 아키텍처·코어 버전을 반환한다. 기존 JS 계산을 자동 변환하지 않는다.
 
 ```sh
 bash runtime/portable/setup-hermes.sh
@@ -41,21 +41,35 @@ node bin/unikit-engine.mjs dev /path/to/app --engine hermes
 node bin/unikit-engine.mjs build /path/to/app --engine hermes
 node test/macos/hermes.mjs
 node test/macos/apps.mjs /path/to/HelloWorld /path/to/RiderApp --hermes
-node test/macos/fabric.mjs --benchmark-hermes
+node test/macos/fabric.mjs --benchmark-default
 ```
 
 `setup-hermes.sh`는 공식 Hermes 260318099.0.9 릴리스의 SHA-256을 확인하고 macOS 프레임워크에서 현재 CPU용 라이브러리를 추출한다. `hermesc -O`로 초기화 코드와 Metro 번들을 HBC 99로 컴파일한다. 호스트는 파일을 읽기 전용으로 매핑해 Hermes 워커에서 실행한다. HBC는 네이티브 AOT가 아니다. 개발 도구에는 Bun이 필요하지만 완성된 앱에는 Bun을 넣지 않는다.
 
 Fabric과 Yoga, 네이티브 애니메이션, AppKit, Skia·Metal을 그대로 쓴다. Hermes 경로는 부분 합성용 화면을 별도로 보관하지 않고 매번 Metal drawable에 직접 그린다. 글리프 캐시 텍스처 한도는 256KiB다. 화면 크기와 앱에 따라 전체 다시 그리기 비용이 커질 수 있다. [자원 비교](../test/macos/resources/README.md)에서 측정한 값은 메모리 상한이 아니다.
 
-`--engine hermes-rustra`는 **직접 지정해 빌드한** Rustra 코어와 생성 코덱을 정적으로 연결한다. Rustra는 렌더러가 아니라 Hermes JSI와 Rust 함수를 잇는 브리지다. 다른 앱의 코어를 쓸 때는 아래 명령으로 호스트를 다시 빌드한다. 선택한 코어의 명령이 앱 JS에 노출되므로 신뢰하는 코어와 해당 앱의 코덱만 함께 사용한다.
+`hermes-rustra`는 Rustra 코어와 생성 코덱을 정적으로 연결한다. Rustra는 렌더러가 아니라 Hermes JSI와 Rust 함수를 잇는 브리지다. 다른 앱의 코어를 쓸 때는 아래 명령으로 호스트를 다시 빌드한다. 선택한 코어의 명령이 앱 JS에 노출되므로 신뢰하는 코어와 해당 앱의 코덱만 함께 사용한다.
 
 ```sh
 bash runtime/portable/setup-hermes.sh /path/to/unikit-bridge /path/to/libapp.a /path/to/generated
 node bin/unikit-engine.mjs build /path/to/app --engine hermes-rustra
 ```
 
-두 경로 모두 Bun의 `--module`, `--aot`, `--update-key`, 서명 JS 업데이트와 Bun 전역 API는 지원하지 않는다. npm 사전 빌드 패키지는 JSC 전용이다.
+이 명령은 **이 체크아웃의 기본 호스트**를 교체한다. 다른 앱을 빌드하기 전에 인수 없이 `bash runtime/portable/setup-hermes.sh`를 실행해 기본 코어로 되돌린다. `build-macos.sh`와 `npm run pack:macos`도 기본 코어를 다시 만든다. Hermes에서는 Bun 전역 API와 `.node` 확장을 사용할 수 없다.
+
+### Hermes OTA
+
+Ed25519 개인키는 앱 폴더 밖에 보관한다. 처음 한 번 공개키(PEM SPKI)를 포함해 앱을 빌드한다. 이후 JS를 수정할 때는 기존 `.app`을 유지한 채 `patch`를 실행한다.
+
+```sh
+npx unikit-engine build --id dev.example.notes --update-key /keys/public.pem
+npx unikit-engine patch --version 1 --sign-key /keys/private.pem
+npx unikit-engine run --update ./dist/update-1.ukhbc
+```
+
+`run --update https://example.org/update-1.ukhbc`도 가능하다. `--output DIR`로 빌드했다면 세 명령 모두 같은 폴더를 지정한다. 버전은 양의 정수로 늘린다. `patch`는 기존 출력 파일을 덮어쓰지 않는다. 앱 ID·엔진·공개키·Rustra 코어를 포함한 실행 파일·Hermes VM·초기화 코드·내장 앱 HBC로 대상 빌드를 구분한다. `.ukhbc`는 헤더(`UKHBC001`, 버전 u64 LE, 대상 SHA-256 32바이트), Ed25519 서명 64바이트, 전체 앱 HBC 순이다. 서명 대상은 헤더와 HBC의 SHA-256이다.
+
+CLI는 로컬 파일이나 리디렉션 없는 HTTPS에서 최대 32MiB를 받아 검증한다. 앱은 실행 직전에 서명과 빌드, 버전, Hermes 바이트코드를 다시 확인하고 검증한 메모리에서 실행한다. 시험본이 정상 종료되면 확정한다. 오류·강제 종료 후 다음 실행에서는 이전 확정본이나 내장본을 사용한다. 앱 번들·내장 에셋은 바꾸지 않으며 SQLite 데이터는 복구 대상이 아니다. 네이티브 코어, 새 에셋, 초기화 코드 변경에는 새 앱 빌드가 필요하다. 자동 배포 서버나 모바일 OTA는 포함하지 않는다.
 
 ### 실험적 Bun AOT
 
@@ -80,10 +94,10 @@ npm run test:macos:aot
 
 `--module`은 앱 루트에서 해석한다. Bun 워커가 RN 초기화 전에 `NativeModules`와 `TurboModuleRegistry`에서 조회할 객체를 등록한다. `dev`에서는 `.node`의 exports 또는 JS·TS 어댑터의 default export에 `{모듈명: 구현 객체}`를 사용한다. 내장 모듈과의 충돌 및 중복 이름은 오류다. `build`와 `package`는 대상 CPU용 Node-API `.node`만 복사해 서명한다. [테스트 모듈](../test/macos/probe.c)은 `NativeProbe.pid()`를 노출한다. Android Kotlin·Java나 iOS 전용 모듈을 자동 변환하지 않는다. 앱과 같은 권한으로 실행하므로 신뢰하는 모듈만 사용한다.
 
-### 서명한 JS 교체
+### Bun의 서명한 JS 교체
 
 ```sh
-./bin/unikit-engine.mjs build "$APP" --id dev.example.notes --update-key /path/to/public.pem
+./bin/unikit-engine.mjs build "$APP" --engine bun --id dev.example.notes --update-key /path/to/public.pem
 ./bin/unikit-engine.mjs run "$APP" --update /path/to/update.json
 ./bin/unikit-engine.mjs run "$APP" --update https://example.org/update.json
 ```
@@ -92,7 +106,7 @@ Ed25519 공개키(PEM SPKI)를 빌드할 때 지정한 경우에만 사용한다
 
 CLI는 명시한 로컬 파일 또는 HTTPS에서만 패치를 읽는다(최대 32MiB, 리디렉션 금지). CLI와 실행기가 각각 빌드 호환성과 서명을 검사한다. `~/Library/Application Support/<번들 ID>/updates/<runtime>/`에서 시험할 번들을 한 번만 선택하고 정상 종료하면 확정한다. 시험 중 실행 오류나 강제 종료가 발생하면 **다음 실행**에 직전 확정본 또는 내장 번들을 사용한다. SQLite 값은 되돌리지 않는다. 서명된 JS도 앱 권한으로 실행된다. 다운로드는 CLI에서 수동으로 시작하며 자동 배포 서버나 모바일 OTA는 구현하지 않았다.
 
-## 앱 프로젝트에서 설치와 빌드 (기존 JSC 패키지)
+## 앱 프로젝트에서 설치와 빌드 (Hermes + Rustra 패키지)
 
 공개 npm 레지스트리에 배포하지 않았다. 아래 `.tgz`를 준비한 뒤 RN 앱 폴더에서 실행한다. 설치 스크립트나 C++ 컴파일은 필요 없다.
 
@@ -114,7 +128,7 @@ npx unikit-engine package
 
 ## 런타임 패키지 만들기
 
-패키지 제작자만 Xcode, Bun과 Homebrew 네이티브 의존성이 필요하다. 저장소 루트에서 실행한다.
+패키지 제작자만 Xcode, Rust·Cargo, Bun과 Homebrew 네이티브 의존성이 필요하다. 저장소 루트에서 실행한다.
 
 ```sh
 brew install cmake folly glog fmt
@@ -130,7 +144,7 @@ npm run test:macos:install -- /absolute/path/to/HelloWorld
 
 `src/macos.mjs`는 앱 자체 Metro 설정으로 `ios` 프로덕션 번들을 만든다. 한 번만 번들링하므로 Watchman 대신 직접 파일을 탐색한다. `.app`은 `Contents/Resources`에 초기화 스크립트, 앱 번들과 에셋을 담고 `Contents/Frameworks`에 동적 라이브러리를 둔다. `.build/portable/rn-host`는 시스템 JSC에 RN의 `UIManagerBinding`과 `RuntimeScheduler`를 설치한다. `runtime/fabric.cpp`의 마운트 배치를 `runtime/portable/scene.cpp`에서 소비하고, AppKit 창의 `CAMetalLayer`에 Skia로 그린다. 창을 닫으면 표면을 해제하고 `dev`는 임시 번들을 지운다.
 
-`View`, 중첩 `Text`, `Pressable`, 기본 `ScrollView`와 `onScroll`, 크기 변경, 타이머와 `requestAnimationFrame`을 지원한다. `react-native-safe-area-context`에는 창 콘텐츠 기준으로 0인 여백을 전달한다. JSC 패키지는 외부 모듈 로딩과 일반 `fetch`를 제공하지 않는다. Bun은 RN 번들 로드 후 Bun의 `fetch`를 복원한다. 두 경로 모두 RN `XMLHttpRequest`, Worklets, Fast Refresh와 Linux용 AOT는 지원하지 않는다. `doctor`는 프로젝트 버전과 호스트 경로만 확인한다.
+`View`, 중첩 `Text`, `Pressable`, 기본 `ScrollView`와 `onScroll`, 크기 변경, 타이머와 `requestAnimationFrame`을 지원한다. `react-native-safe-area-context`에는 창 콘텐츠 기준으로 0인 여백을 전달한다. Hermes와 JSC는 외부 모듈 로딩과 일반 `fetch`를 제공하지 않는다. Bun은 RN 번들 로드 후 Bun의 `fetch`를 복원한다. 두 경로 모두 RN `XMLHttpRequest`, Worklets, Fast Refresh와 Linux용 AOT는 지원하지 않는다. `doctor`는 프로젝트 버전과 호스트 경로만 확인한다.
 
 ## 이미지와 텍스트 입력
 

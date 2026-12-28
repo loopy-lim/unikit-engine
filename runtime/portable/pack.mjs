@@ -2,7 +2,7 @@ import {execFileSync} from 'node:child_process';
 import {copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {json} from '../../src/project.mjs';
-import {relocateMacHost} from '../../src/mac-runtime.mjs';
+import {relocateMacHost, signMac} from '../../src/mac-runtime.mjs';
 
 function notices(dir) {
   mkdirSync(dir);
@@ -15,6 +15,8 @@ function notices(dir) {
   for (const lib of ['react-native', 'react']) {
     copyFileSync(`.build/portable-js/node_modules/${lib}/LICENSE`, join(dir, `${lib}.txt`));
   }
+  copyFileSync('.build/hermes/LICENSE', join(dir, 'hermes.txt'));
+  copyFileSync('.build/rustra/package/LICENSE', join(dir, 'rustra.txt'));
   copyFileSync('.build/skia/fast_float-8.0.0/LICENSE-BOOST', join(dir, 'boost-and-fast-float.txt'));
   copyFileSync('.build/skia/skia-binaries/LICENSE_SKIA', join(dir, 'skia.txt'));
 }
@@ -30,7 +32,11 @@ try {
   const {name, version, bin, engines, repository} = json('package.json');
   const runtime = join(dir, 'prebuilt');
   mkdirSync(runtime);
-  const metadata = relocateMacHost(resolve('.build/portable/rn-host'), runtime, identity);
+  const metadata = relocateMacHost(resolve('.build/portable/rustra-host'), runtime, identity);
+  metadata.engine = 'hermes-rustra';
+  const compiler = join(runtime, 'hermesc');
+  copyFileSync('.build/portable-js/node_modules/hermes-compiler/hermesc/osx-bin/hermesc', compiler);
+  signMac(compiler, identity);
   writeFileSync(join(runtime, 'runtime.json'), JSON.stringify(metadata));
   notices(join(runtime, 'licenses'));
   for (const file of [...Object.values(bin), 'src', 'runtime/portable/init.js', 'docs/macos.md', 'docs/third-party.md', 'docs/licenses']) {
@@ -38,7 +44,7 @@ try {
   }
   if (release) {
     const libs = join(runtime, 'Frameworks');
-    for (const path of [join(runtime, 'MacOS/rn-host'), ...readdirSync(libs).map(lib => join(libs, lib))]) {
+    for (const path of [compiler, join(runtime, 'MacOS/rn-host'), ...readdirSync(libs).map(lib => join(libs, lib))]) {
       execFileSync('/usr/bin/codesign', ['--verify', '--strict', '-R', '=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists', path]);
     }
     execFileSync('/usr/bin/ditto', ['-c', '-k', '--keepParent', runtime, join(out, 'runtime.zip')]);
