@@ -20,7 +20,7 @@ for (const name of ['package.json', 'bun.lock']) copyFileSync(join('runtime/js',
 run(rn, 'bun', 'install', '--ignore-scripts', '--frozen-lockfile');
 json(rn, 'app.json', {name: 'ResourceProbe'});
 writeFileSync(join(rn, 'babel.config.js'), "module.exports = {presets: ['module:@react-native/babel-preset']};\n");
-copy(rn, 'work.js', 'index.js');
+copy(rn, 'work.js', 'index.js', 'rustra.js');
 run(rn, process.execPath, resolve('bin/unikit-engine.mjs'), 'build', '--id', 'dev.unikit.resources.bun');
 json(nsh, 'nsh.json', {name: 'ResourceProbe', id: 'dev.unikit.resources.nsh', version: '1.0.0', build: 1});
 copy(nsh, 'work.js', 'App.tsx');

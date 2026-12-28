@@ -2,6 +2,35 @@
 
 같은 화면을 UniKit Engine의 기본 Bun 빌드, Electron의 DOM, NSH의 QuickJS·AppKit으로 각각 실행한다. 세 앱은 별도의 UI 구현을 사용하며 `work.js`로 갱신 횟수와 시점을 맞춘다. 엔진 자체의 고정 비용이나 같은 React 코드를 실행한 결과로 해석하지 않는다.
 
+## Hermes와 Rustra 경량 빌드
+
+M1 Max, macOS 26.6.2, AC 전원, 425×1075포인트, 2배율에서 앱을 표 순서대로 5회 교차 실행했다. 시작 시 BTLEServer가 한 코어의 약 84%, WindowServer가 약 48%를 썼고 열 경고는 없었다. 앱 20회, 자원 표본 480개, 캡처 60개를 확인했다. 표는 5회 중앙값(최소~최대)이다. 메모리는 physical footprint(MiB), CPU는 코어 하나의 사용률(%)이다.
+
+| 앱 | 메모리 대기 | 메모리 갱신 | CPU 대기 | CPU 갱신 |
+| --- | ---: | ---: | ---: | ---: |
+| Bun AOT | 62.64 (61.72~63.00) | 69.91 (69.41~70.17) | 0.127 (0.059~0.178) | 8.04 (7.53~8.61) |
+| Hermes | 43.30 (43.11~43.49) | 49.73 (49.25~49.77) | 0.005 (0.005~0.006) | 9.33 (4.50~9.75) |
+| Hermes + Rustra | 43.56 (43.24~43.78) | 49.98 (49.58~50.20) | 0.005 (0.005~0.006) | 9.42 (6.32~9.60) |
+| NSH | 21.99 (21.45~22.14) | 21.97 (21.41~22.11) | 0.003 (0.001~0.004) | 2.72 (2.49~2.86) |
+
+Hermes 두 구성 모두 대기 표본 50개가 모두 50MiB 이하였다. 갱신 중에는 Hermes 단독 70개 중 22개(최대 50.72MiB), Rustra 포함 70개 중 33개(최대 51.14MiB)가 50MiB를 넘었다. 시작 시점과 표본 사이의 최대치는 측정하지 않았다. 앱 파일 크기는 표 순서대로 90.08, 33.79, 38.24, 17.63MiB였다.
+
+Hermes는 번들을 HBC로 미리 컴파일하고 Metal drawable에 직접 그렸다. Bun은 부분 합성용 표면을 보관했다. JS 엔진만 교체한 비교가 아니다. 별도 시험에서 Hermes의 보존 합성과 직접 그리기의 미매핑 그래픽 메모리는 각각 약 11MiB와 3.7MiB였다. 최종 경량 빌드는 글리프 캐시 텍스처도 256KiB로 줄였다. Rustra 빌드는 `unikit-bridge` 0.13.0(`bb7f2df`)의 계산기 코어와 생성 코덱을 정적으로 연결했다. 시작할 때 `invokeTyped('addNumbers', {a: 35, b: 7})` 결과가 42인지 검사한다. 반복 갱신은 같은 RN 코드로 하며 Rust 호출 처리량을 재지 않는다.
+
+별도 `node test/macos/fabric.mjs --benchmark-hermes`에서는 800×600포인트, 120Hz에서 기본 Bun 부분 합성과 Hermes 단독 직접 그리기를 5회 교차했다. 표시 중앙값은 둘 다 119.20fps(각각 118.42~119.60, 116.49~119.60)였다. 그리기 시작부터 제출까지의 p50은 0.481ms와 0.854ms였다. 양쪽 모두 이동 1,500건과 GPU 버퍼 1,500개, 픽셀 대조를 확인했다. 표시 시각 누락은 각각 5건, 중복은 2건과 0건, 12.5ms 초과 간격은 12/1493과 16/1495였다. Rustra 포함 빌드의 FPS는 측정하지 않았다.
+
+재현하려면 아래 `prepare.mjs`와 AOT 빌드를 먼저 실행한다. `RUSTRA`는 해당 버전의 `unikit-bridge` 저장소 절대 경로다. 예제 계산기 코어를 실제 사용자 앱용 호스트에 넣지 않는다.
+
+```sh
+cargo build --manifest-path "$RUSTRA/examples/calculator/Cargo.toml" --locked --release --lib --target-dir "$PWD/.build/hermes/rust"
+bash runtime/portable/setup-hermes.sh "$RUSTRA" "$PWD/.build/hermes/rust/release/libunikit_calculator_example.a" \
+  "$RUSTRA/examples/react-native-bare-calculator/modules/unikit-bridge/generated"
+node test/macos/hermes.mjs --rustra
+node bin/unikit-engine.mjs build .build/resources/rn --engine hermes --output .build/resources/hermes --id dev.unikit.resources.hermes
+node bin/unikit-engine.mjs build .build/resources/rn --engine hermes-rustra --entry rustra.js --output .build/resources/hermes-rustra --id dev.unikit.resources.hermes
+python3 -B test/macos/resources/measure.py --compare-hermes
+```
+
 ## 유휴 최적화 전후
 
 M1 Max 내장 화면에서 기존 Bun(`60a574b`), 변경 후 Bun, 변경 후 실험적 AOT, NSH 순으로 5회씩 실행했다. 실제 창은 모두 425×1075포인트, 배율은 2였다. 전원은 AC이며 열 경고가 없었다. 시작 시 BTLEServer가 한 코어, Safari SafeBrowsing과 WindowServer가 각각 반 코어 정도를 사용했다. 20회 모두 화면 3장과 자원 표본 24개를 확인했다. 기존·변경 후 Bun의 Metro 앱 번들 SHA-256은 같았다.

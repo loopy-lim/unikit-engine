@@ -85,6 +85,10 @@ def measure(name, round_id, profile=False):
             raise RuntimeError(f'{prefix}: unexpected screen {size} {mid_size} {end_size}, progress {idle} {mid} {end}')
         if name == 'electron' and result['active']['processes'] < 4:
             raise RuntimeError('Missing Electron helpers')
+        if name in ('hermes', 'hermes-rustra'):
+            output = Path(prefix + '.log').read_text()
+            if 'RESOURCE_DONE 100 ' not in output or (name == 'hermes-rustra' and 'RUSTRA_HERMES_ADD_OK' not in output):
+                raise RuntimeError(f'{prefix}: missing Hermes workload or Rustra call')
         result.update(size=size, progress=[idle, mid, end])
         Path(prefix + '.json').write_text(json.dumps({'result': result, 'samples': samples}, indent=2))
         print(json.dumps(result), flush=True)
@@ -102,17 +106,21 @@ def measure(name, round_id, profile=False):
 
 if __name__ == '__main__':
     compare = sys.argv[1:] == ['--compare-idle']
-    if sys.argv[1:] and not compare:
+    hermes = sys.argv[1:] == ['--compare-hermes']
+    if sys.argv[1:] and not (compare or hermes):
         for app in sys.argv[1:]:
             measure(app, 'profile', True)
     else:
-        if compare:
+        if hermes:
+            apps = {'aot': 'aot/ResourceProbe.app', 'hermes': 'hermes/ResourceProbe.app',
+                    'hermes-rustra': 'hermes-rustra/ResourceProbe.app', 'nsh': apps['nsh']}
+        elif compare:
             apps = {'before': 'before/ResourceProbe.app', 'bun': apps['bun'],
                     'aot': 'aot/ResourceProbe.app', 'nsh': apps['nsh']}
-            for path in apps.values():
-                if not Path(path).is_dir():
-                    raise FileNotFoundError(path)
-        prefix = 'idle-' if compare else ''
+        for path in apps.values():
+            if not Path(path).is_dir():
+                raise FileNotFoundError(path)
+        prefix = 'hermes-' if hermes else 'idle-' if compare else ''
         runs = [measure(name, f'{prefix}{i}') for i in range(1, 6) for name in apps]
         if len({tuple(r['size']) for r in runs}) != 1:
             raise RuntimeError('Window sizes differ')
