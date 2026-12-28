@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { isUtf8 } from 'node:buffer';
 import { readSync } from 'node:fs';
-import { basename, resolve } from 'node:path';
+import { basename, isAbsolute, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { project, resolveHost } from '../src/project.mjs';
 import { dev } from '../src/dev.mjs';
@@ -14,6 +14,16 @@ const platform = mac ? 'macos' : process.platform === 'win32' ? 'windows' : proc
 const name = basename(process.argv[1], '.mjs') === 'unikit-desktop' ? 'unikit-desktop' : 'unikit-engine';
 const usage = `${name} ${mac ? '<doctor|build|run|dev|package>' : '<doctor|build|run|dev|link|package>'} [project] [--platform macos|linux] ` +
   (mac ? '[--entry FILE] [--app NAME] [build|run|package: --output DIR] [doctor|dev|build|package: --engine bun|jsc] [dev|build|package: --module PACKAGE] [build|package: --aot --id ID --update-key PUBLIC_PEM] [run: --update HTTPS_URL_OR_FILE]' : '[package: --id ID --output DIR [--target linux-x64|linux-arm64]] [--entry FILE] [--app NAME] [dev|run: --url URL] [dev|run: --listen-urls SCHEME] [dev|run: --allow-notifications] [dev|run: --windows 1..4] [link: --url URL|-] [dev: --aot | --inspect]');
+
+const help = `${name} [project]    Run a React Native app here or at ./path/to/app
+${name} build        Build the app
+${name} run          Open the last build
+${name} package      ${mac ? 'Create a DMG' : 'Create an app folder with --id ID --output DIR'}
+${name} doctor       Check the project and runtime
+
+Defaults: dev, current folder, current OS. No UniKit config file.
+Overrides: --platform macos|linux, --entry FILE, --app NAME
+Use ${name} dev --help for all options.`;
 
 function checkedURL(raw, initial = false) {
   const url = Buffer.byteLength(raw) <= 8192 && URL.canParse(raw) ? new URL(raw) : null;
@@ -48,8 +58,11 @@ async function main() {
     url: { type: 'string', multiple: true }, 'listen-urls': { type: 'string', multiple: true },
     'allow-notifications': { type: 'boolean', multiple: true }, windows: { type: 'string', multiple: true },
   } });
-  const [command, directory = '.'] = positionals;
-  if (values.help || !command) return console.log(usage);
+  if (values.help) return console.log(positionals.length ? usage : help);
+  if (!positionals.length && name === 'unikit-desktop') return console.log(usage);
+  const path = positionals[0];
+  if (positionals.length === 1 && (isAbsolute(path) || /^\.{1,2}(?:\/|$)/.test(path))) positionals.unshift('dev');
+  const [command = 'dev', directory = '.'] = positionals;
   if (!['doctor', 'dev', 'build', 'run', 'link', 'package'].includes(command) || positionals.length > 2) throw new Error(usage);
   if (values.platform && values.platform.length !== 1) throw new Error(usage);
   const requested = values.platform?.[0] ?? platform;

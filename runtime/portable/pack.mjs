@@ -46,7 +46,7 @@ try {
   cpSync('runtime/portable/npm.md', join(dir, 'README.md'));
   writeFileSync(join(dir, 'package.json'), JSON.stringify({
     name, version, private: !release, type: 'module', bin, engines, os: ['darwin'], cpu: [metadata.arch],
-    description: `UniKit Engine runs and packages bare React Native apps on macOS ${metadata.minimum}+ (${metadata.arch}) with JavaScriptCore and Skia.`,
+    description: `Run and package React Native apps on macOS ${metadata.minimum}+ (${metadata.arch}). No UniKit config file required.`,
     repository,
     license: 'UNLICENSED', publishConfig: {access: 'public', tag: 'alpha', registry: 'https://registry.npmjs.org/'},
   }, null, 2));

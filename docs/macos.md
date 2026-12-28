@@ -13,7 +13,7 @@ bash runtime/portable/build-macos.sh
 npm run test:macos:bun
 ```
 
-저장소에서 실행하는 `doctor`, `dev`, `build`, `package`는 기본적으로 Bun을 사용한다. 비교할 때는 `--engine jsc`를 준다. `run`은 마지막 빌드를 검증하고 해당 실행 파일을 연다. 아래 로컬 사전 빌드 npm 패키지는 여전히 JSC 전용이다.
+앱 폴더에서 `unikit-engine`만 입력하면 `dev`를 실행한다. 다른 폴더에서 `unikit-engine ./MyApp`처럼 앱을 지정할 수도 있다. 별도 설정 파일 없이 현재 OS를 사용한다. 저장소에서 실행하는 `doctor`, `dev`, `build`, `package`는 기본적으로 Bun을 사용한다. 비교할 때는 `--engine jsc`를 준다. `run`은 마지막 빌드를 검증하고 해당 실행 파일을 연다. 아래 로컬 사전 빌드 npm 패키지는 여전히 JSC 전용이다.
 
 `runtime/portable/bun-jsi.cpp`는 Bun의 Node-API를 RN JSI에 연결한다. JS와 Fabric·Yoga는 워커에서 실행한다. `frame-bridge.cpp`는 첫 장면을 보낸 뒤 생성·수정·삭제된 노드만 전달한다. 자식 목록과 부모 연결, 이미지 디코드 완료, 입력과 스크롤도 변경으로 기록한다. UI가 받기 전에 여러 번 갱신하면 태그별로 합친다. 이전 변경분이 도착해도 새 편집과 스크롤을 되돌리지 않으며, 태그를 재사용할 때는 생성 번호를 확인한다. 그리기와 좌표 판정은 Skia 장면에서 처리한다. CoreText 폰트 선택, 이미지 디코드, AppKit 창·IME, Metal 표시는 플랫폼 코드다. 모바일 백엔드는 구현하지 않았다.
 
@@ -96,7 +96,7 @@ npm run test:macos:install -- /absolute/path/to/HelloWorld
 
 `pack:macos`는 `build-macos.sh`로 호스트를 컴파일하고 `.build/macos/`에 현재 CPU용 npm `.tgz`를 만든다. `src/mac-runtime.mjs`가 시스템 외 동적 라이브러리를 재귀적으로 수집하고 로드 경로를 `@executable_path`와 `@loader_path` 기준으로 바꿔 서명한다. 설치 검사는 HelloWorld 복사본에 의존성과 `.tgz`를 설치해 `dev`, `build`, `run`, 빌드 실패 후 이전 결과 보존과 `package`를 확인한다. DMG를 읽기 전용으로 연결하고 `~/Applications` 아래 임시 폴더에 복사한 뒤 연결을 해제한다. 원래 프로젝트 경로를 바꾼 뒤 Launch Services로 설치된 앱을 열어 해당 프로세스의 창이 표시되는지 확인하고 종료한다. 검사 후 임시 설치본을 지운다.
 
-앱에 React 19.3.0, RN 0.89.1, Metro 0.88.2와 `@react-native/metro-config` 0.89.1을 설치한다. 등록명은 `app.json`의 `name`, 진입점은 `package.json`의 `main` 또는 `index`다. `--app NAME`과 `--entry FILE`로 바꿀 수 있다. 앱의 Metro·Babel 설정과 코드는 사용자 권한으로 실행하므로 신뢰하는 프로젝트만 연다.
+앱에 React 19.3.0, RN 0.89.1, Metro 0.88.2와 `@react-native/metro-config` 0.89.1을 설치한다. 등록명은 `app.json`의 `name`이다. 파일이 없으면 `package.json`의 `name`을 사용한다. 진입점은 `package.json`의 `main` 또는 `index`다. `--app NAME`과 `--entry FILE`로 바꿀 수 있다. 앱의 Metro·Babel 설정과 코드는 사용자 권한으로 실행하므로 신뢰하는 프로젝트만 연다.
 
 `build-macos.sh`는 `.build/portable-js`에 잠긴 JS 패키지를 설치한다. `.build/skia`에는 [rust-skia 0.159.0 사전 빌드](https://github.com/rust-skia/skia-binaries/releases/tag/0.159.0), [m159.1 헤더](https://github.com/rust-skia/skia/tree/m159.1), fast_float 8.0.0을 받고 압축 파일의 SHA-256을 검사한다. 배포 전 Skia와 포함된 ICU·HarfBuzz 등 의존성의 재배포 조건을 별도로 확인한다. Linux `bootstrap`과 Rust 카운터 빌드는 필요 없다.
 
@@ -122,6 +122,7 @@ node test/macos/apps.mjs /path/to/HelloWorld /path/to/RiderApp
 UNIKIT_TEST_KOREAN=1 node test/macos/apps.mjs /path/to/HelloWorld /path/to/RiderApp
 node test/macos/remote.mjs
 node test/macos/remote.mjs --https
+npm run bench:macos
 node test/macos/fabric.mjs --benchmark
 ```
 
@@ -133,6 +134,24 @@ node test/macos/fabric.mjs --benchmark
 
 `remote.mjs`는 [공통 RN 이미지 앱](../test/remote-images/index.js)과 로컬 HTTP 서버를 사용한다. 기본 차단, 명시적으로 허용한 포트에서 PNG·GIF의 픽셀과 이벤트 순서, MIME 불일치·초과 크기·리디렉션 거부, 중복 요청 병합, 소스 교체·삭제와 종료 시 연결 해제를 검사한다. `--https`는 인터넷 연결이 필요하다. [GitHub의 React PNG](https://raw.githubusercontent.com/github/explore/main/topics/react/react.png)를 직접 내려받아 288×288 크기, 로드 이벤트와 Metal 중앙 픽셀을 확인한다. 외부 파일이 바뀌면 기대값도 달라질 수 있다.
 
-마지막 성능 검사는 시스템 JSC 경로에서 800×600포인트 창을 5번 연다. Bun 워커의 측정값이 아니다. `Motion`은 텍스트가 있는 100개 셀 위에서 `requestAnimationFrame`으로 React 상태를 갱신해 사각형을 이동한다. 화면이 가려지지 않도록 한다. GPU에서 읽은 초기 두 화면의 픽셀 변화와 제출 결과를 확인한다. 회당 331개 drawable의 `presentedTime`에서 0과 중복을 따로 세고, 유효한 첫 30개 간격을 제외한다. FPS는 남은 표시 간격 수를 경과 시간으로 나눈 값이다. 콜백 횟수나 GPU 실행 시간은 아니다.
+## Bun 워커와 Metal 표시 성능
+
+`npm run bench:macos`는 소스 빌드의 Bun 워커로 같은 `Motion` 번들을 실행한다. 전체 다시 그리기와 부분 합성을 교대로 5번씩 검사한다. 창을 가리거나 크기를 바꾸지 않는다. 800×600포인트에 100개 텍스트 셀을 놓고 React의 `requestAnimationFrame`으로 40×60포인트 사각형을 5포인트씩 옮긴다. 워밍업 중 한 프레임을 전체 렌더 결과와 픽셀 단위로 대조하고, 이후 300번의 이동과 Skia GPU 작업을 확인한다.
+
+M1 Max 내장 120Hz 화면, 2배율, AC 전원, Release `-O3`, Bun 1.4.5에서 측정했다. 10코어 중 BTLEServer가 약 한 코어를 쓰고 있어 이전 워커의 부분 합성, 수정한 워커의 전체 그리기, 수정한 워커의 부분 합성 순으로 5회 교차했다. 이전 워커는 `9dd0b54`에 같은 측정용 뷰를 추가한 빌드다. `npm run bench:macos -- /path/to/baseline`으로 `bun.mjs`, `bun-worker.mjs`, 측정용 `bun-app-test.node`를 포함한 이전 빌드를 비교에 넣을 수 있다.
+
+| 방식 | 표시 FPS 중앙값 (범위) | 그리기 시작부터 제출까지 p50 | GPU p50 | 표시 시각 누락 / 중복 | 12.5ms 초과 간격 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 이전 워커 · 부분 | 59.90 (59.70–60.00) | 0.532ms | 0.129ms | 6 / 0 | 1467 / 1494 |
+| 수정 워커 · 전체 | 118.42 (117.63–119.20) | 0.871ms | 0.123ms | 5 / 0 | 17 / 1495 |
+| 수정 워커 · 부분 | 118.03 (117.65–118.42) | 0.419ms | 0.115ms | 1 / 0 | 25 / 1499 |
+
+표시 FPS는 각 실행에서 331개 drawable의 `presentedTime` 중 누락과 중복을 제거하고 처음 30개 유효 간격을 제외해 계산했다. 시간은 각 실행의 p50을 구한 뒤 5회 중앙값을 취했다. 제출까지의 시간은 drawable을 받은 뒤부터 측정한 UI 스레드 경과 시간이다. GPU 시간은 Skia가 실제 그리기에 사용한 Metal 명령 버퍼의 `GPUEndTime - GPUStartTime`이다. 마지막 전체 복사를 포함하며, 복사만 따로 측정하거나 표시 전용 버퍼를 GPU 그리기 시간으로 세지 않았다.
+
+이전에는 Bun이 마이크로태스크에서 예약한 React 작업을 다음 화면 갱신 때 처리했다. 300번 제출에 화면 콜백이 중앙값 601번 필요했다. 이제 워커가 마이크로태스크 직후 대기 중인 작업을 처리해 부분 합성에서 305번으로 줄었다. 전체 그리기와 비교하면 부분 합성은 제출까지의 시간을 줄였지만 FPS 차이는 실행 간 변동 범위 안이었다. 120fps 지속이나 다른 앱의 성능은 확인하지 않았다.
+
+## 시스템 JSC 비교 기록
+
+`node test/macos/fabric.mjs --benchmark`는 시스템 JSC 경로에서 800×600포인트 창을 5번 연다. Bun 워커의 측정값이 아니다. `Motion`은 텍스트가 있는 100개 셀 위에서 `requestAnimationFrame`으로 React 상태를 갱신해 사각형을 이동한다. 화면이 가려지지 않도록 한다. GPU에서 읽은 초기 두 화면의 픽셀 변화와 제출 결과를 확인한다. 회당 331개 drawable의 `presentedTime`에서 0과 중복을 따로 세고, 유효한 첫 30개 간격을 제외한다. FPS는 남은 표시 간격 수를 경과 시간으로 나눈 값이다. 콜백 횟수나 GPU 실행 시간은 아니다.
 
 M1 Max 내장 화면(최대 120Hz, 2배율)에서 5회 측정값은 119.20, 114.61, 116.08, 115.29, 110.31fps였다. 1,655건 중 표시 시각이 없는 19건을 제외했다. 중복은 없었다. 측정한 1,481개 간격 중 64개가 12.5ms를 넘었다. 각 실행의 p50은 8.333ms였지만 120fps를 계속 유지하지는 못했다. 프레임 지연의 원인과 다른 앱의 성능은 확인하지 않았다.

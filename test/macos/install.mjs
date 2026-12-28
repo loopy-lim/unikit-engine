@@ -50,7 +50,11 @@ try {
   assert.equal(info.platform, 'macos');
   assert.equal(host, join(project, 'node_modules/@unikit-bridge/engine/prebuilt/MacOS/rn-host'));
   assert.deepEqual(JSON.parse(exec('npx', ['--offline', 'unikit-desktop', 'doctor'])), info);
-  await launch('npx', ['--offline', 'unikit-engine', 'dev'], host);
+  const sources = ['package.json', 'app.json', 'index.js', 'metro.config.js', 'babel.config.js'];
+  const hashes = () => sources.map(file => digest(readFileSync(join(project, file))));
+  const beforeLaunch = hashes();
+  await launch('npx', ['--offline', 'unikit-engine'], host);
+  assert.deepEqual(hashes(), beforeLaunch);
   cli('build');
   await launch('npx', ['--offline', 'unikit-engine', 'run'], executable(bundle));
   const before = digest(readFileSync(executable(bundle)));
@@ -85,7 +89,7 @@ try {
     cwd: root, env: {HOME: homedir(), PATH: '/usr/bin:/bin'},
   });
   if (process.argv[3]) cpSync(join(root, 'moved', 'dist'), resolve(process.argv[3]), {recursive: true, force: false, errorOnExist: true});
-  console.log(`NPM_INSTALL DEV BUILD RUN FAILED_BUILD_PRESERVED DMG_INSTALL SIGNATURE RELOCATED_LIBS=${files.length} LAUNCHSERVICES OK`);
+  console.log(`NPM_INSTALL ZERO_CONFIG_DEV BUILD RUN FAILED_BUILD_PRESERVED DMG_INSTALL SIGNATURE RELOCATED_LIBS=${files.length} LAUNCHSERVICES OK`);
 } finally {
   rmSync(install, {recursive: true, force: true});
   if (!existsSync(mount)) rmSync(root, {recursive: true, force: true});

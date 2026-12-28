@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { digest, inside, resolveEntry, resolveHost } from '../src/project.mjs';
+import { digest, inside, project, resolveEntry, resolveHost } from '../src/project.mjs';
 import { validPackageId } from '../src/package.mjs';
 import { linkEnvironment, linkTarget, listenScheme } from '../src/linking.mjs';
 import { appFonts, assetResponse, hostEnvironment, launchWindows, mergeFonts, run, stageAssets, transformVersion } from '../src/runtime.mjs';
@@ -43,6 +43,31 @@ test('engine CLI keeps the desktop alias and checks platform before reading the 
     assert.match(result.stderr, /^unikit-engine: /);
     assert.match(result.stderr, pattern);
   }
+});
+
+test('zero-config defaults to dev and accepts explicit project paths without treating typos as commands', t => {
+  const engine = fileURLToPath(new URL('../bin/unikit-engine.mjs', import.meta.url));
+  const cwd = temporary(t);
+  const dir = join(cwd, 'My App');
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'Example' }));
+  for (const [args, folder] of [[[], dir], [['.'], dir], [['./My App'], cwd], [[dir], cwd], [['dev', dir], cwd]]) {
+    const result = spawnSync(engine, args, { cwd: folder, encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Missing entry index/);
+  }
+  assert.match(spawnSync(engine, ['buid'], { cwd, encoding: 'utf8' }).stderr, /doctor\|build/);
+  assert.match(spawnSync(engine, [], { cwd, encoding: 'utf8' }).stderr, /No package.json/);
+});
+
+test('app name uses explicit override, then app.json, then package name if app.json is absent', t => {
+  const { root } = desktop(t);
+  assert.equal(project(root).app, 'Sample');
+  rmSync(join(root, 'app.json'));
+  assert.equal(project(root).app, 'sample');
+  assert.equal(project(root, { app: 'Custom' }).app, 'Custom');
+  writeFileSync(join(root, 'app.json'), '{');
+  assert.throws(() => project(root), SyntaxError);
 });
 
 test('invalid command and missing project fail before launching the host', t => {
@@ -650,7 +675,7 @@ test('notification permission applies only to the opted-in app process', t => {
 test('only opted-in app executions receive the link target and scheme', t => {
   const { root, invoke } = desktop(t);
   const identity = JSON.parse(invoke(['doctor', root]).stdout);
-  assert.deepEqual(Object.keys(identity).sort(), ['app', 'cache', 'data', 'entry', 'host', 'root', 'versions']);
+  assert.deepEqual(Object.keys(identity).sort(), ['app', 'cache', 'data', 'entry', 'host', 'platform', 'root', 'versions']);
   const { root: project, app, entry, cache } = identity;
   const target = () => digest(JSON.stringify([project, app, entry]));
   const built = invoke(['build', project]);

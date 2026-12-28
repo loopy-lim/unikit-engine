@@ -1,17 +1,15 @@
 # @unikit-bridge/engine
 
-UniKit Engine runs bare React Native apps without a WebView. This prebuilt package uses system JavaScriptCore and Skia with Metal on Apple Silicon, macOS 26 or later. It requires Metal and Node.js 22.13+, 24.3+ or 26+. This alpha targets React 19.3.0, React Native 0.89.1, Metro 0.88.2 and @react-native/metro-config 0.89.1.
-
-Install the local archive in a trusted app with its dependencies installed:
+Run an existing React Native app on your Mac without a WebView. Install the local archive in a trusted app with its dependencies installed:
 
 ```sh
 npm install -D /path/to/unikit-bridge-engine-0.1.0-alpha.0.tgz
-npx unikit-engine doctor --platform macos
-npx unikit-engine dev
-npx unikit-engine build
-npx unikit-engine run
-npx unikit-engine package
+npx unikit-engine
 ```
+
+No UniKit config file is needed. The CLI uses the current folder, the name in `app.json` (or `package.json` if `app.json` is absent), and `main` or `index` as the entry. Use `--app` and `--entry` to override them.
+
+This package uses system JavaScriptCore and Skia with Metal on Apple Silicon, macOS 26 or later. It requires Node.js 22.13+, 24.3+ or 26+. This alpha targets React 19.3.0, React Native 0.89.1, Metro 0.88.2 and @react-native/metro-config 0.89.1.
 
 `unikit-desktop` remains an alias. This package does not install or replace the Starter `unikit` command.
 

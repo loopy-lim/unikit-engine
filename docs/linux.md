@@ -123,7 +123,7 @@ Metro 업데이트마다 이미지와 앱 글꼴 목록·해시를 비교한다.
 
 HMR 연결이 예기치 않게 끊기면 오류를 알리고 종료한다. 연결이 끊겼거나 Metro·Babel 설정을 바꿨다면 개발 명령을 다시 실행한다. 앱 실행 중의 JS 예외를 보여 주는 RedBox, RN DevTools 연결, Worklet 교체 및 임의의 모듈 경계에서 상태 보존은 검증하지 않았다.
 
-`app.json`의 `name`과 `package.json`의 `main`을 읽는다. `main`이 없거나 비어 있으면 `index`를 찾고, 확장자 없는 경로와 디렉터리에서는 `.ios`·`.native` 변형도 확인한다. Metro가 루트에 없으면 RN의 `@react-native/community-cli-plugin`에서 찾는다. `--app NAME --entry src/index.tsx`로 직접 지정할 수 있다. 앱 이름으로 테스트 모드를 선택하지 않는다. 프레임 검사는 별도 테스트에서만 활성화한다.
+`unikit-engine`만 실행하면 현재 앱에서 `dev`를 시작한다. `app.json`의 `name`과 `package.json`의 `main`을 읽는다. `app.json`이 없으면 `package.json`의 `name`을 사용한다. `main`이 없거나 비어 있으면 `index`를 찾고, 확장자 없는 경로와 디렉터리에서는 `.ios`·`.native` 변형도 확인한다. Metro가 루트에 없으면 RN의 `@react-native/community-cli-plugin`에서 찾는다. `--app NAME --entry src/index.tsx`로 직접 지정할 수 있다. 앱 이름으로 테스트 모드를 선택하지 않는다. 프레임 검사는 별도 테스트에서만 활성화한다.
 
 ### JS 디버거 연결
 

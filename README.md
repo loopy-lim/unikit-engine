@@ -1,8 +1,20 @@
 # UniKit Engine
 
-UniKit Engine은 기존 bare React Native 앱을 웹뷰 없이 실행하는 독립 크로스플랫폼 엔진입니다. 앱의 Metro 설정으로 `ios` 번들을 만들고, Fabric과 Yoga로 계산한 화면을 Skia로 직접 그립니다. 현재 macOS와 Linux에서 실행할 수 있습니다.
+기존 React Native 앱을 macOS와 Linux에서 웹뷰 없이 실행합니다.
 
-macOS 소스 빌드는 Bun 워커와 Metal 렌더러를 분리합니다. JS가 멈춰도 UI 스레드에서 스크롤과 네이티브 애니메이션이 이어집니다. Node-API 모듈 로딩, 실험적 AOT 컴파일과 서명된 JS 업데이트를 지원합니다. 로컬 macOS 사전 빌드 패키지는 시스템 JavaScriptCore를 사용합니다. Linux 호스트는 Bun의 JavaScriptCore와 Hermes UI Worklet을 사용합니다.
+## 바로 실행
+
+엔진을 설치한 앱 폴더에서 실행하세요.
+
+```sh
+npx unikit-engine
+```
+
+별도 설정 파일이나 초기화 명령은 필요 없습니다. 현재 OS와 앱 이름, 진입점을 자동으로 찾습니다. [UniKit Starter](https://github.com/loopy-lim/unikit/tree/main/starter)를 사용한다면 `unikit engine`도 같은 동작을 합니다.
+
+아직 npm 공개 배포 전입니다. 처음이라면 [macOS 로컬 패키지 설치](#macos에서-앱-실행) 또는 [Linux 소스 빌드](#linux에서-앱-실행)를 먼저 진행하세요. 현재 기준은 의존성이 설치된 bare React Native 0.89.1 앱입니다. 플랫폼 전용 네이티브 모듈은 별도 구현이 필요할 수 있습니다.
+
+## 지원 범위
 
 | 환경 | 실행할 수 있는 범위 |
 | --- | --- |
@@ -15,14 +27,9 @@ macOS 소스 빌드는 Bun 워커와 Metal 렌더러를 분리합니다. JS가 �
 
 ## CLI
 
-독립 명령은 `unikit-engine`이고 패키지는 `@unikit-bridge/engine`입니다. `--platform`을 생략하면 현재 OS에서 실행합니다. `macos`와 `linux`는 각각 해당 OS에서만 사용할 수 있습니다. iOS·Android·Windows용 범용 호스트는 아직 없습니다.
+`unikit-engine`은 `unikit-engine dev`와 같습니다. 다른 앱은 `unikit-engine ./MyApp`처럼 경로를 지정하세요. `doctor`는 실행 환경을 확인하고, `build`는 앱을 빌드하며, `run`은 마지막 빌드를 엽니다.
 
-[UniKit Starter](https://github.com/loopy-lim/unikit/tree/main/starter)의 `engine` 하위 명령으로도 실행할 수 있습니다. 앱에 설치한 엔진을 사용하거나, 아래처럼 빌드한 소스의 CLI를 지정하세요. 엔진 패키지는 Starter의 `unikit` 명령을 덮어쓰지 않습니다.
-
-```sh
-export UNIKIT_ENGINE_CLI=/absolute/path/to/unikit-engine/bin/unikit-engine.mjs
-unikit engine doctor /path/to/app --platform macos
-```
+앱 이름은 `app.json`의 `name`을 사용합니다. 파일이 없으면 `package.json`의 `name`을 사용합니다. 진입점은 `package.json`의 `main` 또는 `index`입니다. 실제 등록명이나 진입점이 다르면 `--app NAME` 또는 `--entry FILE`로 지정하세요. iOS·Android·Windows용 범용 호스트는 아직 없습니다.
 
 기존 `unikit-desktop` 명령과 `bun run desktop`은 호환용으로 남겨 두었습니다. Linux 캐시·저장소 경로와 서명 네임스페이스, `UNIKIT_DESKTOP_*` 환경 변수는 그대로 사용합니다.
 
@@ -52,25 +59,14 @@ APP=/absolute/path/to/your-react-native-app
 
 ## macOS에서 앱 실행
 
-저장소에서 Bun으로 실행하려면 다음 명령을 사용합니다. Bun 워커는 첫 화면 이후 변경된 노드만 보냅니다. UI 스레드는 JS를 기다리지 않고 드래그·관성 스크롤과 RN 네이티브 애니메이션을 처리합니다. Skia 합성기는 이전 화면을 보관하고 변경 영역과 겹치는 부분만 다시 그립니다. 기본 빌드는 실행기 바이트코드입니다. 앱 진입점까지 컴파일하려면 `bash runtime/portable/setup-aot.sh`를 실행하고 `build` 또는 `package`에 `--aot`를 추가하세요. [실험적 AOT, 모듈 로딩과 서명한 JS 교체](docs/macos.md)를 참고하세요.
-
-```sh
-bash runtime/portable/build-macos.sh
-./bin/unikit-engine.mjs dev /path/to/app --platform macos
-./bin/unikit-engine.mjs build /path/to/app
-./bin/unikit-engine.mjs run /path/to/app
-```
-
-기존 시스템 JSC 기반으로 검증한 패키지는 macOS 26.0 이상 Apple Silicon용입니다. 공개 npm 배포 전이므로 [패키지 제작 방법](docs/macos.md)에 따라 저장소에서 `npm run pack:macos`를 한 번 실행합니다. 이후 아래 명령은 위 Node.js·RN 버전을 사용하는 **앱 폴더**에서 실행합니다.
+macOS 26.0 이상 Apple Silicon용 로컬 패키지는 시스템 JavaScriptCore를 사용합니다. [제작 방법](docs/macos.md)에 따라 엔진 저장소에서 `npm run pack:macos`를 한 번 실행합니다. `.build/macos/`에 만들어진 패키지를 **앱 폴더**에서 설치하세요.
 
 ```sh
 npm install -D /absolute/path/to/unikit-bridge-engine-0.1.0-alpha.0.tgz
-npx unikit-engine doctor
-npx unikit-engine dev
-npx unikit-engine build
-npx unikit-engine run
-npx unikit-engine package
+npx unikit-engine
 ```
+
+Bun을 사용하려면 엔진 저장소에서 `bash runtime/portable/build-macos.sh`로 한 번 빌드한 뒤 `./bin/unikit-engine.mjs /path/to/app`으로 실행하세요. [실험적 AOT, 모듈 로딩과 서명한 JS 교체](docs/macos.md)는 소스 빌드에서 지원합니다.
 
 `build`는 `dist/`에 독립 실행 `.app`을 만들고 `package`는 다시 빌드해 `.dmg`까지 만듭니다. 로컬 검사용 서명이며 Apple 공증은 받지 않았습니다. `dev`는 프로덕션 JS 번들을 한 번 실행합니다. Fast Refresh와 Linux용 AOT는 지원하지 않습니다.
 

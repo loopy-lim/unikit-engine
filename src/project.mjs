@@ -94,8 +94,12 @@ export function metroRequire(require) {
 export function project(directory, options = {}, env = process.env) {
   const root = realpathSync(directory);
   const manifest = join(root, 'package.json');
+  if (!statSync(manifest, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error('No package.json here. Run unikit-engine in a React Native app or pass ./path/to/app.');
+  }
   const pkg = json(manifest);
-  const app = options.app ?? json(join(root, 'app.json')).name;
+  const config = join(root, 'app.json');
+  const app = options.app ?? (statSync(config, { throwIfNoEntry: false }) ? json(config).name : pkg.name);
   if (typeof app !== 'string' || !app.trim() || app.includes('\0')) throw new Error('Missing AppRegistry name: use --app NAME');
   const entry = resolveEntry(root, pkg.main, options.entry);
   const require = createRequire(manifest);
