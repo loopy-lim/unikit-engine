@@ -42,7 +42,118 @@
     globalThis.__unikitAttachEmitter((name, data) => factories.get('RCTDeviceEventEmitter')?.().emit(name, data));
     delete globalThis.__unikitAttachEmitter;
   }
-  globalThis.__windowSize = (width, height, scale) => {
+  const randomBase64 = globalThis.__unikitRandomBase64;
+  delete globalThis.__unikitRandomBase64;
+  let autoApp = false, windowInsets;
+  globalThis.__unikitLink = (adapters, explicitApp) => {
+    delete globalThis.__unikitLink;
+    autoApp = !explicitApp;
+    if (adapters.includes('IntlLocalize')) {
+      const navigator = globalThis.navigator ??= {};
+      const language = Intl.DateTimeFormat().resolvedOptions().locale;
+      if (!navigator.language) navigator.language = language;
+      if (!navigator.languages?.length) navigator.languages = [navigator.language];
+    }
+    if (adapters.includes('RNGetRandomValues')) {
+      const fill = globalThis.crypto?.getRandomValues?.bind(globalThis.crypto);
+      nativeModuleProxy.RNGetRandomValues = {getRandomBase64(size) {
+        if (!Number.isSafeInteger(size) || size < 0 || size > 65536) throw new RangeError('Invalid random byte count');
+        if (randomBase64) {
+          const data = randomBase64(size);
+          if (typeof data !== 'string') throw new Error('System random source unavailable');
+          return data;
+        }
+        if (!fill) throw new Error('System random source unavailable');
+        const bytes = fill(new Uint8Array(size));
+        let raw = '';
+        for (let i = 0; i < size; i += 4096) raw += String.fromCharCode(...bytes.subarray(i, i + 4096));
+        return btoa(raw);
+      }};
+    }
+    if (adapters.includes('RNCSafeAreaContext')) {
+      const insets = windowInsets;
+      const {width, height, scale} = dimensions.windowPhysicalPixels;
+      const frame = {x: 0, y: 0, width: width / scale, height: height / scale};
+      const initialWindowMetrics = {frame, insets, verticalCornerAdaptedInsets: insets, horizontalCornerAdaptedInsets: insets};
+      nativeModuleProxy.RNCSafeAreaContext = {getConstants: () => ({initialWindowMetrics})};
+    }
+    if (adapters.includes('RNCClipboard') && nativeModuleProxy.Clipboard) {
+      const clipboard = nativeModuleProxy.Clipboard;
+      nativeModuleProxy.RNCClipboard = {...clipboard, async hasString() { return (await clipboard.getString()).length > 0; }};
+    }
+  };
+  globalThis.__unikitRunApplication = app => {
+    const registry = globalThis.RN$AppRegistry;
+    const keys = registry.getAppKeys?.().filter(key => key !== 'LogBox') ?? [];
+    if (autoApp && !keys.includes(app) && keys.length === 1) app = keys[0];
+    registry.runApplication(app, {rootTag: 1, initialProps: {}}, 1);
+  };
+  if (globalThis.__unikitAnimate) {
+    const send = globalThis.__unikitAnimate;
+    delete globalThis.__unikitAnimate;
+    const animations = new Map(), queries = new Map(), scrolls = new Map();
+    let batch, query = 0, listeners = 0;
+    const enqueue = (...op) => batch ? batch.push(op) : send([op]);
+    const animated = {
+      startOperationBatch() { batch ??= []; },
+      finishOperationBatch() {
+        const ops = batch;
+        batch = undefined;
+        if (ops?.length) send(ops);
+      },
+      startAnimatingNode(id, tag, config, callback) {
+        animations.set(id, callback);
+        enqueue('startAnimatingNode', id, tag, config);
+      },
+      getValue(tag, callback) {
+        queries.set(++query, callback);
+        enqueue('getValue', tag, query);
+      },
+      addListener(name) { if (name === 'onAnimatedValueUpdate') listeners++; },
+      removeListeners(count) { listeners = Math.max(0, listeners - count); },
+      addAnimatedEventToView(view, name, mapping) {
+        const tag = mapping.animatedValueTag;
+        const path = mapping.nativeEventPath.join('.');
+        const axis = ['contentOffset.x', 'contentOffset.y'].indexOf(path);
+        if (name !== 'onScroll' || axis < 0) {
+          globalThis.console?.warn(`Unsupported Clay animated event: ${name}.${path}`);
+          return;
+        }
+        const key = `${view}:${tag}`;
+        scrolls.get(key)?.detach();
+        scrolls.set(key, nativeFabricUIManager.attachScrollValue(view, {setValue: value => enqueue('setAnimatedNodeValue', tag, value)}, axis));
+      },
+      removeAnimatedEventFromView(view, name, tag) {
+        const key = `${view}:${tag}`;
+        scrolls.get(key)?.detach();
+        scrolls.delete(key);
+      },
+    };
+    for (const op of ['createAnimatedNode', 'updateAnimatedNodeConfig', 'connectAnimatedNodes', 'disconnectAnimatedNodes',
+      'startListeningToAnimatedNodeValue', 'stopListeningToAnimatedNodeValue', 'stopAnimation', 'setAnimatedNodeValue',
+      'setAnimatedNodeOffset', 'flattenAnimatedNodeOffset', 'extractAnimatedNodeOffset', 'connectAnimatedNodeToView',
+      'disconnectAnimatedNodeFromView', 'restoreDefaultValues', 'dropAnimatedNode']) {
+      animated[op] = (...args) => enqueue(op, ...args);
+    }
+    nativeModuleProxy.NativeAnimatedModule = animated;
+    globalThis.__unikitAnimatedEvents = events => {
+      for (const event of events) {
+        if (event.tag != null) {
+          if (listeners || nativeModuleProxy.PlatformConstants.getConstants().systemName === 'Android') {
+            factories.get('RCTDeviceEventEmitter')?.().emit('onAnimatedValueUpdate', event);
+          }
+          continue;
+        }
+        const callbacks = event.query != null ? queries : animations;
+        const key = event.query ?? event.id;
+        const callback = callbacks.get(key);
+        callbacks.delete(key);
+        callback?.(event.query != null ? event.value : event);
+      }
+    };
+  }
+  globalThis.__windowSize = (width, height, scale, insets) => {
+    windowInsets = insets ?? {top: 0, left: 0, right: 0, bottom: 0};
     const size = {width: width * scale, height: height * scale, scale, fontScale: 1};
     dimensions = {windowPhysicalPixels: size, screenPhysicalPixels: size};
     factories.get('RCTDeviceEventEmitter')?.().emit('didUpdateDimensions', dimensions);

@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+: "${SIMULATOR_UDID:?Set SIMULATOR_UDID to a dedicated booted simulator}"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
@@ -23,6 +24,7 @@ xcrun --sdk iphonesimulator swiftc \
   "$SCRIPT_DIR/main.swift" \
   "$CARGO_TARGET_DIR/$TARGET/debug/libunikit_ios_host.a" \
   -framework UIKit \
+  -framework AudioToolbox \
   -framework Foundation \
   -framework CoreGraphics \
   -framework QuartzCore \
@@ -32,8 +34,6 @@ xcrun --sdk iphonesimulator swiftc \
 SYNTH_DIR="${1:-$OUT_DIR/synthetic-input}"
 RN_DIR="${2:-$REPO_ROOT/.build/mobile-app}"
 
-if [[ -d "$RN_DIR" ]]; then
-  xcrun simctl spawn booted "$BIN" "$SYNTH_DIR" "$OUT_DIR" "$RN_DIR"
-else
-  xcrun simctl spawn booted "$BIN" "$SYNTH_DIR" "$OUT_DIR"
-fi
+args=("$SYNTH_DIR" "$OUT_DIR")
+if [[ -d "$RN_DIR" ]]; then args+=("$RN_DIR"); fi
+xcrun simctl spawn "$SIMULATOR_UDID" "$BIN" "${args[@]}"

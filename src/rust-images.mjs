@@ -84,7 +84,7 @@ function imagePipeline(store, download, measure, redraw, fail) {
       entries.set(key, existing);
       return existing;
     }
-    if (queue.length >= 64 || !reserve(0, 127)) return null;
+    if (!reserve(0, 127)) return null;
     const entry = {key, done: false, waiters: 0, cancelled: false, controller: new AbortController()};
     entries.set(key, entry);
     entry.ready = (async () => {

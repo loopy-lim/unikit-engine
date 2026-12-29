@@ -156,6 +156,21 @@ test('a host that blocks stdout and ignores termination is killed after the grac
   assert.equal(handlers(), baseline);
 });
 
+test('SIGTERM during Clay imports cancels before spawning and releases the image cache', {skip: !posix}, async t => {
+  const f = fixture(t, app(mount), {});
+  writeFileSync(join(f.binaries, 'unikit-clay'), hostStub, {mode: 0o755});
+  const before = caches(), code = process.exitCode;
+  try {
+    const running = launchRust({...f.p, engine: 'clay'}, f.dir, f.binaries);
+    process.emit('SIGTERM', 'SIGTERM');
+    await running;
+    assert.equal(process.exitCode, 143);
+    assert.deepEqual(f.entries(), []);
+    assert.deepEqual(caches(), before);
+    assert.equal(handlers(), baseline);
+  } finally { process.exitCode = code; }
+});
+
 test('SIGINT and SIGTERM reap the host, drop its cache and remove their handlers', {skip: !posix}, async t => {
   for (const signal of ['SIGINT', 'SIGTERM']) {
     const f = fixture(t, app(mount), {});

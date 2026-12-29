@@ -689,7 +689,103 @@ function emitTypography(decl, props, kind) {
   }
 }
 
+const svgShapes = new Map([
+  ['RNSVGGroup', 'g'], ['RNSVGPath', 'path'], ['RNSVGRect', 'rect'], ['RNSVGCircle', 'circle'],
+  ['RNSVGEllipse', 'ellipse'], ['RNSVGLine', 'line'], ['RNSVGDefs', 'defs'],
+  ['RNSVGLinearGradient', 'linearGradient'], ['RNSVGRadialGradient', 'radialGradient'],
+  ['RNSVGPolygon', 'polygon'], ['RNSVGPolyline', 'polyline'],
+]);
+const svgId = value => typeof value === 'string' && /^[a-zA-Z_][a-zA-Z0-9_.:-]{0,127}$/.test(value);
+const svgWarnings = new Set();
+function unsupportedSvg(item) {
+  if (svgWarnings.has(item) || svgWarnings.size >= 16) return;
+  svgWarnings.add(item);
+  globalThis.console?.warn(`Unsupported Clay SVG: ${item}`);
+}
+
+function svgContent(node, ctx, depth) {
+  const props = node.props ?? {};
+  const size = (requested, fallback) => {
+    const n = Number(requested);
+    return Number.isFinite(n) && n > 0 ? Math.min(4096, Math.ceil(n)) : Math.min(4096, Math.max(1, Number(fallback) || 24));
+  };
+  const width = size(props.width ?? props.bbWidth, props.vbWidth);
+  const height = size(props.height ?? props.bbHeight, props.vbHeight);
+  ctx.budget.pixels -= width * height;
+  if (ctx.budget.pixels < 0 || width * height > 8388608) throw new Error('Clay SVG exceeds pixel budget');
+  const viewBox = [props.minX ?? 0, props.minY ?? 0, props.vbWidth ?? width, props.vbHeight ?? height];
+  if (!viewBox.every(Number.isFinite) || viewBox[2] <= 0 || viewBox[3] <= 0) throw new Error('Invalid SVG viewBox');
+  const color = typeof props.color === 'number' ? parseColor(props.color) : null;
+  let content = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${viewBox.join(' ')}">`;
+  function draw(child, level) {
+    claim(child, ctx, level);
+    const tag = svgShapes.get(child.name);
+    if (!tag) {
+      unsupportedSvg(child.name);
+      return;
+    }
+    const p = child.props ?? {};
+    content += `<${tag}`;
+    const gradient = tag === 'linearGradient' || tag === 'radialGradient';
+    if (gradient) {
+      if (!svgId(p.name)) throw new Error('Invalid SVG gradient id');
+      content += ` id="${p.name}" gradientUnits="${p.gradientUnits === 1 ? 'userSpaceOnUse' : 'objectBoundingBox'}"`;
+    }
+    if (tag === 'polygon' || tag === 'polyline') {
+      const points = Array.isArray(p.points) ? p.points.join(' ') : p.points;
+      if (typeof points !== 'string' || points.length > 65536 || !/^[Ee0-9.,+\s-]*$/.test(points)) throw new Error('Invalid SVG points');
+      content += ` points="${points}"`;
+    }
+    for (const key of ['x', 'y', 'width', 'height', 'rx', 'ry', 'cx', 'cy', 'r', 'fx', 'fy', 'x1', 'x2', 'y1', 'y2', 'strokeWidth', 'strokeOpacity', 'fillOpacity', 'opacity']) {
+      const v = key === 'r' && tag === 'radialGradient' ? p.rx ?? p.r : p[key];
+      if (v == null) continue;
+      if (typeof v !== 'number' && typeof v !== 'string') throw new Error(`Invalid SVG ${key}`);
+      const percent = typeof v === 'string' && v.endsWith('%');
+      const n = Number(percent ? v.slice(0, -1) : v);
+      if (!Number.isFinite(n) || Math.abs(n) > 1e6) throw new Error(`Invalid SVG ${key}`);
+      content += ` ${key.replace(/[A-Z]/g, c => '-' + c.toLowerCase())}="${n}${percent ? '%' : ''}"`;
+    }
+    for (const key of ['fill', 'stroke']) {
+      if (!Array.isArray(p.propList) || !p.propList.includes(key)) continue;
+      const brush = p[key];
+      const paint = brush == null ? 'none' : brush.type === 2 ? color ?? '#000000' :
+        brush.type === 1 && svgId(brush.brushRef) ? `url(#${brush.brushRef})` :
+        brush.type === 0 && typeof brush.payload === 'number' ? parseColor(brush.payload) : null;
+      if (!paint) unsupportedSvg(`${key} brush`);
+      content += ` ${key}="${paint ?? 'none'}"`;
+    }
+    if (p.fillRule === 0) content += ' fill-rule="evenodd"';
+    if (p.strokeLinecap === 1 || p.strokeLinecap === 2) content += ` stroke-linecap="${p.strokeLinecap === 1 ? 'round' : 'square'}"`;
+    if (p.strokeLinejoin === 1 || p.strokeLinejoin === 2) content += ` stroke-linejoin="${p.strokeLinejoin === 1 ? 'round' : 'bevel'}"`;
+    const matrix = gradient ? p.gradientTransform : p.matrix;
+    if (Array.isArray(matrix) && matrix.length === 6 && matrix.every(Number.isFinite)) {
+      content += ` ${gradient ? 'gradientTransform' : 'transform'}="matrix(${matrix.join(' ')})"`;
+    }
+    if (tag === 'path') {
+      if (typeof p.d !== 'string' || p.d.length > 65536 || !/^[MmLlHhVvCcSsQqTtAaZzEe0-9.,+\s-]*$/.test(p.d)) throw new Error('Invalid SVG path');
+      content += ` d="${p.d}"`;
+    }
+    if (content.length > 262144) throw new Error('Clay SVG exceeds 256 KiB');
+    content += '>';
+    if (gradient) {
+      const stops = p.gradient ?? [];
+      if (!Array.isArray(stops) || stops.length > 2048 || stops.length % 2) throw new Error('Invalid SVG stops');
+      for (let i = 0; i < stops.length; i += 2) {
+        const argb = stops[i + 1];
+        if (!Number.isFinite(stops[i]) || !Number.isInteger(argb)) throw new Error('Invalid SVG stop');
+        content += `<stop offset="${clampUnit(stops[i])}" stop-color="${parseColor(argb | 0xff000000)}" stop-opacity="${(argb >>> 24) / 255}"/>`;
+      }
+    }
+    for (const nested of child.children ?? []) draw(nested, level + 1);
+    content += `</${tag}>`;
+  }
+  for (const child of node.children ?? []) draw(child, depth + 1);
+  if (content.length > 262144) throw new Error('Clay SVG exceeds 256 KiB');
+  return content + '</svg>';
+}
+
 function resolveKind(name, props) {
+  if (name === 'RNSVGSvgView' || name === 'RNSVGSvgViewAndroid') return 'svg';
   if (RAW_TEXT_NAMES.has(name)) return 'raw-text';
   if (TEXT_NAMES.has(name)) return 'text';
   if (SCROLL_NAMES.has(name)) return 'scroll-view';
@@ -730,6 +826,7 @@ function buildStyle(name, kind, props, ctx) {
   }
 
   const isContainer = kind === 'view' || kind === 'scroll-view';
+  const inactive = (name === 'RNSScreen' || name === 'RNSModalScreen') && props.activityState === 0;
   const hidden = props.display === 'none';
 
   if (isContainer) {
@@ -842,7 +939,8 @@ function buildStyle(name, kind, props, ctx) {
   const zIndex = finiteNumber(props.zIndex, 2147483647);
   if (zIndex !== null && Number.isInteger(zIndex)) decl('z-index', String(zIndex));
 
-  if (typeof props.visibility === 'string' && VISIBILITIES.has(props.visibility)) {
+  if (inactive) decl('visibility', 'hidden');
+  else if (typeof props.visibility === 'string' && VISIBILITIES.has(props.visibility)) {
     decl('visibility', props.visibility);
   }
 
@@ -850,7 +948,8 @@ function buildStyle(name, kind, props, ctx) {
     decl('direction', props.direction);
   }
 
-  if (typeof props.pointerEvents === 'string' && POINTER_EVENTS.has(props.pointerEvents)) {
+  if (inactive) decl('pointer-events', 'none');
+  else if (typeof props.pointerEvents === 'string' && POINTER_EVENTS.has(props.pointerEvents)) {
     decl('pointer-events', props.pointerEvents);
   }
 
@@ -891,6 +990,7 @@ function buildAttrs(name, kind, props, ctx) {
     if (horizontal) attrs['scroll-x'] = true;
     else attrs['scroll-y'] = true;
     if (props.scrollEnabled === false) attrs['enable-scroll'] = false;
+    if (typeof props.nestedScrollEnabled === 'boolean') attrs['enable-nested-scroll'] = props.nestedScrollEnabled;
     if (props.bounces === false) attrs.bounces = false;
     const throttle = finiteNumber(props.scrollEventThrottle, 60000);
     if (throttle !== null && throttle >= 0) attrs['scroll-event-throttle'] = Math.round(throttle);
@@ -938,7 +1038,7 @@ function buildAttrs(name, kind, props, ctx) {
   return attrs;
 }
 
-function mapNode(node, ctx, depth) {
+function claim(node, ctx, depth) {
   if (depth > MAX_DEPTH) throw new RangeError('RN Fabric tree exceeds maximum depth');
   if (!node || typeof node !== 'object' || Array.isArray(node)) {
     throw new TypeError('Invalid RN Fabric node');
@@ -948,21 +1048,31 @@ function mapNode(node, ctx, depth) {
   }
   if (ctx.tags.has(node.tag) || ctx.tags.size >= 8192) throw new Error('Duplicate tag or too many Clay nodes');
   ctx.tags.add(node.tag);
+}
+
+function mapNode(node, ctx, depth) {
+  claim(node, ctx, depth);
   const name = typeof node.name === 'string' ? node.name : 'RCTView';
   const props = node.props && typeof node.props === 'object' && !Array.isArray(node.props) ? node.props : {};
   const kind = resolveKind(name, props);
   const style = buildStyle(name, kind, props, ctx);
   const attrs = buildAttrs(name, kind, props, ctx);
   const click = props.onClick === true || typeof props.onClick === 'function';
+  const pointer = Object.keys(props).some(key => /^on(Pointer(Down|Up|Move|Cancel)|(Got|Lost)PointerCapture)(Capture)?$/.test(key) && props[key]) ? {pointer: true} : {};
   if (kind === 'raw-text' && Buffer.byteLength(attrs.text) > 65536) throw new Error('Clay text exceeds 64 KiB');
+  if (kind === 'svg') {
+    attrs.content = svgContent(node, ctx, depth);
+    return {tag: node.tag, kind, style, attrs, click, ...pointer, children: []};
+  }
   const childCtx = {
     tags: ctx.tags,
+    budget: ctx.budget,
     inText: ctx.inText || kind === 'text',
     scrollHorizontal: kind === 'scroll-view' ? isHorizontalScroll(name, props) : false,
   };
   const rawChildren = Array.isArray(node.children) ? node.children : [];
   const children = rawChildren.map(child => mapNode(child, childCtx, depth + 1));
-  const result = {tag: node.tag, kind, style, attrs, click, children};
+  const result = {tag: node.tag, kind, style, attrs, click, ...pointer, children};
   if (kind === 'input' || kind === 'textarea') {
     result.eventCount = props.mostRecentEventCount ?? 0;
     result.submit = props.submitBehavior === 'submit' ? 'submit'
@@ -978,6 +1088,6 @@ function mapNode(node, ctx, depth) {
 
 export function clayTree(tree) {
   if (!Array.isArray(tree)) throw new TypeError('clayTree expects an array of RN Fabric nodes');
-  const root = {tags: new Set(), inText: false, scrollHorizontal: false};
+  const root = {tags: new Set(), budget: {pixels: 16777216}, inText: false, scrollHorizontal: false};
   return tree.map(node => mapNode(node, root, 1));
 }

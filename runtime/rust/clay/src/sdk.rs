@@ -1,9 +1,12 @@
+#[path = "motion.rs"]
+mod motion;
 use crate::{Event, Result, dispatch};
 use libloading::Library;
 use std::ffi::{CString, c_char, c_void};
 use std::ptr::null_mut;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use unicode_segmentation::UnicodeSegmentation;
 
 type Ptr = *mut c_void;
 type Str = *const c_char;
@@ -119,6 +122,7 @@ api! {
     lynx_update_meta_set_update_data: (Ptr, Ptr);
     lynx_update_meta_release: (Ptr);
     napi_create_function_weak: (Ptr, Str, usize, Callback, Ptr, *mut Ptr) -> i32;
+    napi_create_uint32_weak: (Ptr, u32, *mut Ptr) -> i32;
     napi_set_named_property_weak: (Ptr, Ptr, Str, Ptr) -> i32;
     napi_get_cb_info_weak: (Ptr, Ptr, *mut usize, *mut Ptr, *mut Ptr, *mut Ptr) -> i32;
     napi_get_value_string_utf8_weak: (Ptr, Ptr, *mut c_char, usize, *mut usize) -> i32;
@@ -283,9 +287,24 @@ extern "C" fn send(env: Ptr, info: Ptr) -> Ptr {
             dispatch(Event::Failure("Cannot read Clay event".into()));
             return null_mut();
         }
-        serde_json::from_slice(&bytes[..size])
+        serde_json::from_slice::<serde_json::Value>(&bytes[..size])
     };
     dispatch(match message {
+        Ok(message) if message["type"] == "grapheme" => {
+            let text = message["text"].as_str().unwrap_or_default();
+            let mut clusters = text.graphemes(true);
+            let cluster = if message["backward"] == true {
+                clusters.next_back()
+            } else {
+                clusters.next()
+            };
+            let length = cluster.unwrap_or_default().encode_utf16().count() as u32;
+            let mut result = null_mut();
+            if unsafe { (api.napi_create_uint32_weak)(env, length, &mut result) } == 0 {
+                return result;
+            }
+            Event::Failure("Cannot return Clay grapheme length".into())
+        }
         Ok(message) => Event::Output(message),
         Err(_) => Event::Failure("Invalid Clay event JSON".into()),
     });
@@ -298,6 +317,10 @@ pub struct View {
     view: Ptr,
     client: Ptr,
     loaded: bool,
+    pointer_events: bool,
+    contact: bool,
+    motion: motion::Motion,
+    svg_deadline: Option<Instant>,
     start: Instant,
 }
 
@@ -350,6 +373,10 @@ impl View {
                 view: null_mut(),
                 client: null_mut(),
                 loaded: false,
+                pointer_events: false,
+                contact: false,
+                motion: motion::Motion::default(),
+                svg_deadline: None,
                 start: Instant::now(),
             };
             (api.lynx_windowless_renderer_bind_on_software_present)(renderer, present);
@@ -403,14 +430,22 @@ impl View {
         }
     }
 
-    pub fn pointer(&self, phase: i32, [x, y]: [f64; 2], down: bool, [dx, dy]: [f64; 2]) {
+    pub fn pointer(&mut self, phase: i32, [x, y]: [f64; 2], down: bool, [dx, dy]: [f64; 2]) {
+        if phase == 2 {
+            self.contact = self.pointer_events;
+        }
+        let touch = self.contact && (0..=3).contains(&phase);
+        if phase == 0 || phase == 1 {
+            self.contact = false;
+        }
         let mut event = Pointer {
             size: size_of::<Pointer>(),
             phase,
             timestamp: self.start.elapsed().as_micros() as usize,
             x,
             y,
-            kind: 1,
+            kind: if touch { 2 } else { 1 },
+            device: i32::from(touch),
             buttons: down.into(),
             signal: (dx != 0. || dy != 0.).into(),
             precise: (dx != 0. || dy != 0.).into(),
@@ -422,12 +457,13 @@ impl View {
         unsafe { (self.api.lynx_windowless_renderer_send_pointer_event)(self.renderer, &mut event) }
     }
 
-    pub fn key(&self, key: &str, text: &str) -> Result<()> {
+    pub fn key(&mut self, key: &str, text: &str) -> Result<()> {
         let logical = match key {
-            "Backspace" => 0x100000008,
+            "Backspace" | "Delete" => {
+                return self.update(&serde_json::json!({"type":"shortcut","op":key}));
+            }
             "Tab" => 0x100000009,
             "Escape" => 0x10000001b,
-            "Delete" => 0x10000007f,
             "ArrowDown" => 0x100000301,
             "ArrowLeft" => 0x100000302,
             "ArrowRight" => 0x100000303,
@@ -461,7 +497,62 @@ impl View {
         Ok(())
     }
 
+    pub fn schedule_svg(&mut self) {
+        self.svg_deadline
+            .get_or_insert_with(|| Instant::now() + Duration::from_millis(17));
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub fn animation_deadline(&self) -> Option<Instant> {
+        self.motion
+            .deadline
+            .into_iter()
+            .chain(self.svg_deadline)
+            .min()
+    }
+
+    fn notify(events: Vec<serde_json::Value>) {
+        if !events.is_empty() {
+            dispatch(Event::Output(
+                serde_json::json!({"type":"animated","events":events}),
+            ));
+        }
+    }
+
+    pub fn animate(&mut self, now: Instant) -> Result<()> {
+        if self.svg_deadline.is_some_and(|due| due <= now) {
+            self.svg_deadline = None;
+            self.update(&serde_json::json!({"type":"paintSvg"}))?;
+        }
+        if self.motion.deadline.is_some_and(|due| due <= now) {
+            let (styles, events) = self.motion.tick(now);
+            if !styles.is_empty() {
+                self.update(&serde_json::json!({"type":"styles","styles":styles}))?;
+            }
+            Self::notify(events);
+        }
+        Ok(())
+    }
+
     pub fn update(&mut self, message: &serde_json::Value) -> Result<()> {
+        if message["type"] == "animated" {
+            let ops = message["ops"]
+                .as_array()
+                .ok_or("Missing animation commands")?;
+            Self::notify(self.motion.apply(ops, Instant::now()));
+            return Ok(());
+        }
+        if message["type"] == "commit" {
+            fn listens(node: &serde_json::Value) -> bool {
+                node["pointer"] == true
+                    || node["children"]
+                        .as_array()
+                        .is_some_and(|items| items.iter().any(listens))
+            }
+            self.pointer_events = message["tree"]
+                .as_array()
+                .is_some_and(|items| items.iter().any(listens));
+        }
         let json = CString::new(serde_json::to_vec(message)?)?;
         let api = self.api;
         unsafe {

@@ -430,6 +430,27 @@ test('images remove file and reclaim budget immediately on decode failure', asyn
   assert.deepEqual(readdirSync(dir2), []);
 });
 
+test('a grid of 70 remote images waits for all downloads without exceeding four active requests', async t => {
+  let active = 0, peak = 0;
+  const images = createImages(temporary(t), async () => {
+    peak = Math.max(peak, ++active);
+    await new Promise(resolve => setImmediate(resolve));
+    active--;
+    return png;
+  }, async () => [1, 1], () => {}, assert.fail);
+  t.after(() => images.close());
+  const urls = Array.from({length: 70}, (_, i) => `https://example.com/${i}.png`);
+  const grid = () => urls.map((uri, i) => ({name: 'RCTImageView', tag: i + 1, props: {source: [{uri}]}, children: []}));
+  const first = grid();
+  assert.equal(images.prepare(first).size, 70);
+  assert.ok(first.every(node => node.props.source[0].uri === ''));
+  await Promise.all(urls.map(uri => images.loader.getSize(uri)));
+  assert.equal(peak, 4);
+  const loaded = grid();
+  assert.equal(images.prepare(loaded).size, 0);
+  assert.ok(loaded.every(node => node.props.source[0].uri.startsWith('unikit-image:')));
+});
+
 test('images cancel mount-only downloads on unmount while preserving shared prefetch', async t => {
   const dir = temporary(t);
   const calls = [];

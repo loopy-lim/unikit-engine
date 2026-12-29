@@ -98,6 +98,21 @@ test('scroll commands await layout; nested offsets move screen coordinates witho
   assert.equal(sent.length, 1);
 });
 
+test('animated scroll bindings follow independent axes and detach individually', () => {
+  const {manager, dom, layout, scroll} = createFabric(() => {});
+  dom.linkRootNode(1, 'root');
+  manager.completeRoot(1, [manager.createNode(2, 'RCTScrollView', 1, {}, 'scroll')]);
+  layout([[2, 0, 0, 50, 50]], [], [[2, [1, 3], [200, 200]]]);
+  const x = [], y = [];
+  const horizontal = manager.attachScrollValue(2, {setValue: value => x.push(value)}, 0);
+  manager.attachScrollValue(2, {setValue: value => y.push(value)});
+  scroll([[2, [5, 8], [200, 200]]]);
+  horizontal.detach();
+  scroll([[2, [10, 12], [200, 200]]]);
+  assert.deepEqual(x, [1, 5]);
+  assert.deepEqual(y, [3, 8, 12]);
+});
+
 test('DOM reads the current revision and rejects tags reused by a different handle', () => {
   const {manager: ui, dom, layout} = createFabric(() => {});
   const root = dom.linkRootNode(1, 'document');
@@ -164,7 +179,7 @@ test('pending commits do not starve measurements, layout, scroll, image events o
     const events = [];
     RN$AppRegistry = {runApplication() {
       dom.linkRootNode(1, {});
-      const list = ui.createNode(2, 'RCTScrollView', 1, {onScroll: true, onLayout: true}, {});
+      const list = ui.createNode(2, 'RCTScrollView', 1, {onScroll: true, onLayout: true, onClick: true}, {});
       const field = ui.createNode(4, 'RCTSinglelineTextInputView', 1, {}, {});
       const image = ui.createNode(6, 'RCTImageView', 1, {source: [{uri: 'file:///assets/a.png'}]}, {});
       const next = ui.createNode(8, 'RCTSinglelineTextInputView', 1, {}, {});
@@ -178,11 +193,13 @@ test('pending commits do not starve measurements, layout, scroll, image events o
       dom.measure(next, (x, y, w) => events.push('next=' + w));
     }};
     RN$stopSurface = () => {
-      const expected = 'width=100,topScroll,topLayout,topLoadStart,topLoad,topLoadEnd,topScroll,next=20';
+      const expected = 'topClick,width=100,topScroll,topLayout,topLoadStart,topLoad,topLoadEnd,topScroll,next=20';
       if (events.join(',') !== expected) throw new Error(events.join(','));
     };
   `, message => sent.push(message));
   surface.receive(size);
+  surface.receive({type: 'click', revision: 2, tag: 2});
+  surface.receive({type: 'click', revision: 1, tag: 2});
   surface.receive({type: 'imageReady', revision: 1, image: [6, 8, 9]});
   const boxes = [[2, 0, 0, 100, 50]];
   surface.receive({type: 'layout', revision: 1, boxes, scrolls: [[2, [0, 10], [100, 200]]]});

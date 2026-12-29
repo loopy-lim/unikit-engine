@@ -25,6 +25,8 @@ final class UnikitView extends View {
         void onSize(int width, int height);
 
         void onEdit(int tag, String op, String value);
+
+        void onDeleteSurrounding(int tag, int before, int after);
     }
 
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -33,6 +35,7 @@ final class UnikitView extends View {
     private Listener listener;
     private int editor;
     private boolean secure;
+    private InputConnection connection;
 
     UnikitView(Context context) {
         super(context);
@@ -46,6 +49,7 @@ final class UnikitView extends View {
 
     void keyboard(int tag, boolean password) {
         if (editor == tag && secure == password) return;
+        connection = null;
         editor = tag;
         secure = password;
         InputMethodManager ime = getContext().getSystemService(InputMethodManager.class);
@@ -82,10 +86,10 @@ final class UnikitView extends View {
         info.inputType = InputType.TYPE_CLASS_TEXT | (secure ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         info.imeOptions = EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
         final int tag = editor;
-        return new BaseInputConnection(this, true) {
+        connection = new BaseInputConnection(this, true) {
             private String composing = "";
             private boolean send(String op, String value) {
-                if (tag != editor || listener == null) return false;
+                if (this != connection || tag != editor || listener == null) return false;
                 listener.onEdit(tag, op, value);
                 return true;
             }
@@ -101,9 +105,9 @@ final class UnikitView extends View {
                 return composing.isEmpty() || commitText(composing, 1);
             }
             @Override public boolean deleteSurroundingText(int before, int after) {
-                if (before < 0 || after < 0 || before > 64 || after > 64) return false;
-                for (int i = 0; i < before; i++) send("key", "Backspace");
-                for (int i = 0; i < after; i++) send("key", "Delete");
+                if (this != connection || tag != editor || listener == null) return false;
+                if (before < 0 || after < 0 || before > 64 || after > 64 || !finishComposingText()) return false;
+                listener.onDeleteSurrounding(tag, before, after);
                 return true;
             }
             @Override public boolean performEditorAction(int action) {
@@ -111,6 +115,7 @@ final class UnikitView extends View {
                 return send("key", "Enter");
             }
         };
+        return connection;
     }
 
     @Override public boolean onKeyDown(int code, KeyEvent event) {
@@ -125,9 +130,11 @@ final class UnikitView extends View {
             default:
                 int scalar = event.getUnicodeChar();
                 if (!Character.isValidCodePoint(scalar) || Character.isISOControl(scalar)) return super.onKeyDown(code, event);
+                if (connection != null) connection.finishComposingText();
                 listener.onEdit(editor, "commit", new String(Character.toChars(scalar)));
                 return true;
         }
+        if (connection != null) connection.finishComposingText();
         listener.onEdit(editor, "key", key);
         return true;
     }

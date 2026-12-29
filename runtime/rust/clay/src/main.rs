@@ -1,3 +1,4 @@
+mod access;
 mod images;
 mod sdk;
 
@@ -22,6 +23,7 @@ const LIMIT: usize = 8 * 1024 * 1024;
 static PROXY: OnceLock<EventLoopProxy<Event>> = OnceLock::new();
 
 enum Event {
+    Access(accesskit_winit::Event),
     Input(Value),
     Output(Value),
     Keyboard(bool),
@@ -66,6 +68,8 @@ fn read() -> Result<()> {
 }
 
 struct Display {
+    access: Option<accesskit_winit::Adapter>,
+    focus: accesskit::NodeId,
     view: View,
     assets: images::Assets,
     window: Rc<Window>,
@@ -75,21 +79,33 @@ struct Display {
     mouse: Option<[f64; 2]>,
     down: bool,
     modifiers: ModifiersState,
+    composing: bool,
     revision: u64,
     waiting: Option<Instant>,
 }
 
 impl Display {
     fn new(events: &ActiveEventLoop) -> Result<Self> {
+        let visible = std::env::args().nth(3).as_deref() != Some("--hidden");
         let attrs = Window::default_attributes()
             .with_title(std::env::args().nth(1).unwrap_or_else(|| "UniKit".into()))
-            .with_visible(std::env::args().nth(3).as_deref() != Some("--hidden"))
+            .with_visible(false)
             .with_inner_size(LogicalSize::new(800, 600));
         let window = Rc::new(events.create_window(attrs)?);
+        let access = if visible {
+            access::adapter(events, &window)
+        } else {
+            None
+        };
+        if visible {
+            window.set_visible(true);
+        }
         let context = Context::new(window.clone())?;
         let surface = Surface::new(&context, window.clone())?;
         let view = View::new(800., 600., window.scale_factor() as f32)?;
         let mut display = Self {
+            access,
+            focus: accesskit::NodeId(0),
             view,
             assets: images::Assets::new(),
             window,
@@ -99,6 +115,7 @@ impl Display {
             mouse: None,
             down: false,
             modifiers: ModifiersState::empty(),
+            composing: false,
             revision: 0,
             waiting: None,
         };
@@ -161,9 +178,31 @@ impl Display {
         }
     }
 
+    fn preedit(&mut self, text: &str) -> Result<()> {
+        if self.revision == 0 || (text.is_empty() && !self.composing) {
+            return Ok(());
+        }
+        self.composing = !text.is_empty();
+        self.view.update(&json!({"type":"ime","preedit":text}))
+    }
+
+    fn commit_text(&mut self, text: &str) -> Result<()> {
+        if self.revision == 0 {
+            return Ok(());
+        }
+        self.composing = false;
+        self.view.update(&json!({"type":"ime","commit":text}))
+    }
+
     fn key(&mut self, key: &str, text: &str, shortcut: bool) -> Result<()> {
         if self.revision == 0 {
             return Ok(());
+        }
+        if self.composing {
+            self.preedit("")?;
+            if key == "Escape" {
+                return Ok(());
+            }
         }
         let op = if shortcut {
             match key.to_ascii_lowercase().as_str() {
@@ -182,6 +221,9 @@ impl Display {
     }
 
     fn window_event(&mut self, event: WindowEvent) -> Result<()> {
+        if let Some(adapter) = &mut self.access {
+            adapter.process_event(&self.window, &event);
+        }
         match event {
             WindowEvent::RedrawRequested => self.draw()?,
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.resize()?,
@@ -191,6 +233,7 @@ impl Display {
             WindowEvent::Focused(active) => {
                 if !active {
                     self.modifiers = ModifiersState::empty();
+                    self.preedit("")?;
                 }
                 if !active && self.down {
                     if let Some(point) = self.mouse {
@@ -201,7 +244,9 @@ impl Display {
                 output(json!({"type":"focus","active":active}))?;
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
-            WindowEvent::Ime(Ime::Commit(text)) => self.key("", &text, false)?,
+            WindowEvent::Ime(Ime::Preedit(text, _)) => self.preedit(&text)?,
+            WindowEvent::Ime(Ime::Commit(text)) => self.commit_text(&text)?,
+            WindowEvent::Ime(Ime::Enabled | Ime::Disabled) => self.preedit("")?,
             WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
                 let key = match event.logical_key {
                     Key::Named(name) => format!("{name:?}"),
@@ -264,6 +309,14 @@ impl Display {
                 self.waiting = Some(Instant::now() + Duration::from_secs(15));
                 self.view.update(&message)?;
             }
+            Some("accessTree" | "announce") => {
+                if let Some(adapter) = &mut self.access {
+                    adapter.update_if_active(|| {
+                        access::update(&message, self.size.2, &self.window.title(), &mut self.focus)
+                    });
+                }
+            }
+            Some("animated") => self.view.update(&message)?,
             Some("scrollTo") if self.revision > 0 => self.view.update(&message)?,
             Some("wheel") => {
                 let point: [f64; 2] = serde_json::from_value(message["point"].take())?;
@@ -303,7 +356,7 @@ impl Display {
                     json!({"type":"imageSize","id":message["id"],"width":width,"height":height}),
                 )?;
             }
-            Some("inputCommand" | "clipboardResult") if self.revision > 0 => {
+            Some("inputCommand" | "clipboardResult" | "deleteSurrounding") if self.revision > 0 => {
                 self.view.update(&message)?
             }
             Some("key") => self.key(
@@ -311,9 +364,11 @@ impl Display {
                 message["text"].as_str().unwrap_or_default(),
                 message["meta"] == true || message["control"] == true,
             )?,
-            Some("ime") => self
-                .view
-                .key("", message["commit"].as_str().ok_or("Expected IME commit")?)?,
+            Some("ime") => match (message["preedit"].as_str(), message["commit"].as_str()) {
+                (Some(text), None) => self.preedit(text)?,
+                (None, Some(text)) => self.commit_text(text)?,
+                _ => return Err("Expected IME preedit or commit".into()),
+            },
             _ => return Err("Unknown Clay message".into()),
         }
         Ok(())
@@ -331,10 +386,22 @@ impl App {
     fn handle(&mut self, event: Event) -> Result<()> {
         let display = self.display.as_mut().ok_or("Clay window unavailable")?;
         match event {
+            Event::Access(event) => access::event(event.window_event)?,
             Event::Input(value) => display.input(value)?,
-            Event::Keyboard(show) => display.window.set_ime_allowed(show),
+            Event::Keyboard(show) => {
+                if !show {
+                    display.preedit("")?;
+                }
+                display.window.set_ime_allowed(show);
+            }
             Event::Output(value) => {
+                if value["type"] == "input" && value["name"] == "topBlur" {
+                    display.composing = false;
+                }
                 if value["type"] == "layout" {
+                    if value["svg"] == true {
+                        display.view.schedule_svg();
+                    }
                     display.waiting = None;
                 }
                 output(value)?;
@@ -382,10 +449,13 @@ impl ApplicationHandler<Event> for App {
         }
     }
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
-        let Some(display) = &self.display else {
+        let Some(display) = &mut self.display else {
             return;
         };
         let now = Instant::now();
+        if let Err(error) = display.view.animate(now) {
+            return self.fail(events, error);
+        }
         if display.waiting.is_some_and(|deadline| now >= deadline) {
             return self.fail(events, "Clay layout timed out".into());
         }
@@ -402,6 +472,7 @@ impl ApplicationHandler<Event> for App {
             .map(|t| t.0.0)
             .into_iter()
             .chain(display.waiting)
+            .chain(display.view.animation_deadline())
             .min();
         events.set_control_flow(deadline.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }

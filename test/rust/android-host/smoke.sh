@@ -69,13 +69,13 @@ fi
 permissions=$("${adb[@]}" shell dumpsys package "$app_id" | tr -d '\r' | awk '
   /requested permissions:/ {reading=1; next}
   reading && /^    [^ ]/ {reading=0}
-  reading && NF {print $1}')
+  reading && NF {print $1}' | LC_ALL=C sort)
 if [[ -f $input/network.enabled ]]; then
-  [[ $permissions == android.permission.INTERNET ]] || die "unexpected online permissions: $permissions"
-  ok "install: $app_id requests INTERNET only"
+  [[ $permissions == $'android.permission.INTERNET\nandroid.permission.VIBRATE' ]] || die "unexpected online permissions: $permissions"
+  ok "install: $app_id requests INTERNET and VIBRATE only"
 else
-  [[ -z $permissions ]] || die "unexpected offline permissions: $permissions"
-  ok "install: $app_id has no requested permissions"
+  [[ $permissions == android.permission.VIBRATE ]] || die "unexpected offline permissions: $permissions"
+  ok "install: $app_id requests VIBRATE only"
 fi
 
 launch=$("${adb[@]}" shell am start -W -S -n "$activity")

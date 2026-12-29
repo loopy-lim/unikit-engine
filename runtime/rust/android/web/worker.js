@@ -33,8 +33,10 @@
   g.__unikitNow = () => nativeTimers.now();
   g.__unikitWake = delay => send({wake: typeof delay === 'number' && Number.isFinite(delay) ? delay : -1});
   g.__unikitPost = json => send(json);
+  g.__unikitService = message => send({service: message});
   g.__unikitOSVersion = params.get('os') || '';
   g.__unikitSystemVersion = params.get('os') || '';
+  g.__unikitApiLevel = Number(params.get('api'));
   if (params.get('dark') === '1') g.__unikitDark = true;
 
   g.addEventListener('error', event => {
@@ -54,10 +56,13 @@
     const message = event.data;
     if (typeof message === 'string') g.__unikitReceive(message);
     else if (message.tick) g.__unikitTick();
-    else if (message.close) g.__unikitClose();
+    else if (message.close) { g.__unikitServiceClose(); g.__unikitClose(); }
+    else if (message.serviceResult !== undefined) g.__unikitServiceResult(String(message.serviceResult));
     else if (message.start) g.__unikitStart(message.start[0], message.start[1], message.start[2]);
   });
 
+  // services.js must register its modules before the bridge's init.js installs __unikitModules.
+  importScripts('/services.js');
   importScripts('/bridge.js');
   send({ready: true});
 })();

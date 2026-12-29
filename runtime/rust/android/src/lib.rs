@@ -9,9 +9,9 @@ use jni::objects::{JClass, JIntArray, JString};
 use jni::sys::{jint, jlong, jstring};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-#[cfg(feature = "clay")]
+#[cfg(feature = "renderer")]
 use unikit_clay_mobile::Mobile;
-#[cfg(not(feature = "clay"))]
+#[cfg(not(feature = "renderer"))]
 use unikit_mobile::Mobile;
 
 const MAX_SIDE: u32 = 16384;
@@ -84,7 +84,7 @@ pub extern "system" fn Java_dev_unikit_host_UnikitNative_create(
         let assets = String::from(env.get_string(&assets).map_err(|e| e.to_string())?);
         let assets = (!assets.is_empty()).then(|| PathBuf::from(assets));
         let storage = String::from(env.get_string(&storage).map_err(|e| e.to_string())?);
-        #[cfg(feature = "clay")]
+        #[cfg(feature = "renderer")]
         let mobile = {
             let library = String::from(env.get_string(&_library).map_err(|e| e.to_string())?);
             let icu = String::from(env.get_string(&_icu).map_err(|e| e.to_string())?);
@@ -98,7 +98,7 @@ pub extern "system" fn Java_dev_unikit_host_UnikitNative_create(
             )
             .map_err(|e| e.to_string())?
         };
-        #[cfg(not(feature = "clay"))]
+        #[cfg(not(feature = "renderer"))]
         let mobile = Mobile::new(width, height, assets).with_storage(PathBuf::from(storage));
         Ok(Box::into_raw(Box::new(mobile)) as jlong)
     })

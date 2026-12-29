@@ -28,6 +28,21 @@ for (const [name, globals] of [['JSC', jsc], ['Worker', globalThis]]) {
   });
 }
 
+test('mobile platform modules survive transport installation and link before app startup', async () => {
+  for (const platform of ['ios', 'android']) {
+    const Clipboard = {async getString() { return '한글'; }};
+    const g = createContext({...jsc, __unikitModules: {Clipboard}, __unikitPost() {}, __unikitWake() {}, __unikitNow: () => 12});
+    runInContext(mobileBridge('Probe', platform, 'clay'), g);
+    assert.equal(g.nativeModuleProxy.Clipboard, Clipboard);
+    assert.equal(typeof g.nativeModuleProxy.Networking.sendRequest, 'function');
+    assert.equal(typeof g.nativeModuleProxy.WebSocketModule.connect, 'function');
+    assert.equal(g.__unikitModules, undefined);
+    g.__unikitLink(['RNCClipboard'], true);
+    assert.equal(await g.nativeModuleProxy.RNCClipboard.hasString(), true);
+    g.__unikitClose();
+  }
+});
+
 test('mobile Clay maps Fabric nodes without Node globals and drains asynchronous frame batches', () => {
   const messages = [];
   const g = createContext({...jsc, __unikitPost: json => messages.push(JSON.parse(json)), __unikitWake() {}, __unikitNow: () => 12});
@@ -50,6 +65,27 @@ test('mobile Clay maps Fabric nodes without Node globals and drains asynchronous
   ]}));
   assert.equal(messages[1].revision, 2);
   assert.equal(messages[1].tree[0].kind, 'text');
+  g.__unikitClose();
+});
+
+test('Clay taps before layout use the in-flight handle, not a later reuse of the tag', () => {
+  const taps = [];
+  const g = createContext({...jsc, __unikitPost() {}, __unikitWake() {}, __unikitNow: () => 12});
+  runInContext(mobileBridge('Probe', 'android', 'clay'), g);
+  const ui = g.nativeFabricUIManager;
+  g.nativeModuleProxy.NativeDOMCxx.linkRootNode(1, {});
+  ui.registerEventHandler((handle, name) => taps.push([handle, name]));
+  const mount = handle => ui.completeRoot(1, [ui.createNode(2, 'RCTView', 1, {onClick: true}, handle)]);
+  const tap = revision => g.__unikitReceive(JSON.stringify({type: 'clay', events: [{type: 'click', tag: 2, revision}]}));
+  mount('original');
+  tap(1);
+  mount('replacement');
+  tap(1);
+  tap(2);
+  g.__unikitReceive(JSON.stringify({type: 'layout', revision: 1, boxes: []}));
+  tap(1);
+  tap(2);
+  assert.deepEqual(taps, [['original', 'topClick'], ['replacement', 'topClick']]);
   g.__unikitClose();
 });
 

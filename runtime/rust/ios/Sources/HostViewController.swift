@@ -86,7 +86,7 @@ final class HostViewController: UIViewController {
         guard width > 0, height > 0 else { return }
         let scale = Double(view.window?.screen.scale ?? UIScreen.main.scale)
         bridge.setAppearance(dark: traitCollection.userInterfaceStyle == .dark)
-        bridge.startOrResize(width: width, height: height, scale: scale)
+        bridge.startOrResize(width: width, height: height, scale: scale, insets: renderView.safeAreaInsets)
     }
 
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {

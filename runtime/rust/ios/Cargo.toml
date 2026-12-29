@@ -11,7 +11,8 @@ crate-type = ["staticlib"]
 
 [features]
 default = ["dep:unikit-mobile"]
-clay = ["dep:unikit-clay-mobile"]
+renderer = ["dep:unikit-clay-mobile"]
+clay = ["renderer", "unikit-clay-mobile/standalone"]
 
 [dependencies]
 unikit-mobile = { path = "../mobile", optional = true }

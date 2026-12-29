@@ -2,10 +2,12 @@
 
 #[path = "../../clay/src/images.rs"]
 mod images;
+#[cfg(feature = "standalone")]
 #[path = "../../mobile/src/network.rs"]
 mod network;
 #[path = "../../clay/src/sdk.rs"]
 mod sdk;
+#[cfg(feature = "standalone")]
 #[path = "../../mobile/src/storage.rs"]
 mod storage;
 
@@ -72,8 +74,11 @@ pub struct Mobile {
     focused: Option<i64>,
     secure: HashSet<i64>,
     images: images::Assets,
+    #[cfg(feature = "standalone")]
     assets: Option<PathBuf>,
+    #[cfg(feature = "standalone")]
     storage: PathBuf,
+    #[cfg(feature = "standalone")]
     network: Option<unikit_network::ClientSession>,
 }
 
@@ -82,7 +87,7 @@ impl Mobile {
         width: u32,
         height: u32,
         assets: Option<PathBuf>,
-        storage: PathBuf,
+        _storage: PathBuf,
         library: &Path,
         icu: &str,
     ) -> Result<Self> {
@@ -100,8 +105,11 @@ impl Mobile {
             focused: None,
             secure: HashSet::new(),
             images: images::Assets::mobile(assets.clone()),
+            #[cfg(feature = "standalone")]
             assets,
-            storage,
+            #[cfg(feature = "standalone")]
+            storage: _storage,
+            #[cfg(feature = "standalone")]
             network: None,
         })
     }
@@ -119,6 +127,7 @@ impl Mobile {
     fn pump(&mut self) -> Result<String> {
         let mut events = Vec::new();
         let mut paint = false;
+        self.view.animate(Instant::now())?;
         let previous_focus = self.focused;
         for _ in 0..512 {
             if let Some(&Reverse((when, task))) = self.tasks.peek()
@@ -146,6 +155,9 @@ impl Mobile {
                     }
                 }
                 Event::Output(mut message) => {
+                    if message["type"] == "layout" && message["svg"] == true {
+                        self.view.schedule_svg();
+                    }
                     if message["type"] == "input" {
                         let tag = message["tag"].as_i64().ok_or("Missing input tag")?;
                         match message["name"].as_str() {
@@ -181,7 +193,10 @@ impl Mobile {
         let mut m: Value = serde_json::from_str(message)?;
         match m["type"].as_str() {
             Some("tick") => return self.pump(),
+            Some("animated") => self.view.update(&m)?,
+            #[cfg(feature = "standalone")]
             Some("network") => return Ok(self.network_message(&m)),
+            #[cfg(feature = "standalone")]
             Some("storage") => return Ok(storage::reply(Some(&self.storage), &m)),
             Some("commit") => {
                 if m["revision"].as_u64() != Some(self.revision + 1) {
@@ -218,7 +233,7 @@ impl Mobile {
                 .images
                 .forget(m["uri"].as_str().ok_or("Missing image URI")?),
             _ if self.revision == 0 => (),
-            Some("scrollTo" | "inputCommand") => self.view.update(&m)?,
+            Some("scrollTo" | "inputCommand" | "deleteSurrounding") => self.view.update(&m)?,
             Some("click" | "wheel") => {
                 let click = m["type"] == "click";
                 let point = if click {
@@ -248,8 +263,12 @@ impl Mobile {
                             self.view.update(&json!({"type":"shortcut","op":"enter"}))?
                         }
                         Some("key") => self.view.key(value, "")?,
-                        Some("commit") => self.view.key("", value)?,
-                        Some("compose") => (),
+                        Some("commit") => self
+                            .view
+                            .update(&json!({"type":"ime","tag":self.focused,"commit":value}))?,
+                        Some("compose") => self
+                            .view
+                            .update(&json!({"type":"ime","tag":self.focused,"preedit":value}))?,
                         _ => return Err("Invalid editor command".into()),
                     }
                 }

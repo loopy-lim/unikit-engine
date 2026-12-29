@@ -9,8 +9,16 @@ function Counter() {
   const [loaded, setLoaded] = useState(false);
   const [submitted, setSubmitted] = useState('');
   const scroll = useRef(null);
+  const pointer = useRef([]);
+  const button = useRef(null);
   return <View style={{flex: 1, padding: 20, backgroundColor: '#f1f2f3'}} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
-    <Pressable style={{width: 220, height: 80, backgroundColor: count ? '#2350ba' : '#167353'}}
+    <Pressable ref={button} style={{width: 220, height: 80, backgroundColor: count ? '#2350ba' : '#167353'}}
+      onPointerDown={({nativeEvent: e}) => {
+        pointer.current.push(e.pointerType, e.offsetX, e.offsetY);
+        button.current.setPointerCapture(e.pointerId);
+      }}
+      onPointerUp={({nativeEvent: e}) => pointer.current.push(button.current.hasPointerCapture(e.pointerId))}
+      onLostPointerCapture={() => pointer.current.push('released')}
       onPress={() => { setCount(n => n + 1); scroll.current.scrollTo({y: 120, animated: false}); }}>
       <Text style={{color: 'white', fontSize: 18}}>{`Count ${count} width ${width}`}</Text>
     </Pressable>
@@ -28,7 +36,7 @@ function Counter() {
       onLoad={() => setLoaded(true)} onError={() => { throw new Error('remote image failed'); }} />
     {loaded && <Text>Downloaded</Text>}
     {submitted !== '' && <Text>{`Submitted ${submitted}`}</Text>}
-    {count > 0 && <Text>{'</script> 한글 😄'}</Text>}
+    {count > 0 && <Text>{'</script> 한글 😄 ' + pointer.current.join(':')}</Text>}
   </View>;
 }
 AppRegistry.registerComponent('Counter', () => Counter);

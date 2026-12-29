@@ -5,6 +5,7 @@
     android:versionName="0.1.0">
 
     <!-- NETWORK -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-sdk
         android:minSdkVersion="24"
         android:targetSdkVersion="35" />

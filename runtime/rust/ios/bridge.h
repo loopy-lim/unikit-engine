@@ -5,6 +5,20 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __OBJC__
+#import <UIKit/UIKit.h>
+
+static inline void unikit_announce(NSString * _Nonnull text, bool queue, NSString * _Nullable priority) {
+    NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
+    if (queue) attributes[UIAccessibilitySpeechAttributeQueueAnnouncement] = @YES;
+    if ([priority isEqualToString:@"low"]) attributes[UIAccessibilitySpeechAttributeAnnouncementPriority] = UIAccessibilityPriorityLow;
+    if ([priority isEqualToString:@"default"]) attributes[UIAccessibilitySpeechAttributeAnnouncementPriority] = UIAccessibilityPriorityDefault;
+    if ([priority isEqualToString:@"high"]) attributes[UIAccessibilitySpeechAttributeAnnouncementPriority] = UIAccessibilityPriorityHigh;
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,
+        [[NSAttributedString alloc] initWithString:text attributes:attributes]);
+}
+#endif
+
 typedef struct UnikitMobile UnikitMobile;
 
 typedef struct UnikitPixelBuffer {

@@ -1,7 +1,9 @@
+import AudioToolbox
 import CoreGraphics
 import Foundation
 import JavaScriptCore
 import OSLog
+import Security
 import UIKit
 
 final class HostBridge {
@@ -14,6 +16,15 @@ final class HostBridge {
     private var logicalWidth: UInt32 = 0
     private var logicalHeight: UInt32 = 0
     private var currentScale: Double = 1.0
+    private var safeArea = UIEdgeInsets.zero
+    private var insetValues: [String: Double] {
+        ["top": Double(safeArea.top), "right": Double(safeArea.right),
+         "bottom": Double(safeArea.bottom), "left": Double(safeArea.left)]
+    }
+
+    private var accessibilityObservers: [NSObjectProtocol] = []
+    private var accessibilityStates: [Notification.Name: Bool] = [:]
+    private var presentedSheets: [UIViewController] = []
 
     private var dark = false
     private var started = false
@@ -50,10 +61,12 @@ final class HostBridge {
         fflush(stderr)
     }
 
-    func startOrResize(width: UInt32, height: UInt32, scale: Double) {
+    func startOrResize(width: UInt32, height: UInt32, scale: Double, insets: UIEdgeInsets = .zero) {
         dispatchPrecondition(condition: .onQueue(.main))
         guard !closed, width > 0, height > 0 else { return }
         let safeScale = scale.isFinite && scale > 0 ? scale : 1.0
+        let insetsChanged = safeArea != insets
+        safeArea = insets
 
         if !started {
             started = true
@@ -64,7 +77,8 @@ final class HostBridge {
             return
         }
 
-        if logicalWidth == width && logicalHeight == height && currentScale == safeScale {
+        let resized = logicalWidth != width || logicalHeight != height || currentScale != safeScale
+        if !resized && !insetsChanged {
             return
         }
 
@@ -72,7 +86,7 @@ final class HostBridge {
         logicalHeight = height
         currentScale = safeScale
 
-        if let mobile {
+        if resized, let mobile {
             unikit_mobile_resize(mobile, width, height)
         }
         sendJSONToJS([
@@ -80,6 +94,7 @@ final class HostBridge {
             "width": Int(width),
             "height": Int(height),
             "scale": safeScale,
+            "insets": insetValues,
         ])
     }
 
@@ -132,6 +147,15 @@ final class HostBridge {
         clayTimer = nil
         postQueue.removeAll()
         drainScheduled = false
+
+        for observer in accessibilityObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        accessibilityObservers.removeAll()
+        for sheet in presentedSheets {
+            sheet.dismiss(animated: false)
+        }
+        presentedSheets.removeAll()
 
         if started, let context {
             callJSFunction(named: "__unikitClose", in: context, arguments: [])
@@ -194,7 +218,7 @@ final class HostBridge {
         callJSFunction(
             named: "__unikitStart",
             in: jsContext,
-            arguments: [Double(width), Double(height), scale]
+            arguments: [Double(width), Double(height), scale, insetValues]
         )
     }
 
@@ -212,6 +236,14 @@ final class HostBridge {
         }
         jsContext.setObject(nowBlock, forKeyedSubscript: "__unikitNow" as NSString)
 
+        let random: @convention(block) (Int) -> String? = { size in
+            guard (0...65536).contains(size) else { return nil }
+            if size == 0 { return "" }
+            var bytes = [UInt8](repeating: 0, count: size)
+            guard SecRandomCopyBytes(kSecRandomDefault, size, &bytes) == errSecSuccess else { return nil }
+            return Data(bytes).base64EncodedString()
+        }
+        jsContext.setObject(random, forKeyedSubscript: "__unikitRandomBase64" as NSString)
         let uuid: @convention(block) () -> String = { UUID().uuidString.lowercased() }
         jsContext.setObject(uuid, forKeyedSubscript: "__unikitUUID" as NSString)
         let encode: @convention(block) (String) -> String = { Data($0.utf8).base64EncodedString() }
@@ -259,6 +291,343 @@ final class HostBridge {
               globalThis.console = { log: _log, info: _log, warn: _log, error: _log, debug: _log, trace: _log };
             })();
             """)
+
+        installModules(in: jsContext)
+    }
+
+    private static let modulesScript = """
+        (function (g) {
+          const names = ['__unikitA11yQuery', '__unikitA11yAnnounce', '__unikitVibrate', '__unikitClipboardRead',
+            '__unikitClipboardWrite', '__unikitSheet', '__unikitShare', '__unikitDismissSheet'];
+          const native = {};
+          for (const name of names) {
+            if (typeof g[name] !== 'function') throw new Error('Missing native service ' + name);
+            native[name] = g[name];
+            delete g[name];
+          }
+          const callback = (value, label) => {
+            if (typeof value !== 'function') throw new TypeError(label + ' must be a function');
+            return value;
+          };
+          const string = (value, label) => {
+            if (typeof value !== 'string') throw new TypeError(label + ' must be a string');
+            return value;
+          };
+          const object = (value, label) => {
+            if (value === null || typeof value !== 'object') throw new TypeError(label + ' must be an object');
+            return value;
+          };
+          const strings = (value, label) => {
+            if (!Array.isArray(value) || !value.every(item => typeof item === 'string')) {
+              throw new TypeError(label + ' must be an array of strings');
+            }
+            return value;
+          };
+          const state = key => (onSuccess, onError) => {
+            callback(onSuccess, 'onSuccess');
+            callback(onError, 'onError');
+            onSuccess(native.__unikitA11yQuery(key));
+          };
+          g.__unikitModules = {
+            AccessibilityManager: {
+              getCurrentBoldTextState: state('boldText'),
+              getCurrentGrayscaleState: state('grayscale'),
+              getCurrentInvertColorsState: state('invertColors'),
+              getCurrentReduceMotionState: state('reduceMotion'),
+              getCurrentReduceTransparencyState: state('reduceTransparency'),
+              getCurrentVoiceOverState: state('voiceOver'),
+              getCurrentDarkerSystemColorsState: state('darkerSystemColors'),
+              getCurrentPrefersCrossFadeTransitionsState: state('prefersCrossFadeTransitions'),
+              getCurrentShowBordersState: state('showBorders'),
+              announceForAccessibility(announcement) {
+                native.__unikitA11yAnnounce(string(announcement, 'announcement'), false, null);
+              },
+              announceForAccessibilityWithOptions(announcement, options) {
+                const value = object(options, 'options');
+                if (value.queue !== undefined && typeof value.queue !== 'boolean') {
+                  throw new TypeError('options.queue must be a boolean');
+                }
+                const priority = value.priority;
+                if (priority !== undefined && priority !== 'low' && priority !== 'default' && priority !== 'high') {
+                  throw new TypeError('options.priority must be low, default or high');
+                }
+                native.__unikitA11yAnnounce(string(announcement, 'announcement'), value.queue === true, priority ?? null);
+              },
+            },
+            Vibration: {
+              getConstants: () => ({}),
+              vibrate(pattern) {
+                if (typeof pattern !== 'number' || !Number.isFinite(pattern)) {
+                  throw new TypeError('Vibration.vibrate expects a duration');
+                }
+                native.__unikitVibrate(pattern);
+              },
+              vibrateByPattern() { console.warn('Vibration.vibrateByPattern does not have an iOS implementation'); },
+              cancel() { console.warn('Vibration.cancel does not have an iOS implementation'); },
+            },
+            Clipboard: {
+              getConstants: () => ({}),
+              async getString() {
+                const content = native.__unikitClipboardRead();
+                if (content === null) throw new Error('Invalid clipboard data');
+                return content;
+              },
+              setString(content) {
+                if (!native.__unikitClipboardWrite(string(content, 'content'))) throw new Error('Invalid clipboard text');
+              },
+            },
+            ActionSheetManager: {
+              getConstants: () => ({}),
+              showActionSheetWithOptions(options, onSelect) {
+                const value = object(options, 'options');
+                callback(onSelect, 'callback');
+                native.__unikitSheet({
+                  title: value.title ?? null,
+                  message: value.message ?? null,
+                  options: strings(value.options, 'options.options'),
+                  cancelButtonIndex: value.cancelButtonIndex ?? -1,
+                  destructiveButtonIndices: value.destructiveButtonIndices ?? [],
+                  disabledButtonIndices: value.disabledButtonIndices ?? [],
+                }, onSelect);
+              },
+              showShareActionSheetWithOptions(options, onFailure, onComplete) {
+                const value = object(options, 'options');
+                callback(onFailure, 'failureCallback');
+                callback(onComplete, 'successCallback');
+                for (const key of ['message', 'url', 'subject']) {
+                  if (value[key] !== undefined && value[key] !== null && typeof value[key] !== 'string') {
+                    throw new TypeError('options.' + key + ' must be a string');
+                  }
+                }
+                const excluded = value.excludedActivityTypes;
+                native.__unikitShare({
+                  message: value.message ?? null,
+                  url: value.url ?? null,
+                  subject: value.subject ?? null,
+                  excludedActivityTypes: excluded === undefined || excluded === null
+                    ? [] : strings(excluded, 'options.excludedActivityTypes'),
+                }, onFailure, onComplete);
+              },
+              dismissActionSheet() { native.__unikitDismissSheet(); },
+            },
+          };
+        })(globalThis);
+        """
+
+    private func installModules(in jsContext: JSContext) {
+        let query: @convention(block) (String) -> Bool = { name in
+            switch name {
+            case "boldText": return UIAccessibility.isBoldTextEnabled
+            case "grayscale": return UIAccessibility.isGrayscaleEnabled
+            case "invertColors": return UIAccessibility.isInvertColorsEnabled
+            case "reduceMotion": return UIAccessibility.isReduceMotionEnabled
+            case "darkerSystemColors": return UIAccessibility.isDarkerSystemColorsEnabled
+            case "prefersCrossFadeTransitions": return UIAccessibility.prefersCrossFadeTransitions
+            case "reduceTransparency": return UIAccessibility.isReduceTransparencyEnabled
+            case "showBorders": return UIAccessibility.buttonShapesEnabled
+            case "voiceOver": return UIAccessibility.isVoiceOverRunning
+            default: return false
+            }
+        }
+        let announce: @convention(block) (String, Bool, String?) -> Void = { message, queue, priority in
+            unikit_announce(message, queue, priority)
+        }
+        let vibrate: @convention(block) (Double) -> Void = { _ in
+            AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+        }
+        let read: @convention(block) () -> String? = {
+            guard let text = UIPasteboard.general.string else { return "" }
+            return text.utf8.count <= 1_048_576 ? text : nil
+        }
+        let write: @convention(block) (String) -> Bool = { text in
+            guard text.utf8.count <= 1_048_576 else { return false }
+            UIPasteboard.general.string = text
+            return true
+        }
+        let sheet: @convention(block) (JSValue, JSValue) -> Void = { [weak self] options, callback in
+            self?.showActionSheet(options, callback: callback)
+        }
+        let share: @convention(block) (JSValue, JSValue, JSValue) -> Void = { [weak self] options, failure, success in
+            self?.showShareSheet(options, failure: failure, success: success)
+        }
+        let dismiss: @convention(block) () -> Void = { [weak self] in self?.dismissActionSheet() }
+        jsContext.setObject(query, forKeyedSubscript: "__unikitA11yQuery" as NSString)
+        jsContext.setObject(announce, forKeyedSubscript: "__unikitA11yAnnounce" as NSString)
+        jsContext.setObject(vibrate, forKeyedSubscript: "__unikitVibrate" as NSString)
+        jsContext.setObject(read, forKeyedSubscript: "__unikitClipboardRead" as NSString)
+        jsContext.setObject(write, forKeyedSubscript: "__unikitClipboardWrite" as NSString)
+        jsContext.setObject(sheet, forKeyedSubscript: "__unikitSheet" as NSString)
+        jsContext.setObject(share, forKeyedSubscript: "__unikitShare" as NSString)
+        jsContext.setObject(dismiss, forKeyedSubscript: "__unikitDismissSheet" as NSString)
+        jsContext.evaluateScript(Self.modulesScript, withSourceURL: URL(string: "file:///unikit-modules.js"))
+        observeAccessibility()
+    }
+
+    private func observeAccessibility() {
+        let traits: [(name: Notification.Name, event: String, read: () -> Bool)] = [
+            (UIAccessibility.reduceMotionStatusDidChangeNotification, "reduceMotionChanged", { UIAccessibility.isReduceMotionEnabled }),
+            (UIAccessibility.voiceOverStatusDidChangeNotification, "screenReaderChanged", { UIAccessibility.isVoiceOverRunning }),
+            (UIAccessibility.boldTextStatusDidChangeNotification, "boldTextChanged", { UIAccessibility.isBoldTextEnabled }),
+            (UIAccessibility.grayscaleStatusDidChangeNotification, "grayscaleChanged", { UIAccessibility.isGrayscaleEnabled }),
+            (UIAccessibility.invertColorsStatusDidChangeNotification, "invertColorsChanged", { UIAccessibility.isInvertColorsEnabled }),
+            (UIAccessibility.darkerSystemColorsStatusDidChangeNotification, "darkerSystemColorsChanged", { UIAccessibility.isDarkerSystemColorsEnabled }),
+            (UIAccessibility.reduceTransparencyStatusDidChangeNotification, "reduceTransparencyChanged", { UIAccessibility.isReduceTransparencyEnabled }),
+            (UIAccessibility.buttonShapesEnabledStatusDidChangeNotification, "showBordersChanged", { UIAccessibility.buttonShapesEnabled }),
+        ]
+        for trait in traits {
+            accessibilityStates[trait.name] = trait.read()
+            let observer = NotificationCenter.default.addObserver(forName: trait.name, object: nil, queue: .main) { [weak self] _ in
+                guard let self, !self.closed else { return }
+                let value = trait.read()
+                if self.accessibilityStates[trait.name] != value {
+                    self.accessibilityStates[trait.name] = value
+                    self.emitDeviceEvent(trait.event, argument: value)
+                }
+            }
+            accessibilityObservers.append(observer)
+        }
+        let finished = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.announcementDidFinishNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let info = note.userInfo ?? [:]
+            let text = info[UIAccessibility.announcementStringValueUserInfoKey] as? String ?? ""
+            let success = (info[UIAccessibility.announcementWasSuccessfulUserInfoKey] as? NSNumber)?.boolValue ?? false
+            self?.emitDeviceEvent("announcementFinished", argument: ["announcement": text, "success": success] as [String: Any])
+        }
+        accessibilityObservers.append(finished)
+    }
+
+    private func emitDeviceEvent(_ name: String, argument: Any) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.emitDeviceEvent(name, argument: argument) }
+            return
+        }
+        guard !closed, let jsContext = context,
+              let emitter = jsContext.objectForKeyedSubscript("__rctDeviceEventEmitter"), emitter.isObject,
+              let emit = emitter.objectForKeyedSubscript("emit"), emit.isObject else { return }
+        _ = emitter.invokeMethod("emit", withArguments: [name, argument])
+    }
+
+    private func onMain(_ work: @escaping () -> Void) {
+        if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
+    }
+
+    private func jsString(_ value: JSValue) -> String? {
+        guard !value.isUndefined, !value.isNull else { return nil }
+        return value.toString()
+    }
+
+    private func jsInts(_ value: JSValue) -> [Int] {
+        guard value.isArray else { return [] }
+        return value.toArray().compactMap { ($0 as? NSNumber)?.intValue }
+    }
+
+    private func showActionSheet(_ options: JSValue, callback: JSValue) {
+        let title = jsString(options.objectForKeyedSubscript("title")) ?? ""
+        let message = jsString(options.objectForKeyedSubscript("message"))
+        let labels = (options.objectForKeyedSubscript("options").toArray() as? [String]) ?? []
+        let cancel = Int(options.objectForKeyedSubscript("cancelButtonIndex")?.toInt32() ?? -1)
+        let destructive = jsInts(options.objectForKeyedSubscript("destructiveButtonIndices"))
+        let disabled = jsInts(options.objectForKeyedSubscript("disabledButtonIndices"))
+        onMain { [weak self] in
+            guard let self, !self.closed else { return }
+            guard let presenter = self.presentedViewController() else {
+                self.log("No window to present an action sheet")
+                return
+            }
+            let sheet = UIAlertController(title: title, message: message, preferredStyle: .actionSheet)
+            var completed = false
+            for (index, label) in labels.enumerated() {
+                let style: UIAlertAction.Style = destructive.contains(index)
+                    ? .destructive
+                    : (index == cancel ? UIAlertAction.Style.cancel : .default)
+                sheet.addAction(UIAlertAction(title: label, style: style) { [weak self, weak sheet] _ in
+                    guard let self, !self.closed, !completed else { return }
+                    completed = true
+                    self.forgetSheet(sheet)
+                    callback.call(withArguments: [index])
+                })
+            }
+            for index in disabled where index >= 0 && index < sheet.actions.count {
+                sheet.actions[index].isEnabled = false
+            }
+            self.presentedSheets.append(sheet)
+            self.presentSheet(sheet, from: presenter)
+        }
+    }
+
+    private func showShareSheet(_ options: JSValue, failure: JSValue, success: JSValue) {
+        let message = jsString(options.objectForKeyedSubscript("message"))
+        let url = jsString(options.objectForKeyedSubscript("url"))
+        let subject = jsString(options.objectForKeyedSubscript("subject"))
+        let excluded = (options.objectForKeyedSubscript("excludedActivityTypes").toArray() as? [String]) ?? []
+        let text = [message, url].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+        onMain { [weak self] in
+            guard let self, !self.closed else { return }
+            guard !text.isEmpty, text.utf8.count <= 1_048_576 else {
+                failure.call(withArguments: [["message": "No url or message to share"]])
+                return
+            }
+            guard let presenter = self.presentedViewController() else {
+                failure.call(withArguments: [["message": "No window to present the share sheet"]])
+                return
+            }
+            let controller = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+            controller.excludedActivityTypes = excluded.map { UIActivity.ActivityType($0) }
+            if let subject, controller.responds(to: Selector(("setSubject:"))) {
+                controller.setValue(subject, forKey: "subject")
+            }
+            controller.completionWithItemsHandler = { [weak self, weak controller] activityType, completed, _, error in
+                guard let self, !self.closed else { return }
+                self.forgetSheet(controller)
+                if let error {
+                    failure.call(withArguments: [["message": error.localizedDescription]])
+                } else if let activityType {
+                    success.call(withArguments: [completed, activityType.rawValue])
+                } else {
+                    success.call(withArguments: [completed, NSNull()])
+                }
+            }
+            self.presentedSheets.append(controller)
+            self.presentSheet(controller, from: presenter)
+        }
+    }
+
+    private func dismissActionSheet() {
+        onMain { [weak self] in
+            guard let self, !self.closed, let sheet = self.presentedSheets.last else { return }
+            self.forgetSheet(sheet)
+            sheet.dismiss(animated: true)
+        }
+    }
+
+    private func forgetSheet(_ controller: UIViewController?) {
+        presentedSheets.removeAll { $0 === controller }
+    }
+
+    private func presentSheet(_ controller: UIViewController, from presenter: UIViewController) {
+        if presenter.traitCollection.userInterfaceIdiom == .pad, let popover = controller.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = presenter.view.bounds
+            popover.permittedArrowDirections = []
+        }
+        presenter.present(controller, animated: true)
+    }
+
+    private func presentedViewController() -> UIViewController? {
+        var root: UIViewController?
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            let window = windowScene.windows.first { $0.isKeyWindow } ?? windowScene.windows.first
+            if let controller = window?.rootViewController, root == nil || scene.activationState == .foregroundActive {
+                root = controller
+            }
+        }
+        var top = root
+        while let presented = top?.presentedViewController { top = presented }
+        return top
     }
 
     private func loadAppOnce() {

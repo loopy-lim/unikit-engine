@@ -14,7 +14,7 @@ export const overlayID = 'unikit:root-overlay';
 const manager: Fabric = require('unikit:fabric').getFabricUIManager();
 const {createNode, cloneNodeWithNewProps, cloneNodeWithNewChildren,
   cloneNodeWithNewChildrenAndProps, appendChild, appendChildToSet} = manager;
-if (manager.attachScrollValue) {
+if (manager.attachScrollValue && !require('react-native').TurboModuleRegistry.get('NativeAnimatedModule')) {
   const animated = require('unikit:animated').default;
   const attach = animated.attachNativeEvent;
   animated.attachNativeEvent = (view: object, name: string, mapping: any[]) => {

@@ -1,5 +1,5 @@
 import React, {useSyncExternalStore} from 'react';
-import {AppRegistry, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
+import {AppRegistry, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import {overlayID} from './layers';
 
 type AlertArgs = {
@@ -96,6 +96,7 @@ type Share = {subject?: string; url?: string; message?: string};
 const {nativeModuleProxy} = globalThis as typeof globalThis & {
   nativeModuleProxy: {
     AlertManager?: {alertWithArgs: typeof alertWithArgs};
+    DialogManagerAndroid?: object;
     ActionSheetManager?: object;
     Clipboard?: {setString(text: string): void};
   };
@@ -120,6 +121,24 @@ if (nativeModuleProxy.Clipboard && !nativeModuleProxy.ActionSheetManager) {
       if (!current()?.args.sheet) return;
       queue.shift();
       listeners.forEach(listener => listener());
+    },
+  };
+}
+if (Platform.OS === 'android') {
+  const resolveAssetSource = require('unikit:assets').default;
+  resolveAssetSource.addCustomSourceTransformer((resolver: {scaledAssetURLNearBundle(): object}) => resolver.scaledAssetURLNearBundle());
+  const constants = {buttonClicked: 'buttonClicked', dismissed: 'dismissed', buttonPositive: -1, buttonNegative: -2, buttonNeutral: -3};
+  nativeModuleProxy.DialogManagerAndroid ??= {
+    getConstants: () => constants,
+    showAlert(config: {title?: string; message?: string; items?: string[]; buttonPositive?: string; buttonNegative?: string; buttonNeutral?: string},
+      onError: (reason: string) => void, onAction: (action: string, key: number) => void) {
+      const buttons = (config.items ?? []).map((label, index) => ({[String(index)]: label}));
+      for (const key of ['buttonNeutral', 'buttonNegative', 'buttonPositive'] as const) {
+        const label = config[key];
+        if (label !== undefined) buttons.push({[String(constants[key])]: label});
+      }
+      if (!buttons.length) return onError('No dialog actions');
+      alertWithArgs({title: config.title ?? '', message: config.message, buttons}, key => onAction(constants.buttonClicked, Number(key)));
     },
   };
 }

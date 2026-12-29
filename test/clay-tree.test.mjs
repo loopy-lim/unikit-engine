@@ -1,8 +1,68 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
+import {runInNewContext} from 'node:vm';
 import {clayTree} from '../src/clay-tree.mjs';
 import {createFabric} from '../src/rust-fabric.mjs';
+
+test('retained inactive RN Screens do not cover an earlier tab after navigation back', () => {
+  const tabs = [2, 0].map((activityState, i) => ({tag: 2 + 2 * i, name: 'RNSScreen', props: {activityState}}));
+  const [active, inactive] = clayTree(tabs);
+  assert.doesNotMatch(active.style, /visibility:hidden/);
+  assert.match(inactive.style, /visibility:hidden/);
+  assert.match(inactive.style, /pointer-events:none/);
+  tabs[1].props.activityState = 1;
+  assert.doesNotMatch(clayTree(tabs)[1].style, /visibility:hidden/);
+});
+
+test('SVG maps Fabric brushes, inherits group paint and excludes external resources', () => {
+  const path = {tag: 6, name: 'RNSVGPath', props: {d: 'M0 0L10 10Z', fill: {type: 0, payload: 0xff000000}}};
+  const group = {tag: 4, name: 'RNSVGGroup', props: {propList: ['fill'], fill: {type: 0, payload: -65536}}, children: [path]};
+  const root = {tag: 2, name: 'RNSVGSvgView', props: {width: 40, height: 40, vbWidth: 10, vbHeight: 10}, children: [group]};
+  const [svg] = clayTree([root]);
+  assert.equal(svg.kind, 'svg');
+  assert.deepEqual(svg.children, []);
+  assert.match(svg.attrs.content, /viewBox="0 0 10 10"><g fill="#ff0000"><path d="M0 0L10 10Z">/);
+  assert.throws(() => clayTree([root, path]), /duplicate/i);
+  path.props.d = 'M0 0"/><image href="https://invalid.test/x';
+  assert.throws(() => clayTree([root]), /Invalid SVG path/);
+  path.name = 'RNSVGImage';
+  assert.doesNotMatch(clayTree([root])[0].attrs.content, /image|https:/);
+  group.children = [{tag: 6, name: 'RNSVGDefs', children: [{tag: 8, name: 'RNSVGLinearGradient',
+    props: {name: 'paint', gradient: [0, -65536, 1, -16776961]}}]}, {tag: 10, name: 'RNSVGCircle',
+    props: {r: 5, fill: {type: 1, brushRef: 'paint'}, propList: ['fill']}}];
+  const content = clayTree([root])[0].attrs.content;
+  assert.match(content, /<linearGradient id="paint".*stop-color="#ff0000".*stop-color="#0000ff"/);
+  assert.match(content, /fill="url\(#paint\)"/);
+  root.props.width = root.props.height = 4096;
+  assert.throws(() => clayTree([root]), /pixel budget/);
+});
+
+test('Clay keeps the latest wheel position while a layout query is in flight', () => {
+  const script = readFileSync('runtime/rust/clay/src/bridge.lynxml', 'utf8').split('<script thread="main">')[1].split('</script>')[0];
+  const events = [], handlers = {}, queries = {};
+  runInNewContext(script, {
+    lynx: {
+      module: () => ({invoke: (_, data) => events.push(JSON.parse(data))}),
+      getEngine: () => ({addEventListener: (name, callback) => { handlers[name] = callback; }}),
+    },
+    __CreatePage: () => ({}), __CreateElement: () => ({}), __GetElementUniqueID: () => 1,
+    __SetInlineStyles() {}, __SetAttribute() {}, __AppendElement() {}, __FlushElementTree() {},
+    __AddEventListener(_, name, callback) { handlers[name] = callback; },
+    __InvokeUIMethod(_, name, args, callback) { queries[name] = callback; },
+  });
+  const tree = clayTree([{name: 'RCTScrollView', tag: 2, props: {}, children: []}]);
+  handlers.__RenderPage({data: [{type: 'commit', revision: 1, tree}]});
+  const wheel = scrollTop => handlers.scroll({detail: {scrollTop, scrollHeight: 500}});
+  wheel(25);
+  wheel(80);
+  queries.getScrollInfo({data: {scrollTop: 0, scrollHeight: 500}});
+  queries.boundingClientRect({data: {left: 0, top: 0, width: 120, height: 100}});
+  assert.deepEqual(events.map(e => e.type), ['layout']);
+  assert.deepEqual(events[0].scrolls, [[2, [0, 80], [0, 500]]]);
+  wheel(90);
+  assert.deepEqual(events[1], {type: 'scroll', revision: 1, scrolls: [[2, [0, 90], [0, 500]]]});
+});
 
 function parseDecls(style) {
   const map = new Map();
@@ -375,6 +435,7 @@ test('maps horizontal scroll-view attrs and propagates row direction to RCTScrol
     props: {
       flexDirection: 'row',
       scrollEnabled: false,
+      nestedScrollEnabled: true,
       bounces: false,
       showsHorizontalScrollIndicator: false,
       contentOffset: {x: 40, y: 0},
@@ -390,6 +451,7 @@ test('maps horizontal scroll-view attrs and propagates row direction to RCTScrol
   assert.deepEqual(scroll.attrs, {
     'scroll-x': true, 'scroll-orientation': 'horizontal',
     'enable-scroll': false,
+    'enable-nested-scroll': true,
     bounces: false,
     'enable-scrollbar': false,
     'initial-scroll-offset': 40,

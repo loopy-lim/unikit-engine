@@ -6,6 +6,9 @@ import {join} from 'node:path';
 import {bundlePortableApp} from '../../src/portable-bundle.mjs';
 import {project} from '../../src/project.mjs';
 import {createSurface} from '../../src/rust.mjs';
+import {clayTree} from '../../src/clay-tree.mjs';
+
+const clay = process.argv.includes('--clay');
 
 function specifications(rn) {
   const specs = new Map();
@@ -46,13 +49,14 @@ async function inventory(root) {
   const timer = setTimeout(() => reject(new Error('RN registry did not render')), 10000);
   function visit(nodes) {
     for (const node of nodes) {
-      if (node.name === 'RCTRawText') resolve(node.props.text);
+      if (node.kind === 'raw-text') resolve(node.attrs.text);
+      else if (node.name === 'RCTRawText') resolve(node.props.text);
       else visit(node.children);
     }
   }
   const surface = createSurface('Registry', code, message => {
     if (message.type === 'commit') visit(message.tree);
-  }, reject, {data: join(root, 'data')});
+  }, reject, {data: join(root, 'data'), mapTree: clay ? clayTree : undefined});
   try {
     surface.receive({type: 'size', width: 400, height: 600, scale: 1});
     return JSON.parse(await promise);

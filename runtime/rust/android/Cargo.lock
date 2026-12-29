@@ -1859,6 +1859,7 @@ dependencies = [
  "libloading",
  "rustix",
  "serde_json",
+ "unicode-segmentation",
  "unikit-assets",
  "unikit-network",
 ]

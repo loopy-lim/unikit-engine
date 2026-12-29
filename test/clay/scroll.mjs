@@ -53,9 +53,22 @@ try {
   assert.deepEqual(empty.scrolls, []);
   commit(4, scroll(rows.slice(0, 2)));
   assert.deepEqual((await until('layout', event => event.revision === 4)).scrolls, [[2, [0, 0], [200, 200]]]);
+  const inner = {tag: 12, name: 'RCTScrollView', props: {width: 200, height: 100, horizontal: true, nestedScrollEnabled: true}, children: [
+    {tag: 14, name: 'RCTScrollContentView', props: {width: 400, height: 100}, children: rows.slice(0, 2)},
+  ]};
+  commit(5, scroll([inner, rows[2]]));
+  const nested = await until('layout', event => event.revision === 5);
+  const horizontal = event => event.scrolls.find(([tag]) => tag === 12)[1][0];
+  assert.equal(horizontal(nested), 0);
+  send({type: 'wheel', point: [140, 40], delta: [40, 0]});
+  const sideways = await until('scroll', event => horizontal(event) > 0);
+  assert.equal(offset(sideways), 0);
+  send({type: 'scrollTo', tag: 2, offset: [0, 60], animated: false});
+  const vertical = await until('scroll', event => offset(event) === 60);
+  assert.equal(horizontal(vertical), horizontal(sideways));
   child.stdin.end();
   assert.deepEqual(await closed, [0, null]);
-  console.log('Clay: wheel, scrollToEnd, retained reorder, animated scroll, empty tree and remount passed');
+  console.log('Clay: wheel, scrollToEnd, retained reorder, animated scroll, empty tree, remount and nested axes passed');
 } finally {
   child.kill();
 }

@@ -1,5 +1,34 @@
-export function createFabric(commit, command, inputCommand) {
-  let root, dispatch;
+export function createFabric(commit, command, inputCommand, access) {
+  let root, dispatch, observers, windowSize;
+  const edges = ['top', 'right', 'bottom', 'left'];
+  function safeArea(width, height, insets) {
+    windowSize = {width, height, insets};
+  }
+  function providerInsets(tag) {
+    const {width, height, insets} = windowSize ?? {};
+    if (!insets) return {top: 0, right: 0, bottom: 0, left: 0};
+    const [x, y, w, h] = rect(tag);
+    return {top: Math.min(h, Math.max(0, insets.top - y)), right: Math.min(w, Math.max(0, insets.right - width + x + w)),
+      bottom: Math.min(h, Math.max(0, insets.bottom - height + y + h)), left: Math.min(w, Math.max(0, insets.left - x))};
+  }
+  function safeStyle(props) {
+    const metric = props.mode === 'margin' ? 'margin' : 'padding';
+    const result = {...props};
+    for (const edge of edges) {
+      const inset = windowSize.insets[edge], mode = props.edges?.[edge];
+      if (!inset || mode === 'off') continue;
+      const side = metric + edge[0].toUpperCase() + edge.slice(1);
+      const axis = metric + (edge === 'top' || edge === 'bottom' ? 'Vertical' : 'Horizontal');
+      const base = props[side] ?? props[axis] ?? props[metric] ?? 0;
+      if (Number.isFinite(base)) result[side] = mode === 'maximum' ? Math.max(base, inset) : base + inset;
+    }
+    return result;
+  }
+  function observe(factory, enqueue, now) {
+    observers = factory({current, parent: node => parents.get(node.tag), box: node => boxes.get(node?.tag),
+      measuring: () => measuring, enqueue, now});
+    return observers;
+  }
   const nodes = new Map();
   const parents = new Map();
   let boxes = new Map();
@@ -12,9 +41,40 @@ export function createFabric(commit, command, inputCommand) {
     }
     return frame;
   }
-  function presented(tag) {
-    const entry = displayed.get(tag);
+  function presented(tag, frame = displayed) {
+    const entry = frame.get(tag);
     return entry && nodes.has(tag) && entry.handle === nodes.get(tag).handle && entry.parent === parents.get(tag)?.handle;
+  }
+  let contact, captured, lastPointer;
+  function emitPointer(node, name, event) {
+    const [left, top] = rect(node.tag);
+    const {x, y, pointerType} = event;
+    const pressed = event.name === 'touchstart' || event.name === 'touchmove';
+    dispatch(node.handle, name, {target: node.tag, pointerId: 1, pointerType, isPrimary: true,
+      clientX: x, clientY: y, pageX: x, pageY: y, locationX: x - left, locationY: y - top,
+      offsetX: x - left, offsetY: y - top, width: 1, height: 1, pressure: pressed ? 0.5 : 0,
+      buttons: pressed ? 1 : 0, button: event.name === 'touchmove' ? -1 : 0, timestamp: performance.now()});
+  }
+  function capturePointer(node) {
+    const before = current(captured);
+    if (node === before) return;
+    captured = node;
+    if (before) emitPointer(before, 'topLostPointerCapture', lastPointer);
+    if (node && captured === node) emitPointer(node, 'topGotPointerCapture', lastPointer);
+  }
+  function pointer(event, pointerType, frame = displayed) {
+    const name = {touchstart: 'Down', touchmove: 'Move', touchend: 'Up', touchcancel: 'Cancel'}[event.name];
+    if (!name || !presented(event.tag, frame) || !Number.isFinite(event.x) || !Number.isFinite(event.y)) return;
+    const target = nodes.get(event.tag);
+    if (name === 'Down') {
+      capturePointer(undefined);
+      contact = target;
+    } else if (current(contact) !== target) return;
+    const end = name === 'Up' || name === 'Cancel';
+    lastPointer = {...event, pointerType};
+    if (end) contact = undefined;
+    emitPointer(current(captured) ?? target, 'topPointer' + name, lastPointer);
+    if (end) capturePointer(undefined);
   }
   let previous = new Map();
   let scrolls = new Map();
@@ -43,7 +103,10 @@ export function createFabric(commit, command, inputCommand) {
   const isInput = node => ['RCTSinglelineTextInputView', 'RCTMultilineTextInputView', 'AndroidTextInput'].includes(node?.name);
   function input(tag, name, payload) {
     const node = nodes.get(tag);
-    if (isInput(node)) dispatch(node.handle, name, {...payload, target: tag});
+    if (isInput(node)) {
+      access?.input(node, name);
+      dispatch(node.handle, name, {...payload, target: tag});
+    }
   }
   const sources = new Map();
   let measuring = false;
@@ -60,7 +123,7 @@ export function createFabric(commit, command, inputCommand) {
     return {
       tag: node.tag,
       name: node.name,
-      props: node.props,
+      props: node.name === 'RNCSafeAreaView' && windowSize?.insets ? safeStyle(node.props) : node.props,
       children: node.children.map(child => snapshot(child, node)),
     };
   }
@@ -71,7 +134,11 @@ export function createFabric(commit, command, inputCommand) {
     nodes.clear();
     parents.clear();
     nodes.set(root.tag, root);
-    commit(root.children.map(child => snapshot(child, root)));
+    const tree = root.children.map(child => snapshot(child, root));
+    if (contact && !current(contact)) contact = captured = undefined;
+    if (captured && !current(captured)) captured = undefined;
+    observers?.commit();
+    commit(tree);
   }
 
   const rect = tag => boxes.get(tag) ?? [0, 0, 0, 0];
@@ -108,8 +175,9 @@ export function createFabric(commit, command, inputCommand) {
       const [x, y] = offset;
       const [oldX, oldY] = scrolls.get(tag)?.offset ?? [0, 0];
       if (oldX === x && oldY === y) continue;
-      const value = animatedScroll.get(tag);
-      if (value) events.push([value, 'animatedScroll', y]);
+      for (const [value, axis] of animatedScroll.get(tag) ?? []) {
+        if (offset[axis] !== (axis ? oldY : oldX)) events.push([value, 'animatedScroll', offset[axis]]);
+      }
       if (!node.props.onScroll) continue;
       const [, , width, height] = rect(tag);
       events.push([node.handle, 'topScroll', {target: tag, contentOffset: {x, y},
@@ -138,6 +206,8 @@ export function createFabric(commit, command, inputCommand) {
       changes.set(tag, [x - oldX, y - oldY]);
     }
     move(root, 0, 0);
+    observers?.layout(true);
+    access?.update();
     for (const event of updateScroll(entries)) publish(...event);
     updateVisibility();
   }
@@ -173,6 +243,10 @@ export function createFabric(commit, command, inputCommand) {
     displayed = frame;
     boxes = new Map(entries.filter(([tag]) => presented(tag)).map(([tag, ...box]) => [tag, box]));
     measuring = pending;
+    if (!pending) {
+      observers?.layout();
+      access?.update();
+    }
     const events = updateScroll(positions.filter(([tag]) => presented(tag)));
     for (const [tag, request] of commands) {
       if (pending && !presented(tag) && nodes.has(tag)) continue;
@@ -188,16 +262,18 @@ export function createFabric(commit, command, inputCommand) {
     const next = new Map();
     for (const [tag] of boxes) {
       const node = nodes.get(tag);
-      const safeArea = node?.name === 'RNCSafeAreaProvider';
-      if (!node?.props.onLayout && !safeArea) continue;
+      const provider = node?.name === 'RNCSafeAreaProvider';
+      if (!node?.props.onLayout && !provider) continue;
       const box = relative(tag);
-      next.set(tag, box);
-      if (box.every((value, i) => previous.get(tag)?.[i] === value)) continue;
+      const insets = provider && providerInsets(tag);
+      const prior = previous.get(tag);
+      const same = prior?.handle === node.handle && box.every((value, i) => prior.box[i] === value);
+      next.set(tag, {box, insets, handle: node.handle});
+      if (same && (!provider || edges.every(edge => prior.insets?.[edge] === insets[edge]))) continue;
       const [x, y, width, height] = box;
       const frame = {x, y, width, height};
-      if (node.props.onLayout) events.push([node.handle, 'topLayout', {target: tag, layout: frame}]);
-      if (safeArea) {
-        const insets = {top: 0, bottom: 0, left: 0, right: 0};
+      if (!same && node.props.onLayout) events.push([node.handle, 'topLayout', {target: tag, layout: frame}]);
+      if (provider) {
         events.push([node.handle, 'topInsetsChange', {target: tag, frame, insets,
           verticalCornerAdaptedInsets: insets, horizontalCornerAdaptedInsets: insets}]);
       }
@@ -212,9 +288,9 @@ export function createFabric(commit, command, inputCommand) {
     updateVisibility();
   }
 
-  function click(tag) {
+  function click(tag, frame = displayed) {
     const node = nodes.get(tag);
-    if (node?.props?.onClick && presented(tag) && displayed.get(tag).click) dispatch(node.handle, 'topClick', {target: tag});
+    if (node?.props?.onClick && presented(tag, frame) && frame.get(tag).click) dispatch(node.handle, 'topClick', {target: tag});
   }
 
   function current(node) {
@@ -265,6 +341,13 @@ export function createFabric(commit, command, inputCommand) {
         return Number.isFinite(width) ? Math.max(0, Math.round(width)) : 0;
       });
     },
+    hasPointerCapture: (node, id) => id === 1 && !!captured && captured.handle === node?.handle && !!current(node),
+    setPointerCapture(node, id) {
+      if (id === 1 && contact && current(node)) capturePointer(current(node));
+    },
+    releasePointerCapture(node, id) {
+      if (dom.hasPointerCapture(node, id)) capturePointer(undefined);
+    },
     getParentNode: node => current(node) ? parents.get(node.tag)?.handle ?? null : null,
     getChildNodes: node => current(node)?.children.map(child => child.handle) ?? [],
     getTagName: node => node.name ?? 'Root',
@@ -293,9 +376,9 @@ export function createFabric(commit, command, inputCommand) {
       });
     },
     setNativeProps(node, props) {
-      const current = nodes.get(node.tag);
-      if (current) {
-        current.props = {...current.props, ...props};
+      const live = current(node);
+      if (live) {
+        live.props = {...live.props, ...props};
         redraw();
       }
     },
@@ -334,11 +417,16 @@ export function createFabric(commit, command, inputCommand) {
       if (!measuring) updateVisibility();
       return () => { if (visibility.get(tag) === state) visibility.delete(tag); };
     },
-    attachScrollValue(tag, value) {
-      animatedScroll.set(tag, value);
-      const offset = scrolls.get(tag)?.offset[1];
+    attachScrollValue(tag, value, axis = 1) {
+      const bindings = animatedScroll.get(tag) ?? new Map();
+      bindings.set(value, axis);
+      animatedScroll.set(tag, bindings);
+      const offset = scrolls.get(tag)?.offset[axis];
       if (offset) value.setValue(offset);
-      return {detach() { if (animatedScroll.get(tag) === value) animatedScroll.delete(tag); }};
+      return {detach() {
+        bindings.delete(value);
+        if (!bindings.size && animatedScroll.get(tag) === bindings) animatedScroll.delete(tag);
+      }};
     },
     findShadowNodeByTag_DEPRECATED: tag => nodes.get(tag) ?? null,
     measure: dom.measure,
@@ -347,8 +435,13 @@ export function createFabric(commit, command, inputCommand) {
     setNativeProps: dom.setNativeProps,
     getBoundingClientRect: dom.getBoundingClientRect,
   };
+  if (access) {
+    manager.sendAccessibilityEvent = (node, action) => { if (current(node)) access.notify(node, action); };
+    access.attach({root: () => root, ready: () => !measuring, click, presented, current, input: isInput,
+      command: manager.dispatchCommand, box: tag => boxes.get(tag), find: tag => nodes.get(tag)});
+  }
   const components = new Set(['RCTView', 'RCTText', 'RCTRawText', 'RCTVirtualText', 'RCTImageView', 'RCTScrollView',
-    'RCTScrollContentView', 'RCTSinglelineTextInputView', 'RCTMultilineTextInputView', 'RNCSafeAreaProvider']);
+    'RCTScrollContentView', 'RCTSinglelineTextInputView', 'RCTMultilineTextInputView', 'RNCSafeAreaProvider', 'RNCSafeAreaView']);
   const viewConfig = name => components.has(name) ? {Manager: name, NativeProps: {}} : null;
   const globals = {
     __nativeComponentRegistry__hasComponent: name => components.has(name),
@@ -359,5 +452,5 @@ export function createFabric(commit, command, inputCommand) {
       bubblingEventTypes: {topClick: {phasedRegistrationNames: {bubbled: 'onClick', captured: 'onClickCapture'}}},
     }),
   };
-  return {manager, globals, dom, capture, layout, imageReady, scroll, click, input, redraw};
+  return {manager, globals, dom, capture, layout, imageReady, scroll, click, pointer, input, redraw, observe, safeArea};
 }

@@ -65,6 +65,7 @@ final class Host implements UnikitView.Listener {
     private final Activity activity;
     private final FrameLayout root;
     private final WebView web;
+    private final Services services;
     private final UnikitView view;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private static final class ClayThread {
@@ -113,6 +114,11 @@ final class Host implements UnikitView.Listener {
             rustThread.start();
             rust = new Handler(rustThread.getLooper());
         }
+        services = new Services(activity, json -> {
+            if (!closed && !failed) {
+                web.evaluateJavascript("window.__unikitDeliverService(" + JSONObject.quote(json) + ")", null);
+            }
+        });
         configureWebView();
     }
 
@@ -141,6 +147,7 @@ final class Host implements UnikitView.Listener {
             return;
         }
         closed = true;
+        services.close();
         if (alarm != null) {
             ui.removeCallbacks(alarm);
         }
@@ -262,6 +269,7 @@ final class Host implements UnikitView.Listener {
                 break;
             case "relay.js":
             case "worker.js":
+            case "services.js":
             case "bridge.js":
             case "app.bundle.js":
                 mime = "application/javascript";
@@ -322,6 +330,19 @@ final class Host implements UnikitView.Listener {
                 Log.i(TAG, "JS ready in " + (SystemClock.elapsedRealtime() - loadedAt) + " ms");
                 start();
             });
+        }
+
+        @JavascriptInterface
+        public void service(String json) {
+            if (closed || failed || json == null || json.length() > Services.MAX_REQUEST) return;
+            ui.post(() -> {
+                if (!closed && !failed) services.handle(json);
+            });
+        }
+
+        @JavascriptInterface
+        public int apiLevel() {
+            return Build.VERSION.SDK_INT;
         }
 
         @JavascriptInterface
@@ -682,6 +703,17 @@ final class Host implements UnikitView.Listener {
     @Override public void onEdit(int tag, String op, String value) {
         if (closed || failed || value.length() > 1048576) return;
         String json = "{\"type\":\"editor\",\"tag\":" + tag + ",\"op\":" + JSONObject.quote(op) + ",\"value\":" + JSONObject.quote(value) + "}";
+        rust.post(() -> process(json));
+    }
+
+    @Override public void onDeleteSurrounding(int tag, int before, int after) {
+        if (closed || failed) return;
+        if (rustThread != null) {
+            for (int i = 0; i < before; i++) onEdit(tag, "key", "Backspace");
+            for (int i = 0; i < after; i++) onEdit(tag, "key", "Delete");
+            return;
+        }
+        String json = "{\"type\":\"deleteSurrounding\",\"tag\":" + tag + ",\"before\":" + before + ",\"after\":" + after + "}";
         rust.post(() -> process(json));
     }
 

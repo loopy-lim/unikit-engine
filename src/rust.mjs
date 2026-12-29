@@ -3,11 +3,15 @@ import {accessSync, constants, mkdtempSync, readFileSync, rmSync} from 'node:fs'
 import {constants as osConstants, release, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
+import {randomBytes} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {createContext, runInContext} from 'node:vm';
 import {getHeapStatistics} from 'node:v8';
 import {createPerformance} from './rust-performance.mjs';
 import {createFabric} from './rust-fabric.mjs';
+import {createObservers} from './rust-observers.mjs';
+import {createAccess} from './rust-access.mjs';
+import {desktopLinking} from './rust-linking.mjs';
 import {createNetwork} from './rust-network.mjs';
 import {createImages} from './rust-images.mjs';
 import {clipboard} from './rust-clipboard.mjs';
@@ -44,6 +48,7 @@ export function createSurface(app, code, send, onError = error => { throw error;
     waiting = images.prepare(tree);
     send({type: 'commit', revision: ++revision, tree: options.mapTree ? options.mapTree(tree) : tree});
   }
+  const access = options.mapTree ? createAccess(send) : undefined;
   const fabric = createFabric(tree => {
     pending = tree;
     flush();
@@ -51,19 +56,21 @@ export function createSurface(app, code, send, onError = error => { throw error;
     if (!closed) send({type: 'scrollTo', revision, tag, offset, animated});
   }, (tag, command, args) => {
     if (!closed) send({type: 'inputCommand', tag, command, args});
-  });
+  }, access);
   function invoke(callback) {
     try { callback(); } catch (error) { onError(error); }
   }
   const nativeModuleProxy = {
     NativeMicrotasksCxx: {queueMicrotask: task => queueMicrotask(() => invoke(task))},
-    NativeReactNativeFeatureFlagsCxx: {},
     NativeDOMCxx: fabric.dom,
+    ...(access && {AccessibilityManager: access.manager}),
     Clipboard: options.clipboard ?? clipboard(),
   };
   const imageQueries = new Map();
   let nextImage = 0;
   const now = () => performance.now();
+  const observers = fabric.observe(createObservers, nativeModuleProxy.NativeMicrotasksCxx.queueMicrotask, now);
+  Object.assign(nativeModuleProxy, observers.modules);
   let storage;
   function store() {
     if (closed && !storage) throw new Error('Storage is closed');
@@ -92,6 +99,8 @@ export function createSurface(app, code, send, onError = error => { throw error;
     nativePerformanceNow: now,
     TextEncoder, TextDecoder, atob, btoa,
     __unikitTextInput: true,
+    __unikitRandomBase64: size => randomBytes(size).toString('base64'),
+    __unikitAnimate: options.mapTree ? ops => { if (!closed) send({type: 'animated', ops}); } : undefined,
     __unikitOSVersion: osVersion,
     __unikitScheduleFrame(delay) {
       clearTimeout(alarm);
@@ -100,6 +109,7 @@ export function createSurface(app, code, send, onError = error => { throw error;
     },
   });
   runInContext(readFileSync(init, 'utf8'), context, {filename: 'init.js'});
+  Object.assign(nativeModuleProxy.LinkingManager, options.linking ?? desktopLinking());
   nativeModuleProxy.ImageLoader = images.loader;
   nativeModuleProxy.NativePerformanceCxx = createPerformance(now, nativeModuleProxy.NativeMicrotasksCxx.queueMicrotask, () => {
     const stats = getHeapStatistics();
@@ -110,17 +120,24 @@ export function createSurface(app, code, send, onError = error => { throw error;
   function receive(event) {
     if (closed) return;
     switch (event.type) {
+      case 'access':
+        access?.event(event);
+        break;
+      case 'animated':
+        context.__unikitAnimatedEvents(event.events);
+        break;
       case 'appearance':
         context.__appearance(event.dark);
         break;
       case 'size':
         if (typeof event.dark === 'boolean') context.__appearance(event.dark);
+        observers.size(event.width, event.height, event.scale);
         context.__windowSize(event.width, event.height, event.scale);
         if (started) fabric.redraw();
         else {
           started = true;
           runInContext(code, context, {filename: 'app.bundle.js'});
-          context.RN$AppRegistry.runApplication(app, {rootTag: 1, initialProps: {}}, 1);
+          context.__unikitRunApplication(app);
         }
         break;
       case 'focus':
@@ -166,8 +183,13 @@ export function createSurface(app, code, send, onError = error => { throw error;
       case 'input':
         fabric.input(event.tag, event.name, event.payload);
         break;
+      case 'pointer':
+        if (event.revision === displayed) fabric.pointer(event, 'mouse');
+        else if (inFlight && event.revision === revision) fabric.pointer(event, 'mouse', frame);
+        break;
       case 'click':
         if (event.revision === displayed) fabric.click(event.tag);
+        else if (inFlight && event.revision === revision) fabric.click(event.tag, frame);
         break;
       default: throw new Error('Unknown Rust window event');
     }
@@ -178,6 +200,8 @@ export function createSurface(app, code, send, onError = error => { throw error;
     clearTimeout(alarm);
     const errors = [];
     const attempt = step => { try { return step(); } catch (error) { errors.push(error); } };
+    attempt(() => access?.close());
+    attempt(() => observers.close());
     attempt(() => images.close());
     for (const resolve of imageQueries.values()) resolve(null);
     imageQueries.clear();
@@ -225,16 +249,25 @@ const grace = 3000;
 
 export async function launchRust(p, dir, binaries = debug) {
   const imageRoot = mkdtempSync(join(tmpdir(), 'unikit-images-'));
-  let child;
+  let child, lines, signaled;
+  const detach = () => { lines?.close(); child?.stdin.end(); };
+  const onSignal = signal => {
+    if (signaled) child?.kill('SIGKILL');
+    signaled ??= signal;
+    detach();
+  };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
   try {
     const clay = p.engine === 'clay';
     const host = rustHost(clay ? 'unikit-clay' : 'unikit-desktop', binaries);
-    const sdk = clay && (await import('./clay-sdk.mjs')).claySDK(binaries);
-    const mapTree = clay && (await import('./clay-tree.mjs')).clayTree;
+    const [sdkModule, treeModule] = clay ? await Promise.all([import('./clay-sdk.mjs'), import('./clay-tree.mjs')]) : [];
+    if (signaled) return;
+    const sdk = sdkModule?.claySDK(binaries);
+    const mapTree = treeModule?.clayTree;
     const network = rustHost('unikit-network', binaries);
     const code = readFileSync(join(dir, 'app.bundle.js'), 'utf8');
-    let lines, failure, signaled;
-    const detach = () => { lines?.close(); child?.stdin.end(); };
+    let failure;
     function fail(error) {
       failure ??= error || new Error('Rust application failed', {cause: error});
       detach();
@@ -264,46 +297,32 @@ export async function launchRust(p, dir, binaries = debug) {
       return Promise.race([promise, new Promise(resolve => { timer = setTimeout(resolve, ms); })])
         .finally(() => clearTimeout(timer));
     };
-    const onSignal = signal => {
-      if (signaled) child.kill('SIGKILL');
-      signaled ??= signal;
-      detach();
-    };
     child.stdin.on('error', error => { if (error.code !== 'EPIPE') fail(error); });
     lines.on('error', fail);
-    process.on('SIGINT', onSignal);
-    process.on('SIGTERM', onSignal);
     try {
-      try {
-        for await (const line of lines) {
-          if (failure || signaled) break;
-          surface.receive(JSON.parse(line));
-        }
-      } catch (error) {
-        fail(error);
-      } finally {
-        detach();
-        try { await surface.close(); } catch (error) { cleanup(error); }
+      for await (const line of lines) {
+        if (failure || signaled) break;
+        surface.receive(JSON.parse(line));
       }
-      let result = await within(exit, grace);
-      for (const signal of ['SIGTERM', 'SIGKILL']) {
-        if (result) break;
-        child.kill(signal);
-        result = await within(exit, grace);
-      }
-      if (!result) cleanup(new Error('Rust host failed to exit after SIGKILL'));
-      if (failure) throw failure;
-      if (signaled) {
-        process.exitCode = 128 + osConstants.signals[signaled];
-        return;
-      }
-      const [status, signal] = result;
-      if (status !== 0) throw new Error(`Rust host exited: ${signal ?? status}`);
+    } catch (error) {
+      fail(error);
     } finally {
-      process.off('SIGINT', onSignal);
-      process.off('SIGTERM', onSignal);
+      detach();
+      try { await surface.close(); } catch (error) { cleanup(error); }
     }
+    let result = await within(exit, grace);
+    for (const signal of ['SIGTERM', 'SIGKILL']) {
+      if (result) break;
+      child.kill(signal);
+      result = await within(exit, grace);
+    }
+    if (!result) cleanup(new Error('Rust host failed to exit after SIGKILL'));
+    if (failure) throw failure;
+    if (!signaled && result[0] !== 0) throw new Error(`Rust host exited: ${result[1] ?? result[0]}`);
   } finally {
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+    if (signaled) process.exitCode = 128 + osConstants.signals[signaled];
     const removeCache = () => rmSync(imageRoot, {recursive: true, force: true});
     if (child?.pid && child.exitCode === null && child.signalCode === null) {
       child.once('exit', removeCache);

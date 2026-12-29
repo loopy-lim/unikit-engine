@@ -13,7 +13,8 @@ crate-type = ["cdylib"]
 
 [features]
 default = ["dep:unikit-mobile"]
-clay = ["dep:unikit-clay-mobile"]
+renderer = ["dep:unikit-clay-mobile"]
+clay = ["renderer", "unikit-clay-mobile/standalone"]
 
 [dependencies]
 jni = "0.21"

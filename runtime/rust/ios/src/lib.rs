@@ -2,9 +2,9 @@ use std::ffi::{CStr, CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::ptr;
-#[cfg(feature = "clay")]
+#[cfg(feature = "renderer")]
 use unikit_clay_mobile::Mobile;
-#[cfg(not(feature = "clay"))]
+#[cfg(not(feature = "renderer"))]
 use unikit_mobile::Mobile;
 
 pub struct UnikitMobile(Mobile);
@@ -55,7 +55,7 @@ pub unsafe extern "C" fn unikit_mobile_new(
                 .filter(|p| !p.is_empty());
             s.map(PathBuf::from)
         };
-        #[cfg(feature = "clay")]
+        #[cfg(feature = "renderer")]
         let mobile = {
             if _bundle_path.is_null() {
                 return ptr::null_mut();
@@ -83,9 +83,9 @@ pub unsafe extern "C" fn unikit_mobile_new(
                 }
             }
         };
-        #[cfg(not(feature = "clay"))]
+        #[cfg(not(feature = "renderer"))]
         let mobile = Mobile::new(width, height, assets);
-        #[cfg(all(target_os = "ios", not(feature = "clay")))]
+        #[cfg(all(target_os = "ios", not(feature = "renderer")))]
         let mobile = match std::env::var_os("HOME") {
             Some(home) => mobile.with_storage(PathBuf::from(home).join("Library")),
             None => mobile,

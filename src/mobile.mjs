@@ -5,12 +5,13 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {bundlePortableApp} from './portable-bundle.mjs';
 import {createFabric} from './rust-fabric.mjs';
+import {createObservers} from './rust-observers.mjs';
 import {createPerformance} from './rust-performance.mjs';
 import {mobileBytes} from './mobile-bytes.mjs';
 import {networkSource} from './rust-network.mjs';
 import {imageSource} from './rust-images.mjs';
 
-function installMobile(app, system, fabricFactory, performanceFactory, networkFactory, imageFactory, initialize, mapTree) {
+function installMobile(app, system, fabricFactory, observerFactory, performanceFactory, networkFactory, imageFactory, initialize, mapTree) {
   const g = globalThis;
   const log = (...args) => g.__unikitLog(args.map(String).join(' '));
   if (!g.console) g.console = {log, info: log, warn: log, error: log, debug: log, trace: log};
@@ -64,12 +65,14 @@ function installMobile(app, system, fabricFactory, performanceFactory, networkFa
   }, (tag, offset, animated) => send({type: 'scrollTo', revision, tag, offset, animated}),
   (tag, command, args) => send({type: 'inputCommand', tag, command, args}));
   g.__unikitTextInput = true;
+  if (mapTree) g.__unikitAnimate = ops => send({type: 'animated', ops});
   const resolved = Promise.resolve();
   const microtask = g.queueMicrotask?.bind(g) ?? (task => resolved.then(task));
+  const observers = fabric.observe(observerFactory, microtask, () => g.__unikitNow());
   g.nativeModuleProxy = {
     NativeDOMCxx: fabric.dom,
     NativeMicrotasksCxx: {queueMicrotask: microtask},
-    NativeReactNativeFeatureFlagsCxx: {},
+    ...observers.modules,
   };
   Object.assign(g, fabric.globals);
   g.nativeFabricUIManager = fabric.manager;
@@ -84,7 +87,11 @@ function installMobile(app, system, fabricFactory, performanceFactory, networkFa
   });
   let pollTimer, polling = false, interval = 16;
   const network = networkFactory(message => send({type: 'network', ...message}), microtask);
-  Object.assign(g, network.globals);
+  const {__unikitModules: transport, __unikitAttachEmitter: attachNetwork, ...globals} = network.globals;
+  const attachPlatform = g.__unikitAttachEmitter;
+  Object.assign(g, globals);
+  g.__unikitModules = {...g.__unikitModules, ...transport};
+  g.__unikitAttachEmitter = emit => { attachNetwork(emit); attachPlatform?.(emit); };
   initialize();
   const images = imageFactory({
     kind: 'memory',
@@ -95,7 +102,8 @@ function installMobile(app, system, fabricFactory, performanceFactory, networkFa
   g.nativeModuleProxy.NativePerformanceCxx = performanceFactory(g.nativePerformanceNow, microtask);
   const platform = g.nativeModuleProxy.PlatformConstants;
   const constants = platform.getConstants();
-  platform.getConstants = () => ({...constants, systemName: system, interfaceIdiom: 'phone', osVersion: g.__unikitSystemVersion ?? '0'});
+  platform.getConstants = () => ({...constants, systemName: system, interfaceIdiom: 'phone', osVersion: g.__unikitSystemVersion ?? '0',
+    ...(system === 'Android' && {Version: g.__unikitApiLevel, Release: g.__unikitSystemVersion})});
   g.__unikitTick = () => { if (!closed) g.__frame(g.nativePerformanceNow()); };
   g.__unikitReceive = json => { if (!closed) receive(JSON.parse(json)); };
   function receive(event) {
@@ -128,7 +136,9 @@ function installMobile(app, system, fabricFactory, performanceFactory, networkFa
         break;
       }
       case 'size':
-        g.__windowSize(event.width, event.height, event.scale);
+        observers.size(event.width, event.height, event.scale);
+        fabric.safeArea(event.width, event.height, event.insets);
+        g.__windowSize(event.width, event.height, event.scale, event.insets);
         fabric.redraw();
         break;
       case 'layout':
@@ -138,9 +148,17 @@ function installMobile(app, system, fabricFactory, performanceFactory, networkFa
         busy = false;
         flush();
         break;
+      case 'animated': g.__unikitAnimatedEvents(event.events); break;
       case 'appearance': g.__appearance(event.dark); break;
       case 'focus': g.__appState(event.active ? 'active' : 'inactive'); break;
-      case 'click': if (event.revision === displayed) fabric.click(event.tag); break;
+      case 'pointer':
+        if (event.revision === displayed) fabric.pointer(event, 'touch');
+        else if (busy && event.revision === revision) fabric.pointer(event, 'touch', frame);
+        break;
+      case 'click':
+        if (event.revision === displayed) fabric.click(event.tag);
+        else if (busy && event.revision === revision) fabric.click(event.tag, frame);
+        break;
       case 'scroll': if (event.revision === displayed) fabric.scroll(event.scrolls); break;
       case 'storage': {
         const resolve = storageJobs.get(event.id);
@@ -161,18 +179,21 @@ function installMobile(app, system, fabricFactory, performanceFactory, networkFa
       default: throw new Error('Unknown mobile event');
     }
   }
-  g.__unikitStart = (width, height, scale) => {
+  g.__unikitStart = (width, height, scale, insets) => {
     if (closed || started) throw new Error('Mobile surface already started');
     started = true;
-    g.__windowSize(width, height, scale);
+    observers.size(width, height, scale);
+    fabric.safeArea(width, height, insets);
+    g.__windowSize(width, height, scale, insets);
     g.__unikitLoadApp();
-    g.RN$AppRegistry.runApplication(app, {rootTag: 1, initialProps: {}}, 1);
+    g.__unikitRunApplication(app);
   };
   g.__unikitClose = () => {
     if (closed) return;
     closed = true;
     g.clearTimeout(pollTimer);
     if (animationFrame !== undefined) g.cancelAnimationFrame(animationFrame);
+    observers.close();
     images.close();
     network.close();
     for (const resolve of queries.values()) resolve(null);
@@ -187,12 +208,12 @@ export function mobileBridge(app, platform, engine) {
   const init = readFileSync(new URL('../runtime/portable/init.js', import.meta.url), 'utf8');
   const system = platform === 'ios' ? 'iOS' : 'Android';
   const mapper = engine === 'clay' ? `(function ({Buffer}) {\n${readFileSync(new URL('./clay-tree.mjs', import.meta.url), 'utf8').replace('export function clayTree', 'function clayTree')}\nreturn clayTree; })(bytes)` : 'undefined';
-  return `(() => { const bytes = (${mobileBytes})(globalThis); (${installMobile})(${JSON.stringify(app)}, ${JSON.stringify(system)}, ${createFabric}, ${createPerformance}, (${networkSource()})(bytes), ${imageSource()}, function () {\n${init}\n}, ${mapper}); })();\n`;
+  return `(() => { const bytes = (${mobileBytes})(globalThis); (${installMobile})(${JSON.stringify(app)}, ${JSON.stringify(system)}, ${createFabric}, ${createObservers}, ${createPerformance}, (${networkSource()})(bytes), ${imageSource()}, function () {\n${init}\n}, ${mapper}); })();\n`;
 }
 
 export async function bundleMobile(p, platform, dir) {
   mkdirSync(dir, {recursive: true});
-  await bundlePortableApp(p, dir);
+  await bundlePortableApp({...p, platform}, dir);
   writeFileSync(join(dir, 'bridge.js'), mobileBridge(p.app, platform, p.engine), {flag: 'wx'});
   if (p.engine === 'clay') writeFileSync(join(dir, 'clay.enabled'), '', {flag: 'wx'});
   if (platform === 'android') writeFileSync(join(dir, 'network.enabled'), '', {flag: 'wx'});

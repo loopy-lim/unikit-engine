@@ -33,25 +33,27 @@ target=aarch64-linux-android
 for file in bridge.js app.bundle.js; do
   [[ -f $input/$file ]] || { echo "Missing $input/$file" >&2; exit 2; }
 done
-sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}
+default_sdk=$HOME/Android/Sdk
+if [[ $(uname -s) == Darwin ]]; then default_sdk=$HOME/Library/Android/sdk; fi
+sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$default_sdk}}
 ndk=${ANDROID_NDK_HOME:-$sdk/ndk/29.0.14206865}
 api=35
 android_jar=$sdk/platforms/android-$api/android.jar
 tools=
-for candidate in $(ls -d "$sdk"/build-tools/*/ | sort -t. -k1,1n -k2,2n -k3,3n); do
+while IFS= read -r candidate; do
   [[ -x $candidate/aapt2 && -x $candidate/d8 && -x $candidate/apksigner && -x $candidate/zipalign ]] && tools=${candidate%/}
-done
+done < <(printf '%s\n' "$sdk"/build-tools/*/ | sort -t. -k1,1n -k2,2n -k3,3n)
 [[ -f $android_jar && -d $tools ]] || { echo "Missing SDK platform $api or build-tools under $sdk" >&2; exit 1; }
 [[ -d $ndk ]] || { echo "Missing NDK $ndk (set ANDROID_NDK_HOME)" >&2; exit 1; }
 ndk_host=$(uname -s | tr '[:upper:]' '[:lower:]')-x86_64
 linker=$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android24-clang
 [[ -x $linker ]] || { echo "Missing NDK linker $linker" >&2; exit 1; }
 if [[ -z ${JAVA_HOME:-} ]]; then
-  JAVA_HOME=$(dirname "$(dirname "$(command -v javac)")")
-  [[ -x $JAVA_HOME/bin/java ]] || JAVA_HOME=$(/usr/libexec/java_home 2>/dev/null || true)
+  JAVA_HOME=$(javac -J-XshowSettings:properties -version 2>&1 | awk '/^[[:space:]]*java.home = / {sub(/^.*java.home = /, ""); print}' || true)
+  if [[ -z $JAVA_HOME && -x /usr/libexec/java_home ]]; then JAVA_HOME=$(/usr/libexec/java_home); fi
 fi
 export JAVA_HOME
-[[ -x $JAVA_HOME/bin/javac ]] || { echo "javac not found; set JAVA_HOME" >&2; exit 1; }
+[[ -n $JAVA_HOME && -x $JAVA_HOME/bin/javac ]] || { echo "javac not found; set JAVA_HOME" >&2; exit 1; }
 export PATH=$JAVA_HOME/bin:$PATH
 
 mkdir -p "$work/assets/unikit" "$work/classes" "$work/dex" "$work/lib/arm64-v8a" "$(dirname "$output")"

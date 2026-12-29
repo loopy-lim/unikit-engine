@@ -37,8 +37,7 @@ async function pixel(x, y, expected) {
 let installed = false;
 try {
   run('test/rust/mobile.mjs', 'android', apk, '--clay', '--id', id);
-  const entries = execFileSync('unzip', ['-Z1', apk], {encoding: 'utf8'}).split(/\r?\n/);
-  for (const name of ['lib/arm64-v8a/liblynx_clay_windowless.so', 'assets/clay/icudtl.dat', 'assets/clay/UNIKIT-CHANGES']) assert.ok(entries.includes(name));
+  run('test/clay/android-apk.mjs', apk);
   assert.match(adb('install', apk).toString(), /Success/);
   installed = true;
   start();

@@ -3,8 +3,8 @@
 <script thread="main">
 (function () {
   globalThis.processData = function (data) { return data; };
-  var page, pageId, bridge, revision, nodes = {}, scrolls = {};
-  var focused, transfer, serial = 0;
+  var page, pageId, bridge, revision, measuring, nodes = {}, scrolls = {};
+  var focused, transfer, serial = 0, animated = {}, pendingSvg = {};
   function send(event) { bridge.invoke('send', JSON.stringify(event)); }
   function position(tag, info) {
     return [tag, [info.scrollLeft || 0, info.scrollTop || 0], [info.scrollWidth || 0, info.scrollHeight || 0]];
@@ -30,13 +30,14 @@
       emit('topFocus', status());
     }, {});
     __AddEventListener(el, 'blur', function () {
+      cancelPreview(item);
       if (focused === item) focused = transfer = undefined;
       emit('topEndEditing', status());
       emit('topBlur', status());
     }, {});
     __AddEventListener(el, 'confirm', function () { emit('topSubmitEditing', status()); }, {});
     __AddEventListener(el, 'input', function (e) {
-      if (item.text === e.detail.value) return;
+      if (item.preview || item.text === e.detail.value) return;
       item.text = e.detail.value;
       item.start = e.detail.selectionStart;
       item.end = e.detail.selectionEnd;
@@ -44,6 +45,7 @@
       emit('topChange', status());
     }, {});
     __AddEventListener(el, 'selectionchange', function (e) {
+      if (item.preview) return;
       item.start = e.detail.start;
       item.end = e.detail.end;
       emit('topSelectionChange', {selection: {start: item.start, end: item.end}});
@@ -52,12 +54,67 @@
   function invoke(item, name, params) {
     __InvokeUIMethod(item.el, name, params, function () {});
   }
+  function cancelPreview(item) {
+    if (!item.preview) return;
+    item.preview = false;
+    invoke(item, 'setValue', {value: item.text, index: item.end});
+    if (item.start !== item.end) invoke(item, 'setSelectionRange', {selectionStart: item.start, selectionEnd: item.end});
+  }
+  function ime(data) {
+    var item = focused;
+    if (!item || nodes[item.tag] !== item || (data.tag && data.tag !== item.tag)) return;
+    if (!data.preedit) {
+      cancelPreview(item);
+      if (data.commit && !item.attrs.disabled) insert(item, data.commit);
+      return;
+    }
+    if (item.attrs.disabled || item.attrs.type === 'password' || /[\x00-\x1f\x7f\u2028\u2029]/.test(data.preedit)) return cancelPreview(item);
+    var start = Math.min(item.start, item.end), end = Math.max(item.start, item.end);
+    var value = item.text.slice(0, start) + data.preedit + item.text.slice(end);
+    if (item.attrs.maxlength !== undefined && value.length > item.attrs.maxlength) return cancelPreview(item);
+    transfer = undefined;
+    item.preview = true;
+    invoke(item, 'setValue', {value: value, index: start + data.preedit.length});
+  }
+  function insert(item, text) {
+    if (item.kind === 'input') text = text.replace(/[\r\n\u2028\u2029]+/g, ' ');
+    if (item.attrs.maxlength !== undefined) {
+      var available = item.attrs.maxlength - item.text.length + Math.abs(item.start - item.end);
+      if (available <= 0) return;
+      if (text.length > available) text = text.slice(0, available).replace(/[\ud800-\udbff]$/, '');
+    }
+    if (text) invoke(item, 'addText', {text: text});
+  }
   function shortcut(data) {
     var item = focused;
     if (!item || item.attrs.disabled || nodes[item.tag] !== item) return;
+    if (item.preview) return;
     if (data.op === 'enter') return item.enter();
     if (data.op === 'all') return invoke(item, 'setSelectionRange', {selectionStart: 0, selectionEnd: item.text.length});
     var start = Math.min(item.start, item.end), end = Math.max(item.start, item.end);
+    if (data.type === 'deleteSurrounding') {
+      if (data.tag !== item.tag || !(data.before >= 0 && data.before <= 64 && data.after >= 0 && data.after <= 64)) return;
+      var left = Math.max(0, start - data.before), right = Math.min(item.text.length, end + data.after);
+      if (left === start && right === end) return;
+      if (left > 0 && /[\udc00-\udfff]/.test(item.text.charAt(left))) left--;
+      if (/[\udc00-\udfff]/.test(item.text.charAt(right))) right++;
+      var value = item.text.slice(0, left) + item.text.slice(start, end) + item.text.slice(right);
+      invoke(item, 'setValue', {value: value, index: left});
+      if (start !== end) invoke(item, 'setSelectionRange', {selectionStart: left, selectionEnd: left + end - start});
+      return;
+    }
+    if (data.op === 'Backspace' || data.op === 'Delete') {
+      if (start === end) {
+        var backward = data.op === 'Backspace';
+        var text = backward ? item.text.slice(0, start) : item.text.slice(end);
+        if (!text) return;
+        var length = bridge.invoke('send', JSON.stringify({type: 'grapheme', text: text, backward: backward}));
+        if (!(length > 0 && length <= text.length)) return;
+        if (backward) start -= length;
+        else end += length;
+      }
+      return invoke(item, 'setValue', {value: item.text.slice(0, start) + item.text.slice(end), index: start});
+    }
     if (data.type === 'clipboardResult') {
       var request = transfer;
       if (!request || request.serial !== data.serial) return;
@@ -65,7 +122,7 @@
       if (!data.ok || request.item !== item || request.count !== item.count || request.text !== item.text ||
           request.start !== start || request.end !== end) return;
       if (request.op === 'paste') {
-        if (data.text) invoke(item, 'addText', {text: item.kind === 'input' ? data.text.replace(/[\r\n]+/g, ' ') : data.text});
+        if (data.text) insert(item, data.text);
       } else if (item.attrs.type !== 'password') {
         invoke(item, 'setValue', {value: item.text.slice(0, start) + item.text.slice(end), index: start});
       }
@@ -82,6 +139,8 @@
     if (!item || item.count === undefined) return;
     if (data.command === 'focus' || data.command === 'blur') invoke(item, data.command, {});
     if (data.command !== 'setTextAndSelection' || args[0] < item.count) return;
+    if (item.preview && (args[1] == null || args[1] === item.text) && args[2] < 0) return;
+    cancelPreview(item);
     if (typeof args[1] === 'string' && args[1] !== item.text) {
       item.text = args[1];
       invoke(item, 'setValue', {value: args[1], index: args[2]});
@@ -105,13 +164,20 @@
       __AddEventListener(el, 'load', function (e) { finish(e.detail.width, e.detail.height); }, {});
       __AddEventListener(el, 'error', function () { finish(0, 0); }, {});
     }
+    if (node.pointer) ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(function (name) {
+      __AddEventListener(el, name, function (e) {
+        var point = e.changedTouches && e.changedTouches[0] || e.touches && e.touches[0];
+        if (nodes[tag] === item && point) send({type: 'pointer', revision: revision, tag: tag, name: name,
+          x: point.pageX, y: point.pageY});
+      }, {bind_type: 4});
+    });
     if (node.click) __AddEventListener(el, 'tap', function () {
       if (nodes[tag] === item) send({type: 'click', revision: revision, tag: tag});
     }, {bind_type: 4});
     if (kind === 'scroll-view') __AddEventListener(el, 'scroll', function (e) {
       if (nodes[tag] !== item) return;
       scrolls[tag] = position(tag, e.detail);
-      send({type: 'scroll', revision: revision, scrolls: Object.values(scrolls)});
+      if (!measuring) send({type: 'scroll', revision: revision, scrolls: Object.values(scrolls)});
     }, {});
     return item;
   }
@@ -123,7 +189,7 @@
     for (i = 0; i < old.length; ++i) {
       child = old[i];
       var replacement = keep[child.tag];
-      if (replacement && replacement.kind === child.kind && replacement.click === child.click &&
+      if (replacement && replacement.kind === child.kind && replacement.click === child.click && replacement.pointer === child.pointer &&
           (child.kind !== 'image' || child.attrs.src === replacement.attrs.src)) remaining.push(child);
       else __RemoveElement(parent.el, child.el);
     }
@@ -135,17 +201,23 @@
       child.parent = parent;
       child.tag = node.tag;
       child.click = node.click;
+      child.pointer = node.pointer;
       child.submit = node.submit;
       child.inline = nested;
       order.push(child);
       next[node.tag] = child;
-      if (child.style !== node.style && node.kind !== 'raw-text') __SetInlineStyles(child.el, node.style);
+      if (node.kind === 'svg' && child.attrs.content !== node.attrs.content) {
+        pendingSvg[node.tag] = child;
+        __SetInlineStyles(child.el, node.style + ';opacity:0;');
+      } else if (child.style !== node.style && node.kind !== 'raw-text') __SetInlineStyles(child.el, node.style + (animated[node.tag] || ''));
       child.style = node.style;
       var key;
+      if (node.attrs.disabled || node.attrs.type === 'password') cancelPreview(child);
       for (key in child.attrs) if (!(key in node.attrs)) __SetAttribute(child.el, key, null);
       for (key in node.attrs) if (node.attrs[key] !== child.attrs[key]) {
         if (key === 'value' && index >= 0) {
           if (child.text === node.attrs[key] || node.eventCount < child.count) continue;
+          child.preview = false;
           child.text = node.attrs[key];
         }
         __SetAttribute(child.el, key, node.attrs[key]);
@@ -167,7 +239,9 @@
   function measure(data) {
     var boxes = [], images = [], pending = 1;
     function done() {
-      if (--pending === 0) send({type: 'layout', revision: data.revision, boxes: boxes,
+      if (--pending !== 0) return;
+      measuring = false;
+      send({type: 'layout', revision: data.revision, boxes: boxes, svg: Object.keys(pendingSvg).length > 0,
         scrolls: Object.values(scrolls), images: images});
     }
     Object.keys(nodes).forEach(function (id) {
@@ -183,7 +257,7 @@
       if (item.kind === 'scroll-view') {
         pending++;
         __InvokeUIMethod(item.el, 'getScrollInfo', {}, function (result) {
-          if (!result.code && result.data) scrolls[id] = position(item.tag, result.data);
+          if (!scrolls[id] && !result.code && result.data) scrolls[id] = position(item.tag, result.data);
           done();
         });
       }
@@ -198,8 +272,28 @@
       pageId = __GetElementUniqueID(page.el);
       __SetInlineStyles(page.el, 'display:flex;flex-direction:column;width:100%;height:100%;background-color:white;');
     }
+    if (data.type === 'paintSvg') {
+      Object.keys(pendingSvg).forEach(function (tag) {
+        var item = pendingSvg[tag];
+        if (nodes[tag] === item) __SetInlineStyles(item.el, item.style + (animated[tag] || ''));
+      });
+      pendingSvg = {};
+      __FlushElementTree();
+      return;
+    }
+    if (data.type === 'styles') {
+      data.styles.forEach(function (entry) {
+        var tag = entry[0], item = nodes[tag];
+        if (entry[1]) animated[tag] = ';' + entry[1];
+        else delete animated[tag];
+        if (item && item.kind !== 'raw-text') __SetInlineStyles(item.el, item.style + (animated[tag] || ''));
+      });
+      __FlushElementTree();
+      return;
+    }
+    if (data.type === 'ime') return ime(data);
     if (data.type === 'inputCommand') return command(data);
-    if (data.type === 'shortcut' || data.type === 'clipboardResult') return shortcut(data);
+    if (data.type === 'shortcut' || data.type === 'clipboardResult' || data.type === 'deleteSurrounding') return shortcut(data);
     if (data.type === 'scrollTo') {
       var item = nodes[data.tag];
       if (item && item.kind === 'scroll-view') {
@@ -210,11 +304,12 @@
     }
     if (data.type !== 'commit') return;
     revision = data.revision;
+    measuring = true;
+    scrolls = {};
     var next = {};
     reconcile(page, data.tree, next, false);
     nodes = next;
     if (focused && nodes[focused.tag] !== focused) focused = transfer = undefined;
-    scrolls = {};
     __FlushElementTree();
     measure(data);
   }
