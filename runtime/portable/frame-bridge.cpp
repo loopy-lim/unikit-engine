@@ -24,6 +24,9 @@ struct FrameBridge::Window final : WindowHost {
   void appState(const char *state) override {
     send([state = std::string(state)](Host &host) { host.appState(state.c_str()); });
   }
+  void appearance(bool dark) override {
+    send([dark](Host &host) { host.appearance(dark); });
+  }
   void openURL(const std::string &url) override {
     send([url](Host &host) { host.openURL(url); });
   }

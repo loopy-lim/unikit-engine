@@ -12,6 +12,10 @@ use std::{
 };
 use tokio::{runtime::Runtime, sync::mpsc, task::JoinHandle};
 
+#[cfg(any(target_os = "macos", feature = "desktop-services"))]
+#[path = "network/cookies.rs"]
+mod cookies;
+#[path = "network/socket.rs"]
 mod socket;
 
 const MAX_BODY: usize = 1024 * 1024;
@@ -158,13 +162,18 @@ fn forbidden(name: &str) -> bool {
                 | "content-encoding"
                 | "cookie"
                 | "cookie2"
-                | "authorization"
                 | "__proto__"
         )
 }
 
 impl Request {
-    unsafe fn build(&self, client: &Client) -> Option<RequestBuilder> {
+    unsafe fn build(
+        &self,
+        client: &Client,
+        #[cfg(any(target_os = "macos", feature = "desktop-services"))] cookies: Option<
+            &cookies::Jar,
+        >,
+    ) -> Option<RequestBuilder> {
         if self.id == 0
             || self.incremental > 1
             || self.binary > 1
@@ -175,9 +184,17 @@ impl Request {
         }
         let raw = std::str::from_utf8(unsafe { self.url.get(8192)? }).ok()?;
         let url = permitted(raw, PORT.get().copied().flatten(), "https", "http")?;
+        let portable = cfg!(any(target_os = "macos", feature = "desktop-services"));
+        let allow_auth = portable && url.scheme() == "https";
+        #[cfg(any(target_os = "macos", feature = "desktop-services"))]
+        let cookie = cookies.and_then(|jar| jar.header(&url));
         let method = Method::from_bytes(unsafe { self.method.get(8)? }).ok()?;
         let mut builder = match method {
-            Method::GET | Method::HEAD if self.body.length == 0 && self.body_base64 == 0 => {
+            Method::GET | Method::HEAD | Method::DELETE
+                if (method != Method::DELETE || portable)
+                    && self.body.length == 0
+                    && self.body_base64 == 0 =>
+            {
                 client.request(method, url)
             }
             Method::POST | Method::PUT | Method::PATCH => {
@@ -198,13 +215,22 @@ impl Request {
             _ => return None,
         };
         if self.count != 0 {
-            builder = builder.headers(unsafe { request_headers(self.headers, self.count)? });
+            builder =
+                builder.headers(unsafe { request_headers(self.headers, self.count, allow_auth)? });
+        }
+        #[cfg(any(target_os = "macos", feature = "desktop-services"))]
+        if let Some(cookie) = cookie {
+            builder = builder.header(header::COOKIE, cookie);
         }
         Some(builder)
     }
 }
 
-unsafe fn request_headers(input: *const Header, count: usize) -> Option<HeaderMap> {
+unsafe fn request_headers(
+    input: *const Header,
+    count: usize,
+    allow_auth: bool,
+) -> Option<HeaderMap> {
     if count > 64 || input.is_null() || !input.is_aligned() {
         return None;
     }
@@ -216,10 +242,14 @@ unsafe fn request_headers(input: *const Header, count: usize) -> Option<HeaderMa
         let bytes = unsafe { field.value.get(remaining)? };
         remaining -= bytes.len();
         let name = HeaderName::from_bytes(key).ok()?;
-        if forbidden(name.as_str()) || headers.contains_key(&name) {
+        if forbidden(name.as_str())
+            || (name == header::AUTHORIZATION && !allow_auth)
+            || headers.contains_key(&name)
+        {
             return None;
         }
-        let value = HeaderValue::from_bytes(bytes).ok()?;
+        let mut value = HeaderValue::from_bytes(bytes).ok()?;
+        value.set_sensitive(name == header::AUTHORIZATION);
         value.to_str().ok()?;
         headers.insert(name, value);
     }
@@ -312,6 +342,7 @@ async fn receive(
     sender: &Sender,
     incremental: bool,
     binary: bool,
+    #[cfg(any(target_os = "macos", feature = "desktop-services"))] cookies: Option<cookies::Jar>,
 ) -> Result<(), ()> {
     let mut response = request.send().await.map_err(|_| ())?;
     if (response.status().is_redirection()
@@ -323,11 +354,16 @@ async fn receive(
         return Err(());
     }
     let total = response.content_length().map_or(-1, |n| n as i32);
+    let headers = response_headers(response.headers())?;
+    #[cfg(any(target_os = "macos", feature = "desktop-services"))]
+    if let Some(jar) = cookies {
+        jar.store(response.url(), response.headers());
+    }
     sender
         .send(Message {
             status: response.status().as_u16().into(),
             text: response.url().as_str().encode_utf16().collect(),
-            headers: response_headers(response.headers())?,
+            headers,
             ..Message::new(Kind::Headers)
         })
         .await?;
@@ -387,6 +423,8 @@ impl Drop for Job {
 struct Transport {
     jobs: HashMap<u32, Job>,
     client: Client,
+    #[cfg(any(target_os = "macos", feature = "desktop-services"))]
+    cookies: cookies::Jar,
     runtime: Runtime,
 }
 
@@ -407,6 +445,8 @@ extern "C" fn fb_http_open() -> *mut Transport {
             .ok()?;
         Some(Box::into_raw(Box::new(Transport {
             jobs: HashMap::new(),
+            #[cfg(any(target_os = "macos", feature = "desktop-services"))]
+            cookies: cookies::Jar::default(),
             client,
             runtime,
         })))
@@ -426,6 +466,7 @@ unsafe extern "C" fn fb_http_close(transport: *mut Transport) {
             jobs,
             client,
             runtime,
+            ..
         } = *unsafe { Box::from_raw(transport) };
         drop(jobs);
         drop(client);
@@ -435,13 +476,47 @@ unsafe extern "C" fn fb_http_close(transport: *mut Transport) {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn fb_http_start(transport: *mut Transport, request: *const Request) -> i32 {
+    unsafe { start(transport, request, false) }
+}
+
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn fb_http_start_with_credentials(
+    transport: *mut Transport,
+    request: *const Request,
+    with_credentials: u32,
+) -> i32 {
+    if with_credentials > 1 {
+        return 1;
+    }
+    unsafe { start(transport, request, with_credentials == 1) }
+}
+
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn fb_http_clear_cookies(transport: *mut Transport) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        i32::from(unsafe { transport.as_ref() }.is_some_and(|t| t.cookies.clear()))
+    }))
+    .unwrap_or(0)
+}
+
+unsafe fn start(transport: *mut Transport, request: *const Request, _credentials: bool) -> i32 {
     let started = catch_unwind(AssertUnwindSafe(|| {
         let transport = unsafe { transport.as_mut()? };
         let input = unsafe { request.as_ref()? };
         if transport.jobs.len() >= 8 || transport.jobs.contains_key(&input.id) {
             return None;
         }
-        let request = unsafe { input.build(&transport.client)? };
+        #[cfg(any(target_os = "macos", feature = "desktop-services"))]
+        let cookies = _credentials.then(|| transport.cookies.clone());
+        let request = unsafe {
+            input.build(
+                &transport.client,
+                #[cfg(any(target_os = "macos", feature = "desktop-services"))]
+                cookies.as_ref(),
+            )?
+        };
         let (incremental, binary) = (input.incremental == 1, input.binary == 1);
         let ms = if input.timeout_ms == 0 {
             15_000
@@ -451,7 +526,14 @@ unsafe extern "C" fn fb_http_start(transport: *mut Transport, request: *const Re
         let (tx, queue) = mpsc::channel(1);
         let sender = Sender(tx);
         let task = transport.runtime.spawn(async move {
-            let work = receive(request, &sender, incremental, binary);
+            let work = receive(
+                request,
+                &sender,
+                incremental,
+                binary,
+                #[cfg(any(target_os = "macos", feature = "desktop-services"))]
+                cookies,
+            );
             let kind = match tokio::time::timeout(Duration::from_millis(ms.into()), work).await {
                 Ok(Ok(())) => Kind::Done,
                 Ok(Err(())) => Kind::Error,

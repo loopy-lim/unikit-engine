@@ -78,6 +78,7 @@ struct WindowHost {
   Scene scene;
   virtual ~WindowHost() = default;
   virtual void appState(const char *) = 0;
+  virtual void appearance(bool dark) = 0;
   virtual void openURL(const std::string &) = 0;
   virtual void resize(float, float, float) = 0;
   static double seconds();
@@ -125,11 +126,12 @@ struct Host final : WindowHost {
   std::unique_ptr<Runtime> runtime;
   Host(const char *init, const char *bundle, const char *app, float width, float height, float scale,
        std::string storage = {}, const char *state = "active");
-  using Install = std::function<void()>(*)(facebook::jsi::Runtime &, std::shared_ptr<facebook::react::CallInvoker>);
+  using Install = std::function<void()>(*)(facebook::jsi::Runtime &, std::shared_ptr<facebook::react::CallInvoker>, const std::string &);
   Host(std::unique_ptr<facebook::jsi::Runtime> engine, const char *init, const char *bundle, const char *app,
        float width, float height, float scale, std::string storage, const char *state,
        std::optional<std::string> source = {}, std::function<void()> frame = {}, std::function<void()> work = {}, Install install = nullptr);
   void appState(const char *state) override;
+  void appearance(bool dark) override;
   void openURL(const std::string &url) override;
   ~Host() override;
   void resize(float width, float height, float scale) override;

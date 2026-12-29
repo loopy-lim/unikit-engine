@@ -1,5 +1,7 @@
 use unikit_bridge::prelude::*;
 
+pub use unikit_engine_network::unikit_network_initialize;
+
 #[derive(Serialize, Deserialize, JsonSchema)]
 pub struct RuntimeInfoRequest {}
 

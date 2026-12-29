@@ -33,6 +33,16 @@ std::string storagePath() {
 }
 
 @implementation DesktopView
+- (void)syncAppearance {
+  if (!host) return;
+  auto mode = [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+  try { host->appearance([mode isEqualToString:NSAppearanceNameDarkAqua]); }
+  catch (const std::exception &e) { [self fail:e.what()]; }
+}
+- (void)viewDidChangeEffectiveAppearance {
+  [super viewDidChangeEffectiveAppearance];
+  [self syncAppearance];
+}
 - (void)activityChanged:(NSNotification *)note {
   if (!host) return;
   try {
@@ -293,6 +303,7 @@ int runMacApp(int argc, const char *const *argv, Class viewClass, WindowFactory 
       view->result = view->benchmark ? 1 : 0;
       view->host = create(argv, window.backingScaleFactor, storagePath(), appState(window));
       [window makeKeyAndOrderFront:nil];
+      [view syncAppearance];
       [view start];
       [NSApp run];
       [view->link invalidate];

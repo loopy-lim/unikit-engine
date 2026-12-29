@@ -17,6 +17,28 @@ function clock() {
   return {api, alarms, tick(ms) { now += ms; api.__frame(now); }};
 }
 
+test('idle callbacks run after frames, respect cancellation and defer nested work', () => {
+  const {api, tick} = clock();
+  const {requestIdleCallback, cancelIdleCallback} = api.nativeModuleProxy.NativeIdleCallbacksCxx;
+  const order = [];
+  cancelIdleCallback(requestIdleCallback(assert.fail));
+  requestIdleCallback(deadline => {
+    order.push('idle');
+    assert.ok(deadline.timeRemaining() > 0);
+    requestIdleCallback(() => order.push('nested'));
+  });
+  requestIdleCallback(deadline => {
+    assert.equal(deadline.didTimeout, true);
+    assert.equal(deadline.timeRemaining(), 0);
+    order.push('expired');
+  }, {timeout: 2});
+  api.requestAnimationFrame(() => order.push('frame'));
+  tick(16);
+  assert.deepEqual(order, ['frame', 'idle', 'expired']);
+  tick(16);
+  assert.deepEqual(order, ['frame', 'idle', 'expired', 'nested']);
+});
+
 test('a frame preempts the next timer and cancellation restores the remaining deadline', () => {
   const {api, alarms, tick} = clock();
   const calls = [];

@@ -30,6 +30,9 @@ if [[ ! -f $archive ]]; then
 fi
 echo "$sha  $archive" | shasum -a 256 -c -
 tar -xzf "$archive" -C "$cache" ./LICENSE ./destroot/include ./destroot/Library/Frameworks/macosx
+core=$PWD/.build/rustra/target
+MACOSX_DEPLOYMENT_TARGET=26.0 cargo build --manifest-path runtime/portable/core/Cargo.toml --workspace --release --locked --target-dir "$core"
+network=$core/release/libunikit_engine_network.a
 if [[ $# == 0 ]]; then
   codecs=$PWD/.build/rustra
   mkdir -p "$codecs"
@@ -44,8 +47,7 @@ if [[ $# == 0 ]]; then
   echo "$hash  $pkg" | shasum -a 256 -c -
   tar -xzf "$pkg" -C "$codecs" package/native package/dist package/package.json package/LICENSE
   bridge=$codecs/package/native/cpp
-  cargo build --manifest-path runtime/portable/core/Cargo.toml --release --locked --target-dir "$codecs/target"
-  library=$codecs/target/release/libunikit_engine_core.a
+  library=$core/release/libunikit_engine_core.a
   node runtime/portable/core/codecs.mjs "$codecs" "$codecs/package"
 fi
 lib=$cache/libhermesvm.dylib
@@ -54,6 +56,6 @@ install_name_tool -id "$lib" "$work/libhermesvm.dylib"
 codesign --force --sign - "$work/libhermesvm.dylib"
 mv "$work/libhermesvm.dylib" "$lib"
 if [[ ! -f .build/portable/CMakeCache.txt ]]; then UNIKIT_BASE_ONLY=1 bash runtime/portable/build-macos.sh; fi
-cmake -S runtime -B .build/portable -DUNIKIT_HERMES="$cache" \
+cmake -S runtime -B .build/portable -DUNIKIT_HERMES="$cache" -DUNIKIT_NETWORK_LIB="$network" \
   -DUNIKIT_RUSTRA="$bridge" -DUNIKIT_RUSTRA_LIB="$library" -DUNIKIT_RUSTRA_CODECS="$codecs"
 cmake --build .build/portable --target "${targets[@]}" -j"${JOBS:-6}"
