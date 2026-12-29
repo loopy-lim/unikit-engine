@@ -71,14 +71,17 @@
   const wake = globalThis.__unikitScheduleFrame;
   delete globalThis.__unikitScheduleFrame;
   let deadline = Infinity;
+  let animation = false;
   function arm() {
     if (!wake || deadline === null) return;
     let next = Infinity;
     if (frames.size) next = 0;
     else for (const timer of timers.values()) next = Math.min(next, timer.due);
-    if (deadline === next) return;
+    const requested = frames.size > 0;
+    if (deadline === next && animation === requested) return;
     deadline = next;
-    wake(next - nativePerformanceNow());
+    animation = requested;
+    wake(next - nativePerformanceNow(), animation);
   }
   const schedule = (callback, delay, args, repeat) => {
     delay = Math.max(0, Number(delay) || 0);

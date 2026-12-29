@@ -31,6 +31,21 @@ Metal이 매번 같은 drawable을 돌려준다고 가정하지 않는다. 별�
 
 `build --engine bun`은 `bun build --compile --bytecode`로 실행기와 워커를 내장한다. 이는 RN 앱 JS를 기계어로 AOT 컴파일하는 옵션이 아니다. 앱의 Metro JS와 에셋은 `Contents/Resources`에, 호스트 `.node`와 라이브러리는 `Contents/Frameworks`에 둔다. Bun이 없는 PATH로 독립 실행을 검사했다. 로컬 서명 빌드이며 배포 전 Bun을 포함한 재배포 조건을 확인해야 한다.
 
+### 화면 주기와 모바일 연결부
+
+`runtime/portable/frame-pacing.h`는 화면별로 직전 제출의 목표 시각 하나만 기억한다. 다음 목표까지의 차이가 한 주기에 가장 가까울 때만 표시 간격을 지정한다. 첫 프레임, 중복·누락·역행한 시각이나 잘못된 주기에는 별도 대기 조건을 붙이지 않는다. macOS는 크기·배율 변경과 유휴 전환 때 이 기록을 지운다. Metal 버퍼 수는 2개로 유지한다.
+
+- macOS와 iOS용 `metal-presentation.h`는 `CADisplayLink`의 `targetTimestamp - timestamp`를 사용한다. 연속 프레임은 `presentDrawable:afterMinimumDuration:`으로 예약한다. 커밋은 호출자가 맡는다.
+- Android 13(API 33) 이상용 `android-presentation.h`는 `AChoreographer_postVsyncCallback` 안에서 사용한다. 디스플레이 갱신 주기(ns)와 현재 프레임의 `ASurfaceTransaction`을 넘기면, 연속 프레임에 선호 타임라인의 vsync ID를 지정한다. 콜백 데이터는 저장하지 않는다. 표면을 교체하거나 다시 시작할 때는 호출자가 `reset()`한다. 일반 Vulkan 스왑체인에 이 설정이 자동으로 적용되지는 않는다.
+- macOS Hermes 워커는 JS `requestAnimationFrame`이 대기 중일 때만 `USER_INITIATED` 우선순위를 요청한다. 마지막 콜백이 끝나거나 취소되면 기본값으로 복귀한다. 일반 타이머만 예약할 때는 올리지 않는다.
+
+모바일 검사는 ARM64 표시 연결부의 컴파일·링크만 확인한다. Android NDK의 `aarch64-linux-android33-clang++`가 `PATH`에 없으면 `ANDROID_CXX`에 실행 파일 경로를 지정한다. 모바일 창, 렌더 루프 및 실기기 표시는 아직 검증하지 않았다.
+
+```sh
+bash test/mobile/presentation.sh ios
+bash test/mobile/presentation.sh android
+```
+
 ### Hermes 경량 빌드
 
 `build-macos.sh`는 Rust 2024 에디션을 지원하는 Cargo로 [기본 코어](../runtime/portable/core/src/lib.rs)를 빌드한다. Rustra 0.13.0의 JSI 브리지와 코덱 생성기는 SHA-256을 검사한 npm 아카이브에서 가져온다. 외부 Rustra 저장소나 앱 설정은 필요 없다. 기본 코어는 `globalThis.__unikitNative.invokeTyped('runtimeInfo', {})`로 OS·CPU 아키텍처·코어 버전을 반환한다. 기존 JS 계산을 자동 변환하지 않는다.

@@ -1,8 +1,27 @@
 #include "portable/frame-bridge.h"
+#include "portable/frame-pacing.h"
 #include "portable/compositor.h"
 #include <include/core/SkBitmap.h>
 #include <include/core/SkCanvas.h>
 #include <stdexcept>
+
+static void checkFramePacing() {
+  FramePacing pacing;
+  for (int hz : {60, 90, 120, 144}) {
+    double period = 1.0 / hz;
+    pacing.reset();
+    if (pacing.minimumDuration(1, period) || pacing.minimumDuration(1 + period, period) != period)
+      throw std::runtime_error("Expected immediate first frame then display cadence");
+    if (pacing.minimumDuration(1 + 3 * period, period) || pacing.minimumDuration(1 + 3 * period, period) ||
+        pacing.minimumDuration(1, period) || pacing.minimumDuration(2, period))
+      throw std::runtime_error("Discontinuous display target delayed a frame");
+    if (pacing.minimumDuration(2 + period, period) != period || pacing.minimumDuration(3, 0) ||
+        pacing.minimumDuration(3 + period, period) || pacing.minimumDuration(NAN, period) ||
+        pacing.minimumDuration(4, INFINITY))
+      throw std::runtime_error("Invalid display timing reused a previous target");
+  }
+  puts("FRAME_PACING REFRESH SKIP DUPLICATE RESET INVALID OK");
+}
 
 static void checkLayers() {
   Scene scene;
@@ -275,6 +294,7 @@ int main(int argc, char **argv) {
   if (argc != 3) return 2;
   try {
     checkLayers();
+    checkFramePacing();
     checkDirectViewport();
     checkTextRecording();
     checkCompositor();

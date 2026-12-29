@@ -5,17 +5,37 @@ import {runInNewContext} from 'node:vm';
 
 const init = readFileSync(new URL('../runtime/portable/init.js', import.meta.url), 'utf8');
 
-function clock() {
-  let now = 100;
+function clock(now = 100) {
   const alarms = [];
+  const animations = [];
   const api = {
     nativeModuleProxy: {},
     nativePerformanceNow: () => now,
-    __unikitScheduleFrame: delay => alarms.push(Math.max(0, delay)),
+    __unikitScheduleFrame(delay, animation) {
+      alarms.push(Math.max(0, delay));
+      animations.push(animation);
+    },
   };
   runInNewContext(init, api);
-  return {api, alarms, tick(ms) { now += ms; api.__frame(now); }};
+  return {api, alarms, animations, tick(ms) { now += ms; api.__frame(now); }};
 }
+
+test('only pending animation callbacks request frame priority, including nested and cancelled frames', () => {
+  const {api, alarms, animations, tick} = clock(0);
+  api.setTimeout(() => {}, 0);
+  const cancelled = api.requestAnimationFrame(assert.fail);
+  api.cancelAnimationFrame(cancelled);
+  assert.deepEqual(animations, [false, true, false]);
+  api.requestAnimationFrame(() => api.requestAnimationFrame(() => {}));
+  tick(8);
+  assert.equal(animations.at(-1), true);
+  tick(8);
+  assert.equal(animations.at(-1), false);
+  assert.equal(alarms.at(-1), Infinity);
+  api.cancelAnimationFrame(api.requestAnimationFrame(assert.fail));
+  assert.deepEqual(animations.slice(-2), [true, false]);
+  assert.equal(alarms.at(-1), Infinity);
+});
 
 test('a frame preempts the next timer and cancellation restores the remaining deadline', () => {
   const {api, alarms, tick} = clock();

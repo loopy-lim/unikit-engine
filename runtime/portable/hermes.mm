@@ -8,6 +8,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <thread>
+#include <pthread/qos.h>
 #ifdef UNIKIT_RUSTRA
 #include "UnikitJSIBridge.hpp"
 #endif
@@ -44,6 +45,7 @@ struct Worker {
   std::mutex mutex;
   std::condition_variable ready;
   bool signalled = false;
+  bool animation = false;
   Clock::time_point deadline = Clock::time_point::max();
   std::jthread thread;
   bool failed = false;
@@ -74,9 +76,12 @@ struct Worker {
         .withMicrotaskQueue(true).build();
     auto rt = facebook::hermes::makeHermesRuntime(config);
     rt->global().setProperty(*rt, "__unikitScheduleFrame", jsi::Function::createFromHostFunction(*rt,
-        jsi::PropNameID::forAscii(*rt, "__unikitScheduleFrame"), 1,
+        jsi::PropNameID::forAscii(*rt, "__unikitScheduleFrame"), 2,
         [this](auto &, const auto &, const auto *argv, size_t count) {
           double ms = count && argv[0].isNumber() ? argv[0].getNumber() : INFINITY;
+          bool next = count > 1 && argv[1].isBool() && argv[1].getBool();
+          if (next != animation && pthread_set_qos_class_self_np(next ? QOS_CLASS_USER_INITIATED : QOS_CLASS_DEFAULT, 0) == 0)
+            animation = next;
           deadline = Clock::time_point::max();
           if (ms <= 0) bridge.requestFrame();
           else if (std::isfinite(ms)) deadline = Clock::now() + std::chrono::milliseconds(int64_t(std::ceil(std::min(ms, 2147483647.0))));

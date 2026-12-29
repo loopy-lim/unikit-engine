@@ -4,6 +4,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include "host.h"
 #include "compositor.h"
+#include "frame-pacing.h"
 #include <include/gpu/ganesh/GrDirectContext.h>
 
 @interface DesktopView : NSView <NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate> {
@@ -16,6 +17,7 @@
   sk_sp<GrDirectContext> context;
   Compositor compositor;
   CADisplayLink *link;
+  FramePacing pacing;
   int result;
   bool benchmark;
   double lastRender;

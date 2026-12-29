@@ -1,4 +1,5 @@
 #include "mac.h"
+#include "metal-presentation.h"
 #include <include/core/SkColorSpace.h>
 #include <include/core/SkCanvas.h>
 #include <include/core/SkBitmap.h>
@@ -174,6 +175,7 @@ std::string storagePath() {
     CGSize pixels = CGSizeMake(round(size.width * scale), round(size.height * scale));
     if (pixels.width < 1 || pixels.height < 1) return;
     if (!CGSizeEqualToSize(pixels, viewportPixels) || metal.contentsScale != scale) {
+      pacing.reset();
       viewportPixels = pixels;
       drawableBounds = SkIRect::MakeEmpty();
       metal.contentsScale = scale;
@@ -189,6 +191,7 @@ std::string storagePath() {
               dispatch_async(dispatch_get_main_queue(), ^{ display.paused = NO; });
             })) {
           link.paused = YES;
+          pacing.reset();
           if (lastRender) {
             [self releaseIdleResources];
             lastRender = 0;
@@ -251,7 +254,7 @@ std::string storagePath() {
         else if (self->benchmark) ++self->completed;
       });
     }];
-    [buffer presentDrawable:drawable];
+    presentMetalFrame(pacing, sender, buffer, drawable);
     [buffer commit];
     host->scene.dirty = false;
   } catch (const std::exception &e) { [self fail:e.what()]; }
