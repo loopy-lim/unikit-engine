@@ -259,7 +259,9 @@ struct Mount {
   }
 #endif
 
+#ifndef UNIKIT_PORTABLE
   std::vector<std::weak_ptr<const EventEmitter>> observed;
+#endif
   void apply(const MountingTransaction &transaction, void *frameContext = nullptr) {
     std::vector<fb_mutation> items;
     std::vector<size_t> imageUpdates;
@@ -273,6 +275,7 @@ struct Mount {
     };
     if (transaction.getMutations().size() > UINT32_MAX)
       throw std::length_error("Too many mutations");
+    items.reserve(transaction.getMutations().size());
     for (const auto &change : transaction.getMutations()) {
       using M = ShadowViewMutation;
       const auto &view = change.type == M::Remove || change.type == M::Delete ? change.oldChildShadowView
@@ -340,8 +343,10 @@ struct Mount {
       else
         throw std::runtime_error(view.componentName);
       if (change.type == M::Create || change.type == M::Update) {
+#ifndef UNIKIT_PORTABLE
         if (change.type == M::Create)
           observed.emplace_back(view.eventEmitter);
+#endif
         emitters[view.tag] = view.eventEmitter;
         auto &l = view.layoutMetrics;
         item.layout = {l.frame.origin.x, l.frame.origin.y, l.frame.size.width, l.frame.size.height,
@@ -775,12 +780,16 @@ MountSink makeMount(void *ctx, uint64_t epoch) {
           emitter->onTouchCancel(event);
         return true;
       },
+#ifdef UNIKIT_PORTABLE
+      {}
+#else
       [mount]() -> size_t {
         if (!mount->generations.empty() || !mount->emitters.empty())
           throw std::runtime_error("Mount not drained");
         return std::count_if(mount->observed.begin(), mount->observed.end(),
                              [](auto &ref) { return !ref.expired(); });
       }
+#endif
 #if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
       ,
       [mount](const fb_scroll &s) -> std::optional<ScrollEvent> {

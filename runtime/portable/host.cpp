@@ -32,6 +32,13 @@ using namespace facebook::react;
 namespace jsi = facebook::jsi;
 #include "desktop-storage.h"
 namespace {
+struct RequestedComponent {
+  ComponentDescriptorProviderRegistry &registry;
+  std::string_view name;
+  void add(const ComponentDescriptorProvider &provider) const {
+    if (name == provider.name) registry.add(provider);
+  }
+};
 struct Queue final : CallInvoker {
   jsi::Runtime &rt;
   std::mutex mutex;
@@ -117,18 +124,21 @@ struct Host::Runtime {
     owner->owner = dispatcher;
     providers.add(concreteComponentDescriptorProvider<RootComponentDescriptor>());
     providers.add(concreteComponentDescriptorProvider<ViewComponentDescriptor>());
-    providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopProvider>>());
-    providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSafeView>>());
-    providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopImage>>());
-    providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopScreen>>());
-    providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopScreenContainer>>());
-    providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopNavigation>>());
-    providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopRefresh>>());
-    providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSpinner>>());
-    addDesktopSvg(providers);
-    providers.add(concreteComponentDescriptorProvider<TextInputComponentDescriptor>());
-    providers.add(concreteComponentDescriptorProvider<ScrollViewComponentDescriptor>());
-    providers.add(concreteComponentDescriptorProvider<ScrollContentViewComponentDescriptor>());
+    providers.setComponentDescriptorProviderRequest([this](ComponentName name) {
+      RequestedComponent requested{providers, name};
+      requested.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopProvider>>());
+      requested.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSafeView>>());
+      requested.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopImage>>());
+      requested.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopScreen>>());
+      requested.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopScreenContainer>>());
+      requested.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopNavigation>>());
+      requested.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopRefresh>>());
+      requested.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSpinner>>());
+      addDesktopSvg(requested);
+      requested.add(concreteComponentDescriptorProvider<TextInputComponentDescriptor>());
+      requested.add(concreteComponentDescriptorProvider<ScrollViewComponentDescriptor>());
+      requested.add(concreteComponentDescriptorProvider<ScrollContentViewComponentDescriptor>());
+    });
     providers.add(concreteComponentDescriptorProvider<ParagraphComponentDescriptor>());
     providers.add(concreteComponentDescriptorProvider<TextComponentDescriptor>());
     providers.add(concreteComponentDescriptorProvider<RawTextComponentDescriptor>());

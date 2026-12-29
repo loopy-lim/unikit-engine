@@ -1,9 +1,46 @@
+#include "mount.h"
 #include "portable/frame-bridge.h"
 #include "portable/frame-pacing.h"
 #include "portable/compositor.h"
 #include <include/core/SkBitmap.h>
 #include <include/core/SkCanvas.h>
+#include <memory_resource>
+#include <react/renderer/components/view/ViewShadowNode.h>
 #include <stdexcept>
+
+static void checkEmitterLifetime() {
+  using namespace facebook::react;
+  struct EmitterStorage final : std::pmr::memory_resource {
+    int live = 0;
+    void *do_allocate(size_t bytes, size_t alignment) override {
+      ++live;
+      return std::pmr::new_delete_resource()->allocate(bytes, alignment);
+    }
+    void do_deallocate(void *p, size_t bytes, size_t alignment) override {
+      --live;
+      std::pmr::new_delete_resource()->deallocate(p, bytes, alignment);
+    }
+    bool do_is_equal(const memory_resource &other) const noexcept override { return this == &other; }
+  } storage;
+  Scene scene;
+  auto mount = makeMount(&scene, 1);
+  ShadowView view;
+  view.componentName = ViewShadowNode::Name();
+  view.componentHandle = ViewShadowNode::Handle();
+  view.props = std::make_shared<ViewProps>();
+  view.surfaceId = 1;
+  view.tag = 2;
+  for (int i = 0; i < 100; ++i) {
+    view.eventEmitter = std::allocate_shared<ViewEventEmitter>(
+        std::pmr::polymorphic_allocator<ViewEventEmitter>(&storage), nullptr, EventDispatcher::Weak{});
+    mount.apply({1, 2 * i + 1, {ShadowViewMutation::CreateMutation(view)}, {}});
+    if (!storage.live || !scene.nodes.contains(view.tag)) throw std::runtime_error("Missing mounted emitter");
+    mount.apply({1, 2 * i + 2, {ShadowViewMutation::DeleteMutation(view)}, {}});
+    view.eventEmitter.reset();
+    if (storage.live || scene.nodes.contains(view.tag)) throw std::runtime_error("Deleted emitter storage retained");
+  }
+  puts("EMITTER_STORAGE DELETE REUSE OK");
+}
 
 static void checkFramePacing() {
   FramePacing pacing;
@@ -295,19 +332,24 @@ int main(int argc, char **argv) {
   try {
     checkLayers();
     checkFramePacing();
+    checkEmitterLifetime();
     checkDirectViewport();
     checkTextRecording();
     checkCompositor();
     checkGestures();
     Host host(argv[1], argv[2], "Nested", 400, 240, 2);
-    auto check = [&](int width, SkColor expected, const char *label) {
+    auto check = [&](int width, int count) {
+      const bool odd = count % 2 != 0;
+      const auto label = std::to_string(width) + ": " + std::to_string(count);
       host.tick();
       SkBitmap pixels;
       pixels.allocN32Pixels(width, 240);
       SkCanvas canvas(pixels);
       host.scene.paint(canvas);
-      if (pixels.getColor(width - 30, 50) != expected || pixels.getColor(5, 5) != SK_ColorWHITE)
+      if (pixels.getColor(width - 30, 50) != (odd ? 0xff007f61 : 0xff23486b) || pixels.getColor(5, 5) != SK_ColorWHITE)
         throw std::runtime_error("Unexpected button pixels");
+      if (pixels.getColor(10, 10) != (odd ? SK_ColorBLACK : SK_ColorWHITE))
+        throw std::runtime_error("Late SVG mount or removal failed");
       int ink = 0;
       for (int y = 20; y < 100; ++y)
         for (int x = 25; x < 180; ++x) ink += pixels.getColor(x, y) == SK_ColorWHITE;
@@ -316,7 +358,7 @@ int main(int argc, char **argv) {
         if (node.text == label) return;
       throw std::runtime_error(label);
     };
-    check(400, 0xff23486b, "400: 0");
+    check(400, 0);
     auto has = [&](std::string_view label) {
       for (auto &[tag, node] : host.scene.nodes) if (node.text == label) return true;
       return false;
@@ -337,13 +379,13 @@ int main(int argc, char **argv) {
     host.edit(input, 4, "", 6, 6);
     if (!has("Submitted BUS 🚆")) throw std::runtime_error("Submission failed");
     host.resize(640, 240, 2);
-    check(640, 0xff23486b, "640: 0");
+    check(640, 0);
     host.pointer(600, 50, true);
     host.pointer(600, 50, false);
-    check(640, 0xff007f61, "640: 1");
+    check(640, 1);
     host.pointer(50, 50, true);
     host.pointer(50, 50, false);
-    check(640, 0xff23486b, "640: 2");
+    check(640, 2);
     FrameBridge bridge;
     auto window = bridge.window();
     bool tick = false;
@@ -419,7 +461,7 @@ int main(int argc, char **argv) {
     if (!scrolled) throw std::runtime_error("Missing scroll event");
     host.pointer(60, 160, true);
     host.pointer(60, 160, false);
-    check(640, 0xff007f61, "640: 3");
+    check(640, 3);
     if (!has("No image")) throw std::runtime_error("Missing image error event");
     for (auto &[tag, node] : host.scene.nodes) if (node.image) throw std::runtime_error("Stale image after error");
     bridge.pump(host);
