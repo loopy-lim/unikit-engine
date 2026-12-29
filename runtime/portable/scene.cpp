@@ -10,6 +10,7 @@
 #include <include/core/SkColorFilter.h>
 #include <include/core/SkFontMgr.h>
 #include <include/core/SkPaint.h>
+#include <include/core/SkPictureRecorder.h>
 #include <include/core/SkRRect.h>
 #include "fonts.h"
 #include <modules/skparagraph/include/ParagraphBuilder.h>
@@ -62,6 +63,22 @@ std::unique_ptr<Paragraph> paragraph(std::string_view text, const fb_style &styl
   result->layout(std::isfinite(width) ? width : 1e6f);
   return result;
 }
+
+sk_sp<SkPicture> recordText(const fb_mutation &p, std::unique_ptr<Paragraph> text) {
+  float x = p.style.content_x, y = p.style.content_y;
+  if (p.kind == 6 && !(p.input_flags & 1)) y += std::max(0.f, (p.content_height - text->getHeight()) / 2);
+  auto bounds = SkRect::MakeWH(p.layout.width, p.layout.height);
+  text->extendedVisit([&](int, const Paragraph::ExtendedVisitorInfo *run) {
+    if (!run) return;
+    for (int i = 0; i < run->count; ++i) {
+      auto pos = run->positions[i] + run->origin;
+      bounds.join(run->bounds[i].makeOffset(x + pos.x(), y + pos.y()));
+    }
+  });
+  SkPictureRecorder recorder;
+  text->paint(recorder.beginRecording(bounds.makeOutset(2, 2)), x, y);
+  return recorder.finishRecordingAsPicture();
+}
 }
 
 SkMatrix Scene::transform(const fb_mutation &p) {
@@ -110,8 +127,8 @@ void Scene::Node::layoutInput() {
   }
   style.bold_end = props.input_bold;
   if (!style.text_rgba) style.text_rgba = 0x000000ff;
-  paragraph = display.empty() ? nullptr : ::paragraph(display, style, {}, props.input_flags & 1 ? 0 : 1,
-                                                      false, style.content_width);
+  paragraph = display.empty() ? nullptr : recordText(props, ::paragraph(display, style, {},
+      props.input_flags & 1 ? 0 : 1, false, style.content_width));
 }
 
 void portableFocus(void *ctx, int32_t tag, bool active) {
@@ -177,7 +194,7 @@ void Scene::apply(const fb_batch &batch) {
         node.text = stringAt(p.text_offset, p.text_len);
         std::vector<fb_text_run> runs(p.run_count);
         if (p.run_count) std::memcpy(runs.data(), batch.payload + p.run_offset, p.run_count * sizeof(fb_text_run));
-        node.paragraph = paragraph(node.text, p.style, runs, p.max_lines, p.tail_ellipsis, p.style.content_width);
+        node.paragraph = recordText(p, paragraph(node.text, p.style, runs, p.max_lines, p.tail_ellipsis, p.style.content_width));
       }
       break;
     }
@@ -262,12 +279,8 @@ void Scene::paint(SkCanvas &canvas, const Compositor *compositor) const {
                              SkSamplingOptions(SkFilterMode::kLinear), &paint);
       }
       if (node.paragraph && tag != activeInput) {
-        float y = p.style.content_y;
-        if (p.kind == 6) {
-          canvas.clipRRect(rect, true);
-          if (!(p.input_flags & 1)) y += std::max(0.f, (p.content_height - node.paragraph->getHeight()) / 2);
-        }
-        node.paragraph->paint(&canvas, p.style.content_x, y);
+        if (p.kind == 6) canvas.clipRRect(rect, true);
+        canvas.drawPicture(node.paragraph);
       }
     }
     if (p.kind == 5) canvas.translate(p.horizontal ? -node.offset : 0, p.horizontal ? 0 : -node.offset);

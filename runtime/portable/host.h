@@ -2,6 +2,7 @@
 #include "fabric_bridge.h"
 #include "layers.h"
 #include <include/core/SkImage.h>
+#include <include/core/SkPicture.h>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -16,7 +17,6 @@ class SkMatrix;
 class Compositor;
 namespace facebook::jsi { class Runtime; }
 namespace facebook::react { class CallInvoker; }
-namespace skia::textlayout { class Paragraph; }
 struct RemoteImage {
   struct Transfer;
   std::shared_ptr<Transfer> transfer;
@@ -35,7 +35,7 @@ struct Scene {
     std::shared_ptr<RemoteImage> remote;
     std::shared_ptr<SvgNode> svg;
     void layoutInput();
-    std::shared_ptr<skia::textlayout::Paragraph> paragraph;
+    sk_sp<SkPicture> paragraph;
     std::vector<int> children;
     int parent = 0;
     float offset = 0;

@@ -2,20 +2,10 @@
 #include "host.h"
 #include <include/core/SkCanvas.h>
 #include <include/core/SkPaint.h>
-#include <modules/skparagraph/include/Paragraph.h>
 
 namespace {
 SkRect textInk(const Scene::Node &node) {
-  SkRect ink = SkRect::MakeEmpty();
-  if (!node.paragraph || node.props.kind == 6) return ink;
-  node.paragraph->extendedVisit([&](int, const skia::textlayout::Paragraph::ExtendedVisitorInfo *run) {
-    if (!run) return;
-    for (int i = 0; i < run->count; ++i) {
-      auto pos = run->positions[i];
-      ink.join(run->bounds[i].makeOffset(pos.x() + run->origin.x(), pos.y() + run->origin.y()));
-    }
-  });
-  return ink.makeOffset(node.props.style.content_x, node.props.style.content_y);
+  return node.paragraph && node.props.kind != 6 ? node.paragraph->cullRect() : SkRect::MakeEmpty();
 }
 
 SkIRect deviceBounds(SkRect rect, const SkMatrix &matrix, SkIRect clip) {
@@ -54,11 +44,10 @@ SkIRect Compositor::directViewport(const Scene &scene, SkISize pixels, float sca
   };
   visit(visit, 1, SkMatrix::Scale(scale, scale));
   auto inset = [](int size, int margin) {
-    if (margin >= size / 4) return size / 4;
-    if (margin >= size / 8) return size / 8;
-    return 0;
+    constexpr int step = 16;
+    return std::clamp(margin - 4, 0, size * 3 / 8) / step * step;
   };
-  if (ink.isEmpty()) return full.makeInset(full.width() / 4, full.height() / 4);
+  if (ink.isEmpty()) return full.makeInset(full.width() * 3 / 8, full.height() * 3 / 8);
   return full.makeInset(inset(full.width(), std::min(ink.left(), full.right() - ink.right())),
                         inset(full.height(), std::min(ink.top(), full.bottom() - ink.bottom())));
 }
@@ -83,7 +72,6 @@ SkIRect Compositor::preroll(const Scene &scene, int tag, SkMatrix matrix, SkIRec
     record.version = node.paintVersion;
     record.generation = p.generation;
     record.editing = editing;
-    record.ink = textInk(node);
   }
   SkIRect bounds = SkIRect::MakeEmpty();
   if (p.kind == 13) {
@@ -93,7 +81,7 @@ SkIRect Compositor::preroll(const Scene &scene, int tag, SkMatrix matrix, SkIRec
     auto local = SkRect::MakeWH(p.layout.width, p.layout.height);
     if (p.style.clip || p.kind == 5 || p.kind == 12 || node.image || (p.kind == 6 && !editing))
       clip = deviceBounds(local, matrix, clip);
-    if (!editing) local.join(record.ink);
+    if (!editing) local.join(textInk(node));
     bounds = deviceBounds(local, matrix, clip);
     if (p.kind == 5) matrix.preTranslate(p.horizontal ? -node.offset : 0, p.horizontal ? 0 : -node.offset);
   }

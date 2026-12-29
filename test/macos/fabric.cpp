@@ -96,6 +96,47 @@ static void checkDirectViewport() {
   puts("DIRECT_VIEWPORT CENTER ODD SCALE TRANSLATE HIDE BACKGROUND SCROLL PIXEL_PARITY OK");
 }
 
+static void checkTextRecording() {
+  Scene scene;
+  std::string label = "서울역 ABC";
+  fb_mutation text{.op = 1, .kind = 2, .tag = 2, .text_len = uint32_t(label.size()), .generation = 1,
+                   .layout = {100, 80, 100, 30, 2},
+                   .style = {.text_rgba = 0xff0000ff, .font_size = 16, .content_x = 3, .content_width = 96},
+                   .affine = {1, 0, 0, 1}, .opacity = 1};
+  fb_batch batch{.abi_version = 19, .surface = 1, .items = &text, .count = 1,
+                 .payload = reinterpret_cast<const uint8_t *>(label.data()), .byte_len = text.text_len};
+  scene.apply(batch);
+  scene.nodes.at(1).children = {2};
+  Scene copy;
+  copy.nodes = scene.nodes;
+  auto picture = copy.nodes.at(2).paragraph.get();
+  if (!picture || picture != scene.nodes.at(2).paragraph.get()) throw std::runtime_error("Unshared text recording");
+  text.op = 16;
+  text.style.text_rgba = 0x0000ffff;
+  scene.apply(batch);
+  auto check = [](Scene &s, bool red) {
+    auto bounds = Compositor::directViewport(s, SkISize::Make(600, 400), 2);
+    if (bounds.height() > 140) throw std::runtime_error("Text viewport retained wide margins");
+    SkBitmap pixels;
+    pixels.allocN32Pixels(600, 400);
+    SkCanvas canvas(pixels);
+    canvas.scale(2, 2);
+    s.paint(canvas);
+    int ink = 0;
+    for (int y = 0; y < 400; ++y) for (int x = 0; x < 600; ++x) {
+      auto color = pixels.getColor(x, y);
+      if (color == SK_ColorWHITE) continue;
+      if (!bounds.contains(x, y) || (SkColorGetR(color) > SkColorGetB(color)) != red)
+        throw std::runtime_error("Incorrect recording color or bounds");
+      ++ink;
+    }
+    if (ink < 100) throw std::runtime_error("Missing text pixels");
+  };
+  check(copy, true);
+  check(scene, false);
+  puts("TEXT_RECORDING SHARE UPDATE COLOR INK_BOUNDS OK");
+}
+
 static void checkCompositor() {
   Scene scene;
   auto add = [&](int tag, int parent, float x, float y, float width, float height, uint32_t color) -> Scene::Node & {
@@ -235,6 +276,7 @@ int main(int argc, char **argv) {
   try {
     checkLayers();
     checkDirectViewport();
+    checkTextRecording();
     checkCompositor();
     checkGestures();
     Host host(argv[1], argv[2], "Nested", 400, 240, 2);

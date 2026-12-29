@@ -30,6 +30,7 @@
 }
 - (id<MTLCommandQueue>)renderQueue;
 - (BOOL)canSuspend;
+- (void)releaseIdleResources;
 - (size_t)glyphCacheBytes;
 - (SkIRect)drawableBoundsForSize:(SkISize)size;
 - (void)start;

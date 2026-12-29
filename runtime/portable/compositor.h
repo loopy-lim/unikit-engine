@@ -10,7 +10,6 @@ class Compositor {
   struct Record {
     uint64_t frame = 0, version = 0, generation = 0;
     SkIRect bounds = SkIRect::MakeEmpty();
-    SkRect ink = SkRect::MakeEmpty();
     bool editing = false;
   };
   std::unordered_map<int, Record> records;

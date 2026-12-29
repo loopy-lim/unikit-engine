@@ -103,6 +103,11 @@ std::string storagePath() {
 - (size_t)glyphCacheBytes { return 1u << 20; }
 - (SkIRect)drawableBoundsForSize:(SkISize)size { return SkIRect::MakeSize(size); }
 - (BOOL)canSuspend { return !benchmark && !composing && !host->moving(); }
+- (void)releaseIdleResources {
+  compositor = Compositor{};
+  host->scene.layers = LayerCache{};
+  context->freeGpuResources();
+}
 - (void)start {
   for (NSNotificationName name in @[NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification,
       NSApplicationDidHideNotification, NSApplicationDidUnhideNotification])
@@ -185,9 +190,7 @@ std::string storagePath() {
             })) {
           link.paused = YES;
           if (lastRender) {
-            compositor = Compositor{};
-            host->scene.layers = LayerCache{};
-            context->freeGpuResources();
+            [self releaseIdleResources];
             lastRender = 0;
           }
         }

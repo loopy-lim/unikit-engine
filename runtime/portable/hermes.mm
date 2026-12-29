@@ -19,6 +19,10 @@
   metal.contentsGravity = kCAGravityCenter;
   metal.backgroundColor = NSColor.whiteColor.CGColor;
 }
+- (void)releaseIdleResources {
+  [super releaseIdleResources];
+  metal.drawableSize = CGSizeMake(1, 1);
+}
 - (SkIRect)drawableBoundsForSize:(SkISize)size {
   return Compositor::directViewport(host->scene, size, metal.contentsScale);
 }
