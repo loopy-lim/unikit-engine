@@ -39,6 +39,11 @@ test('Rustra metadata is inert until explicitly selected; generated crate retain
   assert.notEqual(active.pluginKey, fixture(t).plan(name).pluginKey);
   assert.ok(!existsSync(active.pluginDir));
   generateRustraCrate({...active, pluginDir: join(root, 'build')});
+  const manifest = readFileSync(join(root, 'build/crate/Cargo.toml'), 'utf8');
+  const core = readFileSync(new URL('../runtime/portable/core/Cargo.toml', import.meta.url), 'utf8');
+  const bridge = /^unikit-bridge = "=([\d.]+)"$/m;
+  assert.match(core, bridge);
+  assert.equal(manifest.match(bridge)?.[1], core.match(bridge)[1]);
   const source = readFileSync(join(root, 'build/crate/src/lib.rs'), 'utf8');
   assert.match(source, /engine::engine_package_with/);
   assert.match(source, /plugin0::register_commands/);

@@ -738,6 +738,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "inventory"
+version = "0.3.29"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "788ca6fc4011e5807409aa60950a718845b4e834e6d6aa65163a23a576bc6a41"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "ipnet"
 version = "2.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1827,11 +1836,12 @@ dependencies = [
 
 [[package]]
 name = "unikit-bridge"
-version = "0.13.0"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b31a81246027213aba66ba75a63f56154b42adafdddc13c3028764523b2acbbc"
+checksum = "c11ee4cac480f797a82cec7ecf83a4a050ceb98df6ce57a1361c19e6eb4274d7"
 dependencies = [
  "hex",
+ "inventory",
  "postcard",
  "schemars",
  "serde",
@@ -1842,9 +1852,9 @@ dependencies = [
 
 [[package]]
 name = "unikit-bridge-macros"
-version = "0.13.0"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0bb174348beac54e27fb4c66ba7574552d78a59c7f4d6e90c9b02b146ba0021"
+checksum = "d66ac3db8627cacdd40d2dda52fc4ecbe6a16b48621cc1d141524e16a51b8251"
 dependencies = [
  "proc-macro2",
  "quote",

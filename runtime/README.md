@@ -2,7 +2,7 @@
 
 이 문서는 Linux `--engine legacy`의 빌드와 동작을 설명한다. Linux x64의 소스 체크아웃 기본값은 [Clay](../docs/clay.md)다. [RN + Rust 실행 경로](../docs/rust.md)는 `runtime/rust/`의 별도 Cargo 워크스페이스와 RN JS 렌더러를 사용한다. Linux·macOS·Windows 창과 iOS·Android 앱 호스트에서 같은 장면·레이아웃·입력·합성 코드를 사용한다. 아래 C++ Fabric·Yoga·Bun 빌드는 이 경로에 필요하지 않다.
 
-저장소 루트에서 `bun run bootstrap`을 실행한 뒤 `bun run runtime:build`로 호스트를 만든다. 런타임은 이 디렉터리의 Cargo 프로젝트와 CMake 프로젝트로 구성되며, `unikit-bridge`와 매크로는 crates.io 0.13.0을 `Cargo.lock`으로 고정한다. 다른 저장소의 소스 디렉터리나 미리 만들어 둔 `libfabric_bridge.a`, `rn-host`는 빌드 입력이 아니다.
+저장소 루트에서 `bun run bootstrap`을 실행한 뒤 `bun run runtime:build`로 호스트를 만든다. 런타임은 이 디렉터리의 Cargo 프로젝트와 CMake 프로젝트로 구성되며, `unikit-bridge`와 매크로는 crates.io 0.13.1을 `Cargo.lock`으로 고정한다. 다른 저장소의 소스 디렉터리나 미리 만들어 둔 `libfabric_bridge.a`, `rn-host`는 빌드 입력이 아니다.
 
 ## 빌드 조건
 

@@ -84,7 +84,7 @@ name = "unikit_engine_core"
 crate-type = ["rlib", "staticlib"]
 [dependencies]
 engine = { package = "unikit-engine-core", path = ${JSON.stringify(core)}, features = ["external-entry"] }
-unikit-bridge = "=0.13.0"
+unikit-bridge = "=0.13.1"
 ${plugins.map(({dir, cargo}, i) => `plugin${i} = { package = "${cargo}", path = ${JSON.stringify(dir)} }`).join('\n')}
 `);
   write('src/lib.rs', `pub fn engine_package() -> unikit_bridge::Package {

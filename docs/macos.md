@@ -59,7 +59,7 @@ bash test/mobile/presentation.sh android
 
 ### Hermes 경량 빌드
 
-`build-macos.sh`는 Rust 2024 에디션을 지원하는 Cargo로 [기본 코어](../runtime/portable/core/src/lib.rs)를 빌드한다. Rustra 0.13.0의 JSI 브리지와 코덱 생성기는 SHA-256을 검사한 npm 아카이브에서 가져온다. 외부 Rustra 저장소나 앱 설정은 필요 없다. 기본 코어는 `globalThis.__unikitNative.invokeTyped('runtimeInfo', {})`로 OS·CPU 아키텍처·코어 버전을 반환한다. 기존 JS 계산을 자동 변환하지 않는다.
+`build-macos.sh`는 Rust 2024 에디션을 지원하는 Cargo로 [기본 코어](../runtime/portable/core/src/lib.rs)를 빌드한다. `unikit-bridge 0.13.1`에 연결할 JSI 브리지와 코덱 생성기는 `@unikit-bridge/rustra@0.17.0` npm 아카이브의 SHA-256을 검증한 뒤 사용한다. 외부 Rustra 저장소나 앱 설정은 필요 없다. 기본 코어는 `globalThis.__unikitNative.invokeTyped('runtimeInfo', {})`로 OS·CPU 아키텍처·코어 버전을 반환한다. 기존 JS 계산을 자동 변환하지 않는다.
 
 ```sh
 bash runtime/portable/setup-hermes.sh

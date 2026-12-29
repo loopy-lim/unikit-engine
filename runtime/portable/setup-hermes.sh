@@ -35,20 +35,9 @@ MACOSX_DEPLOYMENT_TARGET=26.0 cargo build --manifest-path runtime/portable/core/
 network=$core/release/libunikit_engine_network.a
 if [[ $# == 0 ]]; then
   codecs=$PWD/.build/rustra
-  mkdir -p "$codecs"
-  pkg=$codecs/unikit-bridge-rustra-0.13.0.tgz
-  hash=fdad5d4be558655e519eea1feaaf6f80d618887c3cebd94fac8fe45e4f65c01f
-  if [[ ! -f $pkg ]]; then
-    curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 \
-      https://registry.npmjs.org/@unikit-bridge/rustra/-/rustra-0.13.0.tgz -o "$work/bridge.tgz"
-    echo "$hash  $work/bridge.tgz" | shasum -a 256 -c -
-    mv "$work/bridge.tgz" "$pkg"
-  fi
-  echo "$hash  $pkg" | shasum -a 256 -c -
-  tar -xzf "$pkg" -C "$codecs" package/native package/dist package/package.json package/LICENSE
+  bash runtime/portable/setup-rustra.sh "$codecs"
   bridge=$codecs/package/native/cpp
   library=$core/release/libunikit_engine_core.a
-  node runtime/portable/core/codecs.mjs "$codecs" "$codecs/package"
 fi
 lib=$cache/libhermesvm.dylib
 lipo -thin "$(uname -m)" "$cache/destroot/Library/Frameworks/macosx/hermesvm.framework/hermesvm" -output "$work/libhermesvm.dylib"

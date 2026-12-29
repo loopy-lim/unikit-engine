@@ -40,4 +40,4 @@ softbuffer = "0.4.8"
 winit = "0.30.13"
 unicode-segmentation = "=1.14.0"
 arboard = { version = "=3.7.0", optional = true, default-features = false, features = ["wayland-data-control"] }
-unikit-bridge = "=0.13.0"
+unikit-bridge = "=0.13.1"
