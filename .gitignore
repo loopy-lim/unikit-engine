@@ -1,5 +1,9 @@
 /.build/
 /runtime/target/
+/runtime/rust/target/
+/runtime/portable/core/target/
+/runtime/rust/android/target/
+/runtime/rust/ios/target/
 node_modules/
 __pycache__/
 .DS_Store

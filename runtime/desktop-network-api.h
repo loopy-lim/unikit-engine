@@ -54,6 +54,10 @@ typedef struct {
 fb_http_client *fb_http_open(void);
 void fb_http_close(fb_http_client *);
 int32_t fb_http_start(fb_http_client *, const fb_http_request *);
+#ifdef UNIKIT_HERMES_NETWORK
+int32_t fb_http_start_with_credentials(fb_http_client *, const fb_http_request *, uint32_t);
+int32_t fb_http_clear_cookies(fb_http_client *);
+#endif
 void fb_http_abort(fb_http_client *, uint32_t id);
 int32_t fb_http_ready(void);
 int32_t fb_ws_start(fb_http_client *, uint32_t id, const fb_ws_request *);

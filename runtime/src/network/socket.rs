@@ -48,12 +48,12 @@ pub(super) fn initialize() {
 }
 
 #[repr(C)]
-struct SocketRequest {
-    url: Bytes,
-    protocols: *const Bytes,
-    protocol_count: usize,
-    headers: *const Header,
-    count: usize,
+pub(super) struct SocketRequest {
+    pub(super) url: Bytes,
+    pub(super) protocols: *const Bytes,
+    pub(super) protocol_count: usize,
+    pub(super) headers: *const Header,
+    pub(super) count: usize,
 }
 
 const _: () =
@@ -68,7 +68,7 @@ impl SocketRequest {
         let url = permitted(raw, PORT.get().copied().flatten(), "wss", "ws")?;
         let mut request = url.as_str().into_client_request().ok()?;
         if self.count != 0 {
-            let fields = unsafe { request_headers(self.headers, self.count)? };
+            let fields = unsafe { request_headers(self.headers, self.count, false)? };
             if fields
                 .keys()
                 .any(|name| name.as_str().starts_with("sec-websocket-"))
@@ -211,7 +211,7 @@ async fn run(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn fb_ws_start(
+pub(super) unsafe extern "C" fn fb_ws_start(
     transport: *mut Transport,
     id: u32,
     input: *const SocketRequest,
@@ -255,7 +255,7 @@ unsafe extern "C" fn fb_ws_start(
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn fb_ws_write(
+pub(super) unsafe extern "C" fn fb_ws_write(
     transport: *mut Transport,
     id: u32,
     kind: u32,

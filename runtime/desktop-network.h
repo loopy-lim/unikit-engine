@@ -1,5 +1,11 @@
 #pragma once
 #include "desktop-network-api.h"
+#ifdef UNIKIT_HERMES_NETWORK
+#include "portable/blob.h"
+#include "portable/multipart.h"
+#include <strings.h>
+#include <optional>
+#endif
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -124,16 +130,27 @@ protected:
 };
 
 class DesktopNetwork final : public DesktopTransport {
-  enum class State { Rejected, Started };
-  std::map<uint32_t, State> pending;
+  struct Pending {
+    bool started = false;
+#ifdef UNIKIT_HERMES_NETWORK
+    std::optional<std::string> blobType;
+#endif
+  };
+  std::map<uint32_t, Pending> pending;
+  std::string assetRoot;
   uint32_t next = 0;
 
   bool start(jsi::Runtime &rt, uint32_t id, const jsi::Object &query) {
     auto method = string(rt, query.getProperty(rt, "method"), 8);
     auto url = string(rt, query.getProperty(rt, "url"), 8192);
     auto type = string(rt, query.getProperty(rt, "responseType"), 8);
-    if (type != "text" && type != "base64")
-      return false;
+#ifdef UNIKIT_HERMES_NETWORK
+    const bool blob = type == "blob";
+    const bool credentials = query.getProperty(rt, "withCredentials").asBool();
+#else
+    constexpr bool blob = false;
+#endif
+    if (type != "text" && type != "base64" && !blob) return false;
     bool incremental = query.getProperty(rt, "incrementalUpdates").asBool();
     auto timeout = query.getProperty(rt, "timeout").asNumber();
     if (!(timeout >= 0 && timeout <= 60000))
@@ -142,31 +159,59 @@ class DesktopNetwork final : public DesktopTransport {
     if (data.isArray(rt) || data.isFunction(rt))
       return false;
     auto names = data.getPropertyNames(rt);
-    const char *field = nullptr;
+    std::string field;
     if (names.size(rt) > 2)
       return false;
     for (size_t i = 0; i < names.size(rt); ++i) {
       auto key = string(rt, names.getValueAtIndex(rt, i), 32);
       if (key == "trackingName")
         continue;
-      if (field || (key != "string" && key != "base64"))
-        return false;
-      field = key == "base64" ? "base64" : "string";
+      if (!field.empty() || key.empty()) return false;
+      field = std::move(key);
     }
-    if (bool(field) != (method == "POST" || method == "PUT" || method == "PATCH"))
-      return false;
-    const bool encoded = field && std::string_view(field) == "base64";
+    const bool write = method == "POST" || method == "PUT" || method == "PATCH";
+    if (!field.empty() && !write) return false;
+    const bool encoded = field == "base64";
     constexpr size_t limit = 1024 * 1024;
-    auto body = field ? string(rt, data.getProperty(rt, field), encoded ? (limit + 2) / 3 * 4 : limit) : std::string();
+    std::string body;
     Headers headers(rt, query.getPropertyAsObject(rt, "headers"));
     auto &fields = headers.fields;
+    if (encoded || field == "string") {
+      body = string(rt, data.getProperty(rt, field.c_str()), encoded ? (limit + 2) / 3 * 4 : limit);
+    }
+#ifdef UNIKIT_HERMES_NETWORK
+    std::string mime;
+    if (field == "formData") {
+      std::tie(body, mime) = encodeMultipart(rt, data.getPropertyAsObject(rt, "formData").asArray(rt), assetRoot);
+    } else if (field == "blob") {
+      auto value = data.getPropertyAsObject(rt, "blob");
+      body = blobBytes(rt, value);
+      auto contentType = value.getProperty(rt, "type");
+      if (contentType.isString()) mime = string(rt, contentType, 256);
+    } else if (!field.empty() && !encoded && field != "string") return false;
+    if (!mime.empty()) {
+      static const std::string name = "content-type";
+      auto it = std::find_if(headers.storage.begin(), headers.storage.end(), [](const auto &entry) {
+        return entry.first.size() == name.size() && !strcasecmp(entry.first.c_str(), name.c_str());
+      });
+      if (it == headers.storage.end()) fields.push_back({view(name), view(mime)});
+      else if (field == "formData") fields[it - headers.storage.begin()].value = view(mime);
+    }
+#else
+    if (write && !encoded && field != "string") return false;
+#endif
     if (!pending.contains(id) || !active())
       return false;
     if (!client)
       client.reset(fb_http_open());
     const fb_http_request request{view(method), view(url), view(body), fields.data(), fields.size(),
-                                  id, uint32_t(std::ceil(timeout)), incremental, type == "base64", encoded};
+                                  id, uint32_t(std::ceil(timeout)), incremental, type == "base64" || blob, encoded};
+#ifdef UNIKIT_HERMES_NETWORK
+    if (blob) pending.at(id).blobType.emplace();
+    return client && fb_http_start_with_credentials(client.get(), &request, credentials) == 0;
+#else
     return client && fb_http_start(client.get(), &request) == 0;
+#endif
   }
   static void emit(jsi::Runtime &rt, const char *name, auto &&...args) {
     dispatch(rt, name, jsi::Array::createWithElements(rt, std::forward<decltype(args)>(args)...));
@@ -182,17 +227,18 @@ class DesktopNetwork final : public DesktopTransport {
   }
 
 public:
-  DesktopNetwork(jsi::Runtime &rt, std::shared_ptr<CallInvoker> js, std::function<bool()> active)
+  DesktopNetwork(jsi::Runtime &rt, std::shared_ptr<CallInvoker> js, std::function<bool()> active, std::string assets = {})
       : DesktopTransport("Networking", rt, std::move(js), std::move(active),
           {"didSendNetworkData", "didReceiveNetworkResponse", "didReceiveNetworkData",
-           "didReceiveNetworkIncrementalData", "didReceiveNetworkDataProgress", "didCompleteNetworkResponse"}) {
+           "didReceiveNetworkIncrementalData", "didReceiveNetworkDataProgress", "didCompleteNetworkResponse"}),
+        assetRoot(std::move(assets)) {
     methodMap_["sendRequest"] = {2, [](jsi::Runtime &r, TurboModule &m, const jsi::Value *args, size_t) {
       auto &self = static_cast<DesktopNetwork &>(m);
       if (!args[0].isObject() || self.next == UINT32_MAX)
         throw jsi::JSError(r, "Invalid request");
       auto cb = args[1].asObject(r).asFunction(r);
       const auto id = ++self.next;
-      self.pending.emplace(id, State::Rejected);
+      self.pending.try_emplace(id);
       try {
         cb.call(r, double(id));
       } catch (...) {
@@ -208,7 +254,7 @@ public:
         }
       }
       if (started)
-        self.pending.at(id) = State::Started;
+        self.pending.at(id).started = true;
       else if (self.pending.contains(id))
         fb_http_ready();
       return jsi::Value::undefined();
@@ -222,8 +268,14 @@ public:
         fb_http_abort(self.client.get(), uint32_t(id));
       return jsi::Value::undefined();
     }};
-    methodMap_["clearCookies"] = {1, [](jsi::Runtime &r, TurboModule &, const jsi::Value *args, size_t) {
-      args[0].asObject(r).asFunction(r).call(r, false);
+    methodMap_["clearCookies"] = {1, [](jsi::Runtime &r, TurboModule &module, const jsi::Value *args, size_t) {
+      bool cleared = false;
+#ifdef UNIKIT_HERMES_NETWORK
+      cleared = fb_http_clear_cookies(static_cast<DesktopNetwork &>(module).client.get()) == 1;
+#else
+      (void)module;
+#endif
+      args[0].asObject(r).asFunction(r).call(r, cleared);
       return jsi::Value::undefined();
     }};
   }
@@ -238,7 +290,7 @@ public:
       previous = it->first;
       if (restart && ++retiring > 1024)
         throw std::runtime_error("Too many requests during surface restart");
-      if (restart || it->second == State::Rejected)
+      if (restart || !it->second.started)
         finish(rt, previous, FB_HTTP_ERROR);
       else
         ready(rt, previous);
@@ -258,10 +310,20 @@ public:
         headers.setProperty(rt, jsi::String::createFromUtf8(rt, key.data, key.length),
                             jsi::String::createFromUtf8(rt, value.data, value.length));
       }
+#ifdef UNIKIT_HERMES_NETWORK
+      auto mime = headers.getProperty(rt, "content-type");
+      if (pending.at(id).blobType && mime.isString()) pending.at(id).blobType = mime.asString(rt).utf8(rt);
+#endif
       emit(rt, "didReceiveNetworkResponse", double(id), double(event.status), std::move(headers), text(rt, event));
       break;
     }
     case FB_HTTP_DATA:
+#ifdef UNIKIT_HERMES_NETWORK
+      if (auto &type = pending.at(id).blobType; type) {
+        emit(rt, "didReceiveNetworkData", double(id), receivedBlob(rt, text(rt, event), *type));
+        break;
+      }
+#endif
       emit(rt, "didReceiveNetworkData", double(id), text(rt, event));
       break;
     case FB_HTTP_INCREMENTAL:

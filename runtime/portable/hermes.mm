@@ -13,6 +13,8 @@
 #include "UnikitJSIBridge.hpp"
 #endif
 
+std::function<void()> installNetwork(facebook::jsi::Runtime &, std::shared_ptr<facebook::react::CallInvoker>, const std::string &);
+
 @implementation HermesView
 - (size_t)glyphCacheBytes { return 256u << 10; }
 - (void)start {
@@ -87,13 +89,19 @@ struct Worker {
           else if (std::isfinite(ms)) deadline = Clock::now() + std::chrono::milliseconds(int64_t(std::ceil(std::min(ms, 2147483647.0))));
           return jsi::Value::undefined();
         }));
-    Host::Install install = nullptr;
+    Host::Install install = [](jsi::Runtime &runtime, std::shared_ptr<facebook::react::CallInvoker> invoker,
+                               const std::string &assets) -> std::function<void()> {
+      auto shutdown = installNetwork(runtime, invoker, assets);
 #ifdef UNIKIT_RUSTRA
-    install = [](jsi::Runtime &runtime, std::shared_ptr<facebook::react::CallInvoker> invoker) -> std::function<void()> {
       unikit_bridge::installUnikitJSIWithInvoker(runtime, std::move(invoker));
-      return unikit_bridge::invalidateUnikitJSI;
-    };
+      return [shutdown] {
+        shutdown();
+        unikit_bridge::invalidateUnikitJSI();
+      };
+#else
+      return shutdown;
 #endif
+    };
     auto patch = update.select(storage);
     Host host(std::move(rt), args[1], args[2], args[3], 800, 600, scale, std::move(storage), state, std::move(patch),
               [] { bridge.requestFrame(); }, [] { bridge.requestWork(); }, install);

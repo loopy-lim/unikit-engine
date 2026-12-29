@@ -1,11 +1,17 @@
 #pragma once
 #include "desktop-network.h"
+#ifdef UNIKIT_HERMES_NETWORK
+#include <set>
+#endif
 
 static_assert(sizeof(fb_ws_request) == 48 && offsetof(fb_ws_request, headers) == 32);
 
 class DesktopWebSocket final : public DesktopTransport {
   enum class State { Connecting, Open, Closing, Failed };
   std::map<uint32_t, State> sockets;
+#ifdef UNIKIT_HERMES_NETWORK
+  std::set<uint32_t> blobSockets;
+#endif
 
   static uint32_t socketId(jsi::Runtime &rt, const jsi::Value &value) {
     double id = value.asNumber();
@@ -92,12 +98,22 @@ class DesktopWebSocket final : public DesktopTransport {
     case FB_WS_TEXT:
       if (sockets.at(id) != State::Open)
         return;
+      name = "websocketMessage";
+#ifdef UNIKIT_HERMES_NETWORK
+      if (event.kind == FB_WS_BINARY && blobSockets.contains(id)) {
+        data.setProperty(rt, "type", jsi::String::createFromAscii(rt, "blob"));
+        data.setProperty(rt, "data", receivedBlob(rt, text(rt, event), ""));
+        break;
+      }
+#endif
       data.setProperty(rt, "type", jsi::String::createFromAscii(rt, event.kind == FB_WS_BINARY ? "binary" : "text"));
       data.setProperty(rt, "data", text(rt, event));
-      name = "websocketMessage";
       break;
     default:
       sockets.erase(id);
+#ifdef UNIKIT_HERMES_NETWORK
+      blobSockets.erase(id);
+#endif
       fb_http_abort(client.get(), id);
       if (event.kind == FB_WS_CLOSE) {
         data.setProperty(rt, "code", double(event.status));
@@ -130,6 +146,15 @@ public:
         self.reject(id);
       return jsi::Value::undefined();
     }};
+#ifdef UNIKIT_HERMES_NETWORK
+    methodMap_["setBlobHandler"] = {2, [](jsi::Runtime &r, TurboModule &m, const jsi::Value *args, size_t) {
+      auto &self = static_cast<DesktopWebSocket &>(m);
+      auto id = socketId(r, args[0]);
+      if (args[1].asBool() && self.sockets.contains(id)) self.blobSockets.insert(id);
+      else self.blobSockets.erase(id);
+      return jsi::Value::undefined();
+    }};
+#endif
     methodMap_["send"] = {2, write<FB_WS_TEXT>};
     methodMap_["sendBinary"] = {2, write<FB_WS_BINARY>};
     methodMap_["ping"] = {1, write<FB_WS_PING>};

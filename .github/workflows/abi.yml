@@ -31,6 +31,55 @@ jobs:
       - name: Run C, C++ and Rust wire checks
         run: python -B test/abi/check.py --native
 
+  rust-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 120 || 20 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 26.13.0
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.5.0
+      - name: Check React Native host bindings
+        run: node --test test/rust-fabric.test.mjs test/rust-storage.test.mjs test/rust-performance.test.mjs test/rust-mobile.test.mjs test/timers.test.mjs
+      - name: Run Rust window checks on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth fonts-dejavu-core libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 libxcb-shm0 libepoxy0 libexpat1
+          xvfb-run -a npm run test:rust
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            xvfb-run -a npm run test:clay
+          else
+            npm run clay:prebuilt
+            xvfb-run -a npm run test:clay:installed
+          fi
+      - name: Run Rust window checks on macOS and Windows
+        if: runner.os != 'Linux'
+        run: npm run test:rust
+      - name: Run prebuilt Clay window checks on macOS and Windows
+        if: runner.os != 'Linux' && github.event_name != 'workflow_dispatch'
+        run: |
+          npm run clay:prebuilt
+          npm run test:clay:installed
+      - name: Build patched Clay and check shutdown on macOS and Windows
+        if: runner.os != 'Linux' && github.event_name == 'workflow_dispatch'
+        run: npm run test:clay
+      - name: Run Rust network checks
+        run: npm run test:rust:network
+      - name: Check worker, cache and process cleanup on POSIX
+        if: runner.os != 'Windows'
+        run: node --test test/rust-transports.test.mjs test/rust-lifecycle.test.mjs
+
   windows-counter:
     runs-on: windows-2025
     timeout-minutes: 15

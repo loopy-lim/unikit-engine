@@ -1,0 +1,11 @@
+[package]
+name = "unikit-network"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+unikit-engine-network = {path = "../../portable/core/network", features = ["desktop-services"]}
+serde_json = "1"
+base64 = "=0.23.1"
+unikit-assets = {path = "../assets"}

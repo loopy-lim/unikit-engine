@@ -9,6 +9,10 @@
 | 다른 컴퓨터에 설치하기 | [앱 폴더 만들기](#linux에서-앱-폴더-만들기) | 생성한 폴더에서 `./start`로 실행 |
 | 데스크톱 기능 확인하기 | [여러 창](#같은-앱을-여러-창으로-열기) · [딥링크](#시작-url과-실행-중-딥링크) · [알림](#linux-로컬-알림) | [통합 검사](#검사) |
 
+Clay 개발을 이어가려면 [Linux x64 개발 인계](linux-handoff.md)에서 시작한다.
+
+아래는 `--engine legacy`로 선택하는 기존 Linux 호스트 기준이다. 소스 체크아웃의 Linux x64 기본 엔진은 [Clay](clay.md)다. ARM64에서는 기존 호스트가 기본이다.
+
 기존 bare React Native 앱을 Linux x86_64 창에서 실행하는 실험용 CLI. 독립 Git 저장소이며 npm에 게시하지 않았다. CLI와 [Rust·C++20 런타임](../runtime/README.md)을 이 저장소에서 빌드한다. 기존 Rustra 체크아웃이나 완성된 브리지·호스트는 필요하지 않다. `bun run bootstrap`이 공식 Bun과 Hermes를 포함한 네이티브 의존성을 준비한다. 웹뷰, Expo 런타임이나 Tauri를 실행하지 않는다.
 
 Linux의 빌드 스크립트는 실행 머신에 맞춰 x86_64 또는 ARM64 도구를 선택한다. ARM64는 실험 단계다. 호스트·런처의 교차 빌드와 QEMU 실행·패키징은 검사했지만 ARM64 머신에서 처음부터 빌드한 결과는 없다. 준비된 호스트는 `UNIKIT_DESKTOP_HOST`로 지정할 수 있다. macOS는 [별도 호스트](macos.md)를 사용한다. Windows용 범용 호스트는 아직 없다.
@@ -22,8 +26,8 @@ cd unikit-engine
 bun run bootstrap
 bun run runtime:build
 APP=/absolute/path/to/react-native-app
-./bin/unikit-engine.mjs doctor "$APP" --platform linux
-bun run engine "$APP"
+./bin/unikit-engine.mjs doctor "$APP" --platform linux --engine legacy
+bun run engine "$APP" --engine legacy
 ```
 
 처음 빌드하기 전에 [시스템 요구 사항](../runtime/README.md#빌드-조건)을 확인한다. `bootstrap`은 네트워크와 rustup을 사용하며 시스템 패키지나 앱 의존성은 설치하지 않는다. 엔진 준비와 호스트 빌드는 앱을 실행할 때마다 반복할 필요가 없다.
@@ -39,7 +43,7 @@ bun run engine "$APP"
 ## Linux에서 앱 폴더 만들기
 
 ```sh
-./bin/unikit-engine.mjs package "$APP" --id org.example.notes --output ./Notes
+./bin/unikit-engine.mjs package "$APP" --engine legacy --id org.example.notes --output ./Notes
 ./Notes/start
 ```
 

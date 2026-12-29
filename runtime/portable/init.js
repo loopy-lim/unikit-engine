@@ -2,10 +2,13 @@
   const factories = new Map();
   const timers = new Map();
   const frames = new Map();
+  const idle = new Map();
   let dimensions, storage, id = 0, state = 'active';
-  Object.defineProperty(nativeModuleProxy, 'RNCAsyncStorage', {
-    get() { return storage ??= __openStorage(); },
-  });
+  if (typeof globalThis.__openStorage === 'function') {
+    Object.defineProperty(nativeModuleProxy, 'RNCAsyncStorage', {
+      get() { return storage ??= __openStorage(); },
+    });
+  }
   globalThis.__appState = next => {
     if (state === next) return;
     const focused = state === 'active';
@@ -14,6 +17,20 @@
     events?.emit('appStateDidChange', {app_state: state});
     if (focused !== (state === 'active')) events?.emit('appStateFocusChange', !focused);
   };
+  const osVersion = globalThis.__unikitOSVersion;
+  let systemScheme = globalThis.__unikitDark ? 'dark' : 'light';
+  delete globalThis.__unikitOSVersion;
+  delete globalThis.__unikitDark;
+  let override;
+  const getColorScheme = () => override ?? systemScheme;
+  const updateScheme = (system, choice) => {
+    const previous = getColorScheme();
+    systemScheme = system;
+    override = choice;
+    const colorScheme = getColorScheme();
+    if (previous !== colorScheme) factories.get('RCTDeviceEventEmitter')?.().emit('appearanceChanged', {colorScheme});
+  };
+  globalThis.__appearance = dark => updateScheme(dark ? 'dark' : 'light', override);
   let linkListeners = 0, initialURL = null;
   globalThis.__openURL = url => {
     if (linkListeners) factories.get('RCTDeviceEventEmitter')?.().emit('url', {url});
@@ -21,6 +38,10 @@
   };
   globalThis.RN$Bridgeless = true;
   globalThis.RN$registerCallableModule = (name, factory) => factories.set(name, factory);
+  if (globalThis.__unikitAttachEmitter) {
+    globalThis.__unikitAttachEmitter((name, data) => factories.get('RCTDeviceEventEmitter')?.().emit(name, data));
+    delete globalThis.__unikitAttachEmitter;
+  }
   globalThis.__windowSize = (width, height, scale) => {
     const size = {width: width * scale, height: height * scale, scale, fontScale: 1};
     dimensions = {windowPhysicalPixels: size, screenPhysicalPixels: size};
@@ -28,7 +49,19 @@
   };
   Object.assign(nativeModuleProxy, {
     NativePerformanceCxx: {now: nativePerformanceNow},
-    PlatformConstants: {getConstants: () => ({reactNativeVersion: {major: 0, minor: 89, patch: 1}})},
+    PlatformConstants: {getConstants: () => ({
+      reactNativeVersion: {major: 0, minor: 89, patch: 1, prerelease: null},
+      osVersion, systemName: 'macOS', interfaceIdiom: 'mac', forceTouchAvailable: false, isTesting: false,
+    })},
+    Appearance: {
+      getColorScheme,
+      setColorScheme(choice) {
+        if (choice === 'auto' || choice === 'unspecified') choice = undefined;
+        if (choice != null && choice !== 'light' && choice !== 'dark') throw new Error('Invalid color scheme');
+        updateScheme(systemScheme, choice);
+      },
+      addListener() {}, removeListeners() {},
+    },
     DeviceInfo: {getConstants: () => ({Dimensions: dimensions})},
     AppState: {
       getConstants: () => ({initialAppState: state}),
@@ -57,9 +90,16 @@
     },
     StatusBarManager: {
       getConstants: () => ({HEIGHT: 0}), getVerticalBarEdge: () => 'top',
+      getHeight: callback => callback({height: 0}),
       setStyle() {}, setHidden() {}, addListener() {}, removeListeners() {},
     },
-    ExceptionsManager: {reportException(error) { throw new Error(error.message); }},
+    ExceptionsManager: {
+      reportFatalException(message) { throw new Error(message); },
+      reportSoftException(message) { globalThis.console?.warn(message); },
+      reportException(error) {
+        if (error.isFatal !== false) throw new Error(error.message);
+      },
+    },
   });
   if (globalThis.__unikitModules) {
     for (const [name, module] of Object.entries(globalThis.__unikitModules)) {
@@ -68,6 +108,72 @@
     }
     delete globalThis.__unikitModules;
   }
+  const blobs = globalThis.__unikitBlobs;
+  if (blobs) {
+    delete globalThis.__unikitBlobs;
+    let pending;
+    globalThis.__blobCollectorProvider = id => {
+      if (pending?.id !== id) throw new Error('Unknown Blob');
+      const {collector} = pending;
+      pending = undefined;
+      return collector;
+    };
+    const socket = nativeModuleProxy.WebSocketModule;
+    nativeModuleProxy.BlobModule = {
+      getConstants: () => ({BLOB_URI_SCHEME: null, BLOB_URI_HOST: null}),
+      addNetworkingHandler() {},
+      createFromParts(parts, id) { pending = {id, collector: blobs.create(parts).__collector}; },
+      release(id) { if (pending?.id === id) pending = undefined; },
+      addWebSocketHandler(id) { socket.setBlobHandler(id, true); },
+      removeWebSocketHandler(id) { socket.setBlobHandler(id, false); },
+      sendOverSocket(data, id) { socket.sendBinary(blobs.read(data, null), id); },
+    };
+    nativeModuleProxy.FileReaderModule = {
+      async readAsText(data, encoding) { return blobs.read(data, encoding || 'utf-8'); },
+      async readAsDataURL(data) {
+        const type = data.type && !/[,\r\n]/.test(data.type) ? data.type : 'application/octet-stream';
+        return `data:${type};base64,${blobs.read(data, null)}`;
+      },
+    };
+    globalThis.__unikitSetupFetch = () => {
+      if (typeof globalThis.Blob?.prototype?.close !== 'function') return;
+      delete globalThis.__unikitSetupFetch;
+      const NativeBlob = globalThis.Blob;
+      NativeBlob.prototype.text = async function() { return blobs.read(this.data, 'utf-8'); };
+      NativeBlob.prototype.arrayBuffer = function() {
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(reader.error);
+          reader.readAsArrayBuffer(this);
+        });
+      };
+      globalThis.Blob = new Proxy(NativeBlob, {
+        construct(target, [parts = [], options], newTarget) {
+          const normalized = parts.map(part => {
+            if (ArrayBuffer.isView(part)) part = part.buffer.slice(part.byteOffset, part.byteOffset + part.byteLength);
+            if (!(part instanceof ArrayBuffer)) return part;
+            return Object.assign(Object.create(target.prototype), {data: blobs.create([{type: 'bytes', data: part}])});
+          });
+          return Reflect.construct(target, [normalized, options], newTarget);
+        },
+      });
+      const append = FormData.prototype.append;
+      const getAll = FormData.prototype.getAll;
+      const sources = new WeakMap();
+      FormData.prototype.append = function(key, value, filename) {
+        if (value instanceof NativeBlob) {
+          const part = {blob: value.data, name: filename ?? value.name ?? 'blob', type: value.type || 'application/octet-stream'};
+          sources.set(part, value);
+          value = part;
+        }
+        append.call(this, key, value);
+      };
+      FormData.prototype.getAll = function(key) {
+        return getAll.call(this, key).map(part => sources.get(part) ?? part);
+      };
+    };
+  }
   const wake = globalThis.__unikitScheduleFrame;
   delete globalThis.__unikitScheduleFrame;
   let deadline = Infinity;
@@ -75,7 +181,7 @@
   function arm() {
     if (!wake || deadline === null) return;
     let next = Infinity;
-    if (frames.size) next = 0;
+    if (frames.size || idle.size) next = 0;
     else for (const timer of timers.values()) next = Math.min(next, timer.due);
     const requested = frames.size > 0;
     if (deadline === next && animation === requested) return;
@@ -93,6 +199,17 @@
   globalThis.setTimeout = (fn, delay, ...args) => schedule(fn, delay, args, false);
   globalThis.setInterval = (fn, delay, ...args) => schedule(fn, delay, args, true);
   globalThis.clearInterval = globalThis.clearTimeout = key => { if (timers.delete(key)) arm(); };
+  nativeModuleProxy.NativeIdleCallbacksCxx ??= {
+    requestIdleCallback(callback, options) {
+      if (typeof callback !== 'function') throw new TypeError('Expected idle callback');
+      const timeout = Number(options?.timeout);
+      const expires = timeout > 0 ? nativePerformanceNow() + timeout : Infinity;
+      idle.set(++id, {callback, expires});
+      arm();
+      return id;
+    },
+    cancelIdleCallback(key) { if (idle.delete(key)) arm(); },
+  };
   globalThis.requestAnimationFrame = fn => { frames.set(++id, fn); arm(); return id; };
   globalThis.cancelAnimationFrame = key => { if (frames.delete(key)) arm(); };
   globalThis.__frame = now => {
@@ -109,6 +226,15 @@
       if (key > limit) break;
       frames.delete(key);
       fn(now);
+    }
+    const end = now + 8;
+    for (const [key, task] of idle) {
+      if (key > limit) break;
+      const current = nativePerformanceNow();
+      const didTimeout = current >= task.expires;
+      if (!didTimeout && current >= end) continue;
+      idle.delete(key);
+      task.callback({didTimeout, timeRemaining: () => didTimeout ? 0 : Math.max(0, end - nativePerformanceNow())});
     }
     deadline = undefined;
     arm();

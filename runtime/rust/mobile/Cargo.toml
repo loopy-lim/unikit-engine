@@ -1,0 +1,11 @@
+[package]
+name = "unikit-mobile"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+unikit-renderer = { path = "../renderer" }
+serde_json = "1"
+base64 = "=0.23.1"
+unikit-network = { path = "../network" }

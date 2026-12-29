@@ -1,5 +1,6 @@
 use std::{env, path::PathBuf};
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(feature, values(\"desktop-services\"))");
     let d = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.build");
     if env::var_os("CARGO_FEATURE_RUNTIME").is_some() {
         let dir = d.join("runtime");

@@ -1,0 +1,229 @@
+pub struct ClientSession(Option<Box<Transport>>);
+
+impl Drop for ClientSession {
+    fn drop(&mut self) {
+        if let Some(transport) = self.0.take() {
+            unsafe { fb_http_close(Box::into_raw(transport)) };
+        }
+    }
+}
+
+pub struct Command<'a> {
+    pub id: u32,
+    pub url: &'a str,
+    pub headers: Vec<(&'a str, &'a str)>,
+    pub protocols: Vec<&'a str>,
+    pub method: &'a str,
+    pub body: &'a str,
+    pub base64: bool,
+    pub timeout: u32,
+    pub incremental: bool,
+    pub binary: bool,
+    pub credentials: bool,
+}
+
+pub struct Update {
+    pub id: u32,
+    pub kind: &'static str,
+    pub status: u32,
+    pub loaded: u32,
+    pub total: i32,
+    pub headers: HashMap<String, String>,
+    pub text: String,
+}
+
+impl ClientSession {
+    pub fn open() -> Option<Self> {
+        initialize();
+        let transport = fb_http_open();
+        if transport.is_null() {
+            return None;
+        }
+        Some(Self(Some(unsafe { Box::from_raw(transport) })))
+    }
+
+    fn transport(&mut self) -> &mut Transport {
+        self.0.as_deref_mut().expect("ClientSession dropped")
+    }
+
+    pub fn begin(&mut self, cmd: Command<'_>, websocket: bool) -> bool {
+        let headers: Vec<_> = cmd
+            .headers
+            .iter()
+            .map(|(key, value)| Header {
+                name: Bytes::view(key.as_bytes()),
+                value: Bytes::view(value.as_bytes()),
+            })
+            .collect();
+        let transport = self.transport();
+        if websocket {
+            let protocols: Vec<_> = cmd
+                .protocols
+                .iter()
+                .map(|s| Bytes::view(s.as_bytes()))
+                .collect();
+            let input = socket::SocketRequest {
+                url: Bytes::view(cmd.url.as_bytes()),
+                protocols: protocols.as_ptr(),
+                protocol_count: protocols.len(),
+                headers: headers.as_ptr(),
+                count: headers.len(),
+            };
+            return unsafe { socket::fb_ws_start(transport, cmd.id, &input) == 0 };
+        }
+        let req = Request {
+            id: cmd.id,
+            method: Bytes::view(cmd.method.as_bytes()),
+            url: Bytes::view(cmd.url.as_bytes()),
+            headers: headers.as_ptr(),
+            count: headers.len(),
+            body: Bytes::view(cmd.body.as_bytes()),
+            timeout_ms: cmd.timeout,
+            incremental: cmd.incremental.into(),
+            binary: cmd.binary.into(),
+            body_base64: cmd.base64.into(),
+        };
+        unsafe { start(transport, &req, cmd.credentials) == 0 }
+    }
+
+    pub fn write(&mut self, id: u32, kind: &str, body: &str, code: u32) -> bool {
+        let op = match kind {
+            "text" => Kind::SocketText as u32,
+            "binary" => Kind::SocketBinary as u32,
+            "close" => Kind::SocketClose as u32,
+            "ping" => 12,
+            _ => return false,
+        };
+        let transport = self.transport();
+        unsafe { socket::fb_ws_write(transport, id, op, Bytes::view(body.as_bytes()), code) == 0 }
+    }
+
+    pub fn abort(&mut self, id: u32) {
+        self.transport().jobs.remove(&id);
+    }
+    pub fn clear_cookies(&mut self) -> bool {
+        self.transport().cookies.clear()
+    }
+
+    pub fn drain(&mut self, mut emit: impl FnMut(Update)) {
+        self.transport().jobs.retain(|&id, job| {
+            loop {
+                let event = match job.queue.try_recv() {
+                    Ok(event) => event,
+                    Err(mpsc::error::TryRecvError::Empty) => return true,
+                    Err(mpsc::error::TryRecvError::Disconnected) => {
+                        emit(Update {
+                            id,
+                            kind: "error",
+                            status: 0,
+                            loaded: 0,
+                            total: -1,
+                            headers: HashMap::new(),
+                            text: String::new(),
+                        });
+                        return false;
+                    }
+                };
+                let kind = match event.kind {
+                    Kind::Headers => "headers",
+                    Kind::Data => "data",
+                    Kind::Incremental => "chunk",
+                    Kind::Progress => "progress",
+                    Kind::Done => "done",
+                    Kind::Error => "error",
+                    Kind::Timeout => "timeout",
+                    Kind::SocketOpen => "open",
+                    Kind::SocketText => "text",
+                    Kind::SocketBinary => "binary",
+                    Kind::SocketClose => "closed",
+                };
+                let headers = event
+                    .headers
+                    .iter()
+                    .filter_map(|(k, v)| Some((k.to_string(), v.to_str().ok()?.to_owned())))
+                    .collect();
+                let terminal = matches!(
+                    event.kind,
+                    Kind::Done | Kind::Error | Kind::Timeout | Kind::SocketClose
+                );
+                emit(Update {
+                    id,
+                    kind,
+                    status: event.status,
+                    loaded: event.loaded,
+                    total: event.total,
+                    headers,
+                    text: String::from_utf16_lossy(&event.text),
+                });
+                if terminal {
+                    return false;
+                }
+                if !job.queue.is_closed() {
+                    return true;
+                }
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod services_tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn test_session() -> ClientSession {
+        let transport = fb_http_open();
+        assert!(!transport.is_null());
+        ClientSession(Some(unsafe { Box::from_raw(transport) }))
+    }
+
+    #[test]
+    fn drop_enforces_shutdown_timeout() {
+        let mut session = test_session();
+        let blocker = session.transport().runtime.spawn_blocking(|| {
+            std::thread::sleep(Duration::from_secs(10));
+        });
+        drop(blocker);
+        let started = Instant::now();
+        drop(session);
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "ClientSession drop waited {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn drain_cleans_up_disconnected_jobs() {
+        let mut session = test_session();
+        let (tx1, rx1) = mpsc::channel(1);
+        drop(tx1);
+        let task1 = session.transport().runtime.spawn(async {});
+        session.transport().jobs.insert(
+            1,
+            Job {
+                task: task1,
+                queue: rx1,
+                writes: None,
+            },
+        );
+        let (tx2, rx2) = mpsc::channel(1);
+        tx2.try_send(Message::new(Kind::Headers)).unwrap();
+        drop(tx2);
+        let task2 = session.transport().runtime.spawn(async {});
+        session.transport().jobs.insert(
+            2,
+            Job {
+                task: task2,
+                queue: rx2,
+                writes: None,
+            },
+        );
+        let mut seen = Vec::new();
+        session.drain(|u| seen.push((u.id, u.kind)));
+        assert!(session.transport().jobs.is_empty());
+        assert!(seen.contains(&(1, "error")));
+        assert!(seen.contains(&(2, "headers")));
+        assert!(seen.contains(&(2, "error")));
+    }
+}

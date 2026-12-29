@@ -1,8 +1,20 @@
 # Clay 기능을 기준으로 본 UniKit Engine
 
-기준은 [Lynx Clay `efcad1ae`](https://github.com/lynx-family/lynx/tree/efcad1ae9d18fc2f773763b7090826d943290bbb/clay)다. 목표는 기존 React Native 앱에서 비슷한 사용자 동작을 제공하는 것이다. Lynx 마크업·CSS·JS 엔진이나 Clay 전용 API를 RN 앱에 요구하지 않는다. Clay는 설계 참고용이며 빌드 의존성이 아니다. 아래는 소스 트리를 바탕으로 묶은 기능군이다. 개별 메서드의 일대일 대응표나 완료율은 아니다.
+기준은 [Lynx Clay `efcad1ae`](https://github.com/lynx-family/lynx/tree/efcad1ae9d18fc2f773763b7090826d943290bbb/clay)다. 목표는 기존 React Native 앱에서 비슷한 사용자 동작을 제공하는 것이다. Lynx 마크업·CSS·JS 엔진이나 Clay 전용 API를 RN 앱에 요구하지 않는다. [직접 실행 경로 `--engine clay`](clay.md)는 공식 Lynx SDK를 사용한다. 아래 `--engine rust`와 기존 Linux 엔진은 Clay를 설계 참고용으로만 쓴다. 아래는 소스 트리를 바탕으로 묶은 기능군이다. 개별 메서드의 일대일 대응표나 완료율은 아니다.
 
 [Lynx 전체 경로 분류와 후속 검증](lynx-gaps.md)은 Clay 외부의 렌더러, 개발 도구, 네트워크, 플랫폼과 공통 코드까지 포함한다.
+
+## 별도 실행 경로: `--engine rust`
+
+아래 Linux 기본 엔진의 검증 결과는 [실험용 Rust 엔진](rust.md)으로 승계하지 않는다. 새 경로의 구현과 회귀 검사는 다음과 같다.
+
+| Clay 기준 | Rust 경로 | 확인 방법 |
+| --- | --- | --- |
+| `flow/layers/`, `ui/rendering/` | 태그별 레이아웃 노드 재사용, 사각형 클립, 배치와 그리기 분리, 이전·현재 영역 부분 갱신 | `runtime/rust/renderer/src/tests.rs`: 이동·삭제·크기 변경 시 전체 렌더링과 RGB 대조 |
+| `ui/component/nested_scroll/`, `ui/gesture/`, `flow/animation/` | 중첩 휠 잔여량 전달, 누르기 취소, 스크롤 명령 애니메이션과 중단 | `scroll/tests.rs`, `test/rust/desktop.mjs`, `test/rust-fabric.test.mjs`, `test/rust-mobile.test.mjs`, `test/rust/ios/host.sh`: 위치·이벤트·클릭 대상 및 모바일 중간 프레임 대조 |
+| `ui/resource/` | 창별 PNG·JPEG 캐시, 파일 변경 감지, 원격 이미지 요청 공유·취소, 모바일 메모리 캐시 | `runtime/rust/renderer/src/assets/tests.rs`, `test/rust-transports.test.mjs`, `test/macos/network.mjs`: 디코딩 결과 공유, 파일 교체, 경로 이탈, 요청 취소, 모바일 로드 이벤트 |
+| `ui/component/`, `ui/event/` | Rust 편집 상태·선택·UTF-16 이벤트, 조합 중 표시, 한 글자 단위 삭제·이동, 데스크톱 잘라내기·붙여넣기 | `renderer/src/input.rs`, `mobile/src/editing.rs`, `test/rust/desktop.mjs`, `test/rust/ios/host.sh`: 제어형 입력과 늦은 이벤트 처리. 실제 iOS 입력기는 미검증 |
+| `shell/platform/` | winit 창, UIKit·JavaScriptCore, Android View·JNI·WebView Worker | `test/rust/desktop.mjs`, `test/rust/android-host/smoke.sh`, `test/rust/ios/host.sh`. iOS 하네스는 앱 설치·SpringBoard 실행과 구분 |
 
 ## Linux에서 확인한 범위와 남은 검증
 

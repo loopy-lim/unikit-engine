@@ -31,6 +31,7 @@
 using namespace facebook::react;
 namespace jsi = facebook::jsi;
 #include "desktop-storage.h"
+void installMacPlatform(jsi::Runtime &rt);
 namespace {
 struct RequestedComponent {
   ComponentDescriptorProviderRegistry &registry;
@@ -249,8 +250,9 @@ Host::Host(std::unique_ptr<jsi::Runtime> engine, const char *init, const char *b
     : runtime(std::make_unique<Runtime>(std::move(engine), scene, std::move(storage), std::move(frame), std::move(work))) {
   auto &r = *runtime;
   try {
-    if (install) r.uninstall = install(r.rt, r.queue);
     scene.assetRoot = (std::filesystem::canonical(std::filesystem::absolute(bundle).parent_path()) / "assets").string();
+    if (install) r.uninstall = install(r.rt, r.queue, scene.assetRoot);
+    installMacPlatform(r.rt);
     auto global = r.rt.global();
     bool compiled = global.hasProperty(r.rt, "__unikitAotEntry");
     if (compiled) global.getPropertyAsFunction(r.rt, "__unikitAotInit").call(r.rt);
@@ -275,6 +277,11 @@ Host::~Host() = default;
 void Host::appState(const char *state) {
   auto &r = *runtime;
   r.rt.global().getPropertyAsFunction(r.rt, "__appState").call(r.rt, state);
+  r.drain();
+}
+void Host::appearance(bool dark) {
+  auto &r = *runtime;
+  r.rt.global().getPropertyAsFunction(r.rt, "__appearance").call(r.rt, dark);
   r.drain();
 }
 void Host::openURL(const std::string &url) {

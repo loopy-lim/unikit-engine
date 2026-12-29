@@ -2,6 +2,14 @@
 
 UniKit Engine은 개발 중인 실험판이다. Linux와 macOS 호스트의 지원 범위가 다르다. 카운터 예제, ABI 검사, 앱 실행을 서로 다른 검증 단계로 구분한다.
 
+## Clay 직접 실행 경로
+
+소스 체크아웃에서 macOS ARM64·x64, Linux x64, Windows x64는 [Clay](docs/clay.md)가 기본이다. `npm run clay:build`는 Lynx 4.3.0에 종료 순서 패치를 적용해 SDK를 빌드한다. macOS ARM64에서 빈 창·커밋 대기·편집 중 종료 검사를 각각 5회 반복해 `destroyed thread host` 경고가 사라진 것을 확인했다. macOS ARM64와 Linux x64 컨테이너(Xvfb, 에뮬레이션)에서 RN 앱의 클릭, 상태 변경, 스크롤, PNG 픽셀, 크기 변경, 입력 메시지와 패키지 이동 후 실행을 검증했다. macOS에서는 원본 RouteWishlist 앱에 `Nike`를 입력해 상품이 3개에서 1개로 줄고 장바구니 수량이 1로 바뀌는 것을 확인했다.
+
+Linux x64 컨테이너에서도 패치 SDK로 종료 검사와 패키지 실행을 통과했다. [Linux 개발 인계](docs/linux-handoff.md)에 네이티브 환경에서 확인할 절차를 정리했다.
+
+Android ARM64는 별도 Lynx 소스 타깃을 사용한다. API 36 에뮬레이터에서 RN 카운터 APK의 탭·키보드·제어 입력·마지막 행 이동·재실행 후 저장값과 HTTPS·WebSocket을 확인했다. Android와 iOS Simulator ARM64에서 각각 ABI 심볼 39개와 네이티브 표면 재생성·종료 검사를 통과했다. [iOS 실험](docs/clay.md#ios-simulator-실험-인계)은 네이티브 프로브까지이며 RN 앱 실행은 아니다. Windows x64는 교차 빌드까지만 확인했다. Linux ARM64에는 공식 Clay SDK가 없다. 아래 기존 엔진의 테스트 결과는 Clay 지원 범위에 포함하지 않는다.
+
 ## Linux
 
 | 대상 | 확인한 동작 | 확인하지 못한 범위 |
@@ -30,9 +38,20 @@ UniKit Engine은 개발 중인 실험판이다. Linux와 macOS 호스트의 지�
 - 병렬 검사에서 Wayland의 저장 취소 응답과 F5 재마운트를 간헐적으로 확인하지 못했다. 이후 전체 검사에서 통과했지만 원인은 확정하지 못했다. 딥링크는 실행 파일의 동일성을 검사하므로 실행 중 호스트 파일을 교체하지 않는다.
 - `dev --inspect`는 Bun/JSC 디버거용이다. RN DevTools React 패널, Hermes Worklet 디버깅과 단일 VM 다중 창은 지원하지 않는다.
 
+## RN + Rust 실행 경로
+
+- [실험용 `--engine rust`](docs/rust.md)는 RN의 JS 렌더러와 자체 Rust 레이아웃·래스터·입력을 쓴다. macOS와 Debian ARM64 컨테이너(Xvfb) 각각에서 Node·Metro·Rust 창을 함께 실행했다. 클릭·창 크기·로컬/원격 이미지·스위치·모달·알림·스크롤·목록·한글 IME 메시지·패키지 재실행 및 HTTP/WebSocket을 검사했다. 실제 OS 두벌식 입력과 Windows 창은 미검증이다. Windows x64는 데스크톱·네트워크 실행 파일 교차 빌드까지 확인했다.
+- Android API 36 ARM64 에뮬레이터에서 디버그 APK를 설치했다. RN 카운터 탭·드래그, `scrollToEnd` 애니메이션으로 마지막 행까지 이동, 시스템 테마 전환, 화면 키보드 터치와 프로세스 재시작 후 저장값 복원을 확인했다. 원본 RouteWishlist에 `Nike`를 입력해 상품이 3개에서 1개로 줄고, 장바구니에 추가한 뒤 배지가 1로 바뀌는 것을 확인했다. SVG 아이콘은 누락된다. 네이티브 View에 Rust 픽셀을 표시한다. JS 실행용 WebView Worker의 외부 연결은 차단하지만 APK는 Rust 네트워크용 `INTERNET` 권한을 요청한다.
+- iOS 26.4 시뮬레이터용 `.app`을 빌드하고 설치했다. 시스템 앱 부팅 대기로 SpringBoard를 통한 실행은 확인하지 못했다. `test/rust/ios/host.sh`로 시뮬레이터에서 JavaScriptCore·RN·Rust를 함께 실행해 테마 변경, 탭·스크롤·한글 조합과 이모지 입력·삭제·제출 주입, `scrollToEnd` 중간·마지막 프레임, 회전 크기 변경, 저장소 재마운트 결과를 확인했다. UIKit 창의 실제 터치나 iPhone 실기기 검증은 아니다.
+- `test/macos/network.mjs`의 `--android --https`와 `--ios --https`에서 RN의 fetch·XHR·Blob·FileReader·FormData·쿠키·요청 취소·WebSocket 및 원격 이미지의 크기·로드·요청 공유를 확인했다. Android는 설치된 APK, iOS는 시뮬레이터의 JavaScriptCore 하네스다. 외부 HTTPS와 테스트용 루프백 HTTP·WS를 구분한다.
+- macOS Rust 경로에서 `npm run audit:rust`로 RN 0.89.1 기본 명세의 고유 이름 56개 중 24개를 조회했다. 32개는 미등록이다. 등록된 모듈 중 `LinkingManager`는 URL·설정 열기, `NativeDOMCxx`는 포인터 캡처 관련 필수 메서드가 빠져 있다. `ExceptionsManager`와 `NativeReactNativeFeatureFlagsCxx`에는 선택 메서드가 빠져 있다. 플랫폼 전용·개발용·선택 명세를 포함한 수치다. 공개 속성 99개 중 `Vibration`과 `PushNotificationIOS`는 접근 시 예외가 난다. `DevMenu`·`DevSettings`는 RN 프로덕션 번들의 비활성 동작만 확인했다. 32개 실행 시나리오에서 종료 표식까지 도달한 것이 모든 기능의 동작을 뜻하지는 않는다.
+- 기존 macOS 엔진도 `src/rn/`의 공통 UI를 번들에 포함한다. 비치명적인 `console.error`가 앱을 종료시키지 않도록 수정했다. 실험용 Rust 호스트와 기존 엔진의 지원 범위는 다르다.
+
 ## macOS 및 Windows 검사
 
-- [macOS 빌드](docs/macos.md)는 Hermes + Rustra가 기본이다. 앱의 HBC만 서명해 교체할 수 있다. 소스 빌드에서는 `--engine bun`으로 Bun을 선택할 수 있다. 두 엔진 모두 워커의 RN 0.89.1 및 C++ Fabric·Yoga와 메인 스레드의 Skia·Metal을 분리한다. 첫 장면 이후에는 변경된 노드와 삭제된 태그만 전달한다. 워커의 전체 장면과 UI의 픽셀 일치, JS 점유 중 드래그·관성 이동, JS 재개 후 RN 이벤트 순서와 최종 위치를 검사했다. Linux의 Rust 렌더러와 통합하거나 iOS·Android에서 실행한 상태는 아니다.
+- [macOS 로컬 npm 패키지와 `--engine legacy`](docs/macos.md)는 Hermes + Rustra가 기본이다. 앱의 HBC만 서명해 교체할 수 있다. 소스 빌드에서는 `--engine bun`으로 Bun을 선택할 수 있다. 두 엔진 모두 워커의 RN 0.89.1 및 C++ Fabric·Yoga와 메인 스레드의 Skia·Metal을 분리한다. 첫 장면 이후에는 변경된 노드와 삭제된 태그만 전달한다. 워커의 전체 장면과 UI의 픽셀 일치, JS 점유 중 드래그·관성 이동, JS 재개 후 RN 이벤트 순서와 최종 위치를 검사했다. Linux의 Rust 렌더러와 통합하거나 iOS·Android에서 실행한 상태는 아니다.
+- `npm run test:macos:network -- --https`로 Hermes + Rustra, Hermes 단독 및 로컬 `.tgz` 설치 앱의 외부 HTTPS 요청과 로컬 통신을 확인했다. 한글 JSON·바이너리·DELETE, `Blob`·`FileReader`, 중복 필드·번들 파일·바이너리의 multipart 업로드, 잘못된 파일 경로 거부, 세션 쿠키 저장·생략·삭제, XHR 타임아웃, `AbortController`, WebSocket 텍스트·Blob 왕복과 요청 중 종료를 검사했다. `Platform.Version`과 `Appearance` 앱 테마 변경·복원도 확인했다. [네트워크 제한](docs/macos.md#hermes-네트워크)
+- 기존 RN 0.89.1 앱 8개를 별도 어댑터 없이 기본 Hermes + Rustra로 빌드했다. UzRatesApp, RouteWishlist, AdFreeGallery, VoiceNote, videoCallApp, fooddeliverylex는 창 표시와 정상 종료를 확인했다. 녹음·통화·실시간 환율 등 앱별 기능은 승인 범위가 아니다. AssignmentApp과 PeerCall은 각각 앱 전용 `LocalPeerCall`, `PeerCall` 모듈이 없어 실행에 실패했다.
 - `npm run test:macos:hermes`는 기본 코어의 `runtimeInfo` 호출, 서명된 HBC의 HTTPS 적용, CLI 및 앱의 변조 거부, 실패·강제 종료 뒤 복구, 내장 코드와 앱 서명 보존을 검사한다.
 - `npm run test:macos:bun`은 Node-API 모듈과 TypeScript 어댑터 호출, 네이티브 모듈을 포함한 독립 실행 앱, 한글 SQLite 값 재조회, 루프백 HTTPS에서 받은 서명된 JS 교체, 다른 빌드·재전송 거부와 실패 뒤 다음 실행 복구를 검사한다. Bun 일반 빌드는 실행기 바이트코드이며, `npm run test:macos:aot`는 Bun 1.5.0의 `bun compile`로 앱 진입점까지 컴파일한 `--aot` 빌드를 별도로 검사한다. 서명한 OTA는 두 경우 모두 JS로 실행한다.
 - `node test/macos/fabric.mjs`는 Skia 레이어 캐시와 부분 합성 결과를 전체 렌더링과 비교한다. `npm run test:macos:aot`에서도 JS 점유 중 애니메이션과 관성 스크롤의 Metal 픽셀 일치를 검사한다. 최종 drawable 복사는 전체 화면 단위다. GPU 비용이나 FPS 개선 폭은 측정하지 않았다.
@@ -49,6 +68,6 @@ UniKit Engine은 개발 중인 실험판이다. Linux와 macOS 호스트의 지�
 
 ## 다음 검증
 
-1. macOS에서 물리 키보드 직접 입력과 추가 앱을 검증하고 Windows에 C++ Fabric·Skia 경로를 연결한다.
+1. Rust 경로에서 macOS 물리 키보드와 Windows 창·입력·패키지 실행을 검증하고, iOS 앱을 SpringBoard에서 시작해 실제 UIKit 입력을 확인한다.
 2. Linux ARM64에서 빈 캐시로 `bootstrap` → `runtime:build` → `runtime:test`를 실행한 뒤 앱을 검증한다.
 3. CBU 연결 복구 후 원본 앱 검사를 다시 수행한다. 바이너리 배포 전에는 [서명 키와 재배포 조건](docs/third-party.md)을 별도로 검토한다.

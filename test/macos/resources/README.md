@@ -142,7 +142,9 @@ python3 -B test/macos/resources/measure.py --compare-memory "$BEFORE"
 node test/macos/fabric.mjs --benchmark-default "$BEFORE"
 ```
 
-## 이전 비교: 기본 Hermes + Rustra와 선택형 Bun
+## 이전 비교: 기존 Hermes + Rustra와 선택형 Bun
+
+`prepare.mjs --default`의 `default`는 이 측정 당시의 기본값인 `--engine legacy`다. 현재 소스 체크아웃의 Clay를 측정하는 명령은 아니다.
 
 ```sh
 bash runtime/portable/build-macos.sh

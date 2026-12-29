@@ -22,7 +22,7 @@ json(rn, 'app.json', {name: 'ResourceProbe'});
 writeFileSync(join(rn, 'babel.config.js'), "module.exports = {presets: ['module:@react-native/babel-preset']};\n");
 copy(rn, 'work.js', 'index.js', 'rustra.js', 'engine.js');
 if (process.argv.includes('--default')) {
-  for (const [name, args] of [['default', ['--entry', 'engine.js']], ['default-bun', ['--engine', 'bun']]]) {
+  for (const [name, args] of [['default', ['--engine', 'legacy', '--entry', 'engine.js']], ['default-bun', ['--engine', 'bun']]]) {
     run(rn, process.execPath, resolve('bin/unikit-engine.mjs'), 'build', '--output', join(out, name), ...args);
   }
   process.exit(0);

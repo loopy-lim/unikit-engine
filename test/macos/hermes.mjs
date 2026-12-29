@@ -91,11 +91,11 @@ try {
     AppRegistry.registerComponent('Probe', () => Probe);
   `;
   writeFileSync(join(root, 'index.js'), source);
-  assert.equal(JSON.parse(exec(process.execPath, [cli, 'doctor'])).engine, 'hermes-rustra');
+  assert.equal(JSON.parse(exec(process.execPath, [cli, 'doctor', '--engine', 'legacy'])).engine, 'hermes-rustra');
   let previous;
   for (const engine of ['hermes', 'hermes-rustra']) {
     const rustra = engine === 'hermes-rustra';
-    const flags = rustra ? [] : ['--engine', engine];
+    const flags = ['--engine', rustra ? 'legacy' : engine];
     const entry = rustra ? ['--entry', 'rustra.js'] : [];
     writeFileSync(join(root, 'index.js'), source);
     exec(process.execPath, [cli, 'build', ...flags, ...entry, '--id', id, '--update-key', 'key.pem']);

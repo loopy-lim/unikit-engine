@@ -9,16 +9,18 @@
 | 빌드된 `.app` | [Hermes OTA 준비](#hermes-ota) | 업데이트 공개 키를 포함해 다시 빌드 |
 | 호스트 수정 사항 | [소스 빌드](#소스-빌드-hermes--rustra와-선택형-bun) | [렌더링과 입력 검사](#검사) |
 
+이 문서는 로컬 npm 패키지와 `--engine legacy`로 선택하는 기존 호스트 기준이다. 소스 체크아웃의 기본 엔진은 [Clay](clay.md)다.
+
 그래픽 세션과 Metal 장치가 필요하다. 이번에 만든 로컬 npm 패키지와 앱은 **macOS 26.0 이상, Apple Silicon** 전용이다. 호스트와 동봉한 라이브러리의 Mach-O 최소 OS 버전 중 가장 높은 값을 적용했다. M1 Max, macOS 26.6.2 ARM64, Xcode의 Apple Clang 21, Homebrew Folly 2026.09.21.00, Node.js 22.21.1, Bun 1.4.5로 검사했다. Intel Mac용 Skia 다운로드 경로는 있으나 이 호스트를 Intel에서 실행해 보지 않았다.
 
 ## 소스 빌드: Hermes + Rustra와 선택형 Bun
 
 ```sh
 bash runtime/portable/build-macos.sh
-./bin/unikit-engine.mjs doctor "$APP" --platform macos
-./bin/unikit-engine.mjs dev "$APP"
-./bin/unikit-engine.mjs build "$APP"
-./bin/unikit-engine.mjs run "$APP"
+./bin/unikit-engine.mjs doctor "$APP" --platform macos --engine legacy
+./bin/unikit-engine.mjs dev "$APP" --engine legacy
+./bin/unikit-engine.mjs build "$APP" --engine legacy
+./bin/unikit-engine.mjs run "$APP" --engine legacy
 npm run test:macos:bun
 ```
 
@@ -104,7 +106,7 @@ CLI는 로컬 파일이나 리디렉션 없는 HTTPS에서 최대 32MiB를 받�
 ```sh
 bash runtime/portable/setup-aot.sh
 ./bin/unikit-engine.mjs build "$APP" --aot
-./bin/unikit-engine.mjs run "$APP"
+./bin/unikit-engine.mjs run "$APP" --engine legacy
 ./bin/unikit-engine.mjs package "$APP" --aot
 npm run test:macos:aot
 ```
@@ -172,7 +174,24 @@ npm run test:macos:install -- /absolute/path/to/HelloWorld
 
 `src/macos.mjs`는 앱 자체 Metro 설정으로 `ios` 프로덕션 번들을 만든다. 한 번만 번들링하므로 Watchman 대신 직접 파일을 탐색한다. `.app`은 `Contents/Resources`에 초기화 스크립트, 앱 번들과 에셋을 담고 `Contents/Frameworks`에 동적 라이브러리를 둔다. `.build/portable/rn-host`는 시스템 JSC에 RN의 `UIManagerBinding`과 `RuntimeScheduler`를 설치한다. `runtime/fabric.cpp`의 마운트 배치를 `runtime/portable/scene.cpp`에서 소비하고, AppKit 창의 `CAMetalLayer`에 Skia로 그린다. 창을 닫으면 표면을 해제하고 `dev`는 임시 번들을 지운다.
 
-`View`, 중첩 `Text`, `Pressable`, 기본 `ScrollView`와 `onScroll`, 크기 변경, 타이머와 `requestAnimationFrame`을 지원한다. `react-native-safe-area-context`에는 창 콘텐츠 기준으로 0인 여백을 전달한다. Hermes와 JSC는 외부 모듈 로딩과 일반 `fetch`를 제공하지 않는다. Bun은 RN 번들 로드 후 Bun의 `fetch`를 복원한다. 두 경로 모두 RN `XMLHttpRequest`, Worklets, Fast Refresh와 Linux용 AOT는 지원하지 않는다. `doctor`는 프로젝트 버전과 호스트 경로만 확인한다.
+`View`, 중첩 `Text`, `Pressable`, 기본 `ScrollView`와 `onScroll`, 크기 변경, 타이머와 `requestAnimationFrame`을 지원한다. `react-native-safe-area-context`에는 창 콘텐츠 기준으로 0인 여백을 전달한다. Hermes와 JSC는 외부 모듈을 로드하지 않는다. JSC는 일반 `fetch`와 XHR을 지원하지 않는다. Bun은 RN 번들 로드 후 Bun의 `fetch`를 복원하며 RN XHR은 제공하지 않는다. macOS에서는 Worklets, Fast Refresh와 Linux용 AOT를 지원하지 않는다. `doctor`는 프로젝트 버전과 호스트 경로만 확인한다.
+
+`Platform.Version`은 macOS 버전, `Platform.constants.systemName`은 `macOS`다. Metro가 iOS용 코드를 선택하므로 `Platform.OS`는 기존처럼 `ios`다. `Appearance.getColorScheme()`과 `useColorScheme()`은 AppKit의 밝은 모드와 어두운 모드를 따른다. `Appearance.setColorScheme('light' | 'dark')`는 RN 앱의 테마만 바꾸며, `'auto'`로 시스템 설정을 다시 따른다.
+
+## Hermes 네트워크
+
+기본 `hermes-rustra`와 `--engine hermes`에서 앱을 수정하거나 어댑터를 등록하지 않고 RN의 `fetch`, `XMLHttpRequest`, `WebSocket`을 사용한다. 이전 버전으로 만든 앱은 호스트까지 다시 빌드해야 한다. HBC 업데이트만으로는 네트워크 모듈이 추가되지 않는다.
+
+`runtime/portable/network.cpp`가 번들 실행 전에 RN `Networking`과 `WebSocketModule`을 등록한다. 기본 Rustra 코어에 포함된 [Rust 전송 코드](../runtime/src/network.rs)를 RN 모듈이 C ABI로 직접 호출한다. 앱에서 `invokeTyped`를 호출할 필요가 없다. Hermes 단독 호스트와 사용자 코어 빌드에도 같은 전송 라이브러리를 연결한다. RN 0.89.1의 `whatwg-fetch`는 `BlobModule`과 `FileReaderModule`을 통해 응답을 읽는다.
+
+- HTTPS GET·HEAD·본문 없는 DELETE, POST·PUT·PATCH를 지원한다. `Authorization`은 HTTPS에서만 허용한다. 리디렉션, 압축 응답, 프록시는 지원하지 않는다.
+- 문자열·바이너리·`Blob`을 보내고 텍스트·JSON·`ArrayBuffer`·`Blob`을 받을 수 있다. `Blob` 하나의 한도는 4MiB다. `slice()`, `text()`, `arrayBuffer()`, `FileReader`의 텍스트·데이터 URL·바이너리 읽기와 WebSocket의 `binaryType = 'blob'`을 지원한다. `URL.createObjectURL()`은 지원하지 않는다.
+- `FormData`는 중복 필드와 한글, `Blob`, RN의 `{uri, name, type}` 파일을 multipart로 전송한다. 엔진이 `Content-Type`에 실제 boundary를 넣는다. URI는 `data:`와 앱에 포함된 `file:///assets/` 아래 일반 파일만 허용한다. 외부 경로, 심볼릭 링크, 원격 URI를 자동으로 읽지 않는다. 본문 한도에는 multipart 헤더와 경계도 포함된다.
+- HTTP 쿠키는 앱 실행 중에만 메모리에 보관한다. 기본값은 RN XHR의 `withCredentials: true`다. `credentials: 'omit'` 또는 `xhr.withCredentials = false`는 쿠키 송수신을 모두 끈다. 도메인·경로·Secure·만료 조건을 적용하고 최대 128개, 개별 4KiB, 전송 헤더 8KiB까지 허용한다. JS에서 `Cookie`를 직접 보내거나 `Set-Cookie` 응답을 읽을 수 없다. WebSocket·이미지·OTA와 공유하지 않는다.
+- 요청은 동시에 8개까지, 본문 1MiB, 응답 4MiB, 헤더는 각각 64개·16KiB까지 허용한다. XHR `timeout` 기본값은 15초, 최댓값은 60초다. `AbortController`와 XHR `abort()`로 전송을 취소할 수 있다.
+- WSS는 동시 연결 8개, 메시지당 1MiB까지 지원한다. 소켓 인증 헤더와 쿠키는 지원하지 않는다. HTTP와 WS는 기본 차단한다. 로컬 검사에서만 `UNIKIT_DESKTOP_XHR_LOOPBACK_PORT`와 `UNIKIT_DESKTOP_WS_LOOPBACK_PORT`로 각각 `127.0.0.1` 또는 `[::1]`의 포트 하나를 허용한다. 이미지·OTA의 통신 설정은 별도다.
+
+`npm run test:macos:network`는 임시 RN 앱을 두 엔진으로 빌드해 로컬 서버와 통신하고 요청 중 종료를 확인한다. `-- --https`를 붙이면 외부 HTTPS도 검사한다. `-- .build/macos/unikit-bridge-engine-0.1.0-alpha.0.tgz`를 붙이면 소스 빌드 대신 로컬 패키지를 설치해 기본 엔진을 검사한다.
 
 ## 이미지와 텍스트 입력
 

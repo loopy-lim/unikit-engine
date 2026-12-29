@@ -1,0 +1,20 @@
+[package]
+name = "unikit-renderer"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+unikit-assets = { path = "../assets" }
+cosmic-text = "0.19"
+unicode-segmentation = "1.14"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+serde_json = "1"
+taffy = { version = "0.16.1", default-features = false, features = ["std", "taffy_tree", "flexbox"] }
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[dev-dependencies]
+tempfile = "3"
