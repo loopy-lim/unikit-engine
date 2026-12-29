@@ -1,0 +1,56 @@
+<!doctype lynx>
+<lynx engine-version="4.2">
+<script thread="main">
+(function () {
+  globalThis.processData = function (data) { return data; };
+  var page, pageId, bridge;
+  function paint(parent, nodes) {
+    var slots = parent.children;
+    while (slots.length > nodes.length) __RemoveElement(parent.el, slots.pop().el);
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i], slot = slots[i], raw = node.kind === 'raw-text';
+      if (!slot || slot.kind !== node.kind || (raw && slot.text !== node.attrs.text)) {
+        var el = raw ? __CreateRawText(node.attrs.text) : __CreateElement(node.kind, pageId);
+        if (!raw) __SetAttribute(el, 'flatten', false);
+        if (slot) {
+          __InsertElementBefore(parent.el, el, slot.el);
+          __RemoveElement(parent.el, slot.el);
+        } else __AppendElement(parent.el, el);
+        slot = slots[i] = {el: el, kind: node.kind, text: node.attrs.text, children: []};
+      }
+      if (raw) continue;
+      if (slot.style !== node.style) __SetInlineStyles(slot.el, node.style);
+      slot.style = node.style;
+      if (!bridge && node.kind === 'image') {
+        if (slot.mode !== node.attrs.mode) __SetAttribute(slot.el, 'mode', node.attrs.mode);
+        if (slot.src !== node.attrs.src) __SetAttribute(slot.el, 'src', node.attrs.src);
+        slot.mode = node.attrs.mode;
+        slot.src = node.attrs.src;
+      }
+      if (!bridge && node.kind === 'svg' && slot.content !== node.attrs.content) {
+        __SetAttribute(slot.el, 'content', node.attrs.content);
+        slot.content = node.attrs.content;
+      }
+      var lines = node.attrs['text-maxline'];
+      if (slot.lines !== lines) __SetAttribute(slot.el, 'text-maxline', lines || null);
+      slot.lines = lines;
+      paint(slot, node.children);
+    }
+  }
+  function render(event) {
+    var scene = event.data[0];
+    if (!page) {
+      if (scene.revision != null) bridge = lynx.module('UniKit');
+      page = {el: __CreatePage('0', 0), children: []};
+      pageId = __GetElementUniqueID(page.el);
+      __SetInlineStyles(page.el, 'width:100%;height:100%;background-color:white;');
+    }
+    paint(page, scene.tree);
+    __FlushElementTree();
+    if (bridge) bridge.invoke('send', JSON.stringify({type: 'layout', revision: scene.revision}));
+  }
+  lynx.getEngine().addEventListener('__RenderPage', render);
+  lynx.getEngine().addEventListener('__UpdatePage', render);
+})();
+</script>
+</lynx>

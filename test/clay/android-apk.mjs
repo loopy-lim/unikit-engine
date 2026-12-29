@@ -26,6 +26,12 @@ if (entries.includes('assets/clay/fabric.json')) {
   const dex = Buffer.concat(entries.filter(name => /^classes\d*\.dex$/.test(name)).map(asset));
   for (const name of ['dev/unikit/host/ClayRoot', 'com/facebook/react/ReactActivity', 'com/facebook/react/fabric/FabricUIManager']) assert.ok(dex.includes(name), name);
   assert.ok(!dex.includes('dev/unikit/host/UnikitActivity'));
+  const renderer = asset('lib/arm64-v8a/libunikit_android.so');
+  assert.ok(renderer.includes('Fabric renderer accepts only commit and tick'));
+  for (const symbol of ['lynx_windowless_renderer_send_pointer_event', 'lynx_windowless_renderer_send_key_event',
+    'lynx_windowless_renderer_bind_show_text_input', '__AddEventListener', 'getScrollInfo', 'clipboardResult']) {
+    assert.ok(!renderer.includes(symbol), `Standalone code in Fabric renderer: ${symbol}`);
+  }
 } else {
   for (const file of ['worker.js', 'relay.js', 'services.js']) {
     assert.ok(asset(`assets/unikit/${file}`).equals(readFileSync(`runtime/rust/android/web/${file}`)), `Host mismatch: ${file}`);

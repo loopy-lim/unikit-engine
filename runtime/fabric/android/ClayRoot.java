@@ -124,7 +124,7 @@ public final class ClayRoot extends FrameLayout implements ViewTreeObserver.OnPr
                 while ((n = input.read(chunk)) != -1) output.write(chunk, 0, n);
             }
             File library = new File(context.getApplicationInfo().nativeLibraryDir, "liblynx_clay_windowless.so");
-            handle = UnikitNative.create(w, h, "", context.getFilesDir().getAbsolutePath(), library.getAbsolutePath(), icu.getAbsolutePath());
+            handle = UnikitNative.create(w, h, null, null, library.getAbsolutePath(), icu.getAbsolutePath());
             if (handle == 0) throw new IllegalStateException("Cannot open Clay surface");
         } finally {
             icu.delete();

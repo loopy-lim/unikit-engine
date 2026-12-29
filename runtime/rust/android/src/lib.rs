@@ -8,6 +8,7 @@ use jni::JNIEnv;
 use jni::objects::{JClass, JIntArray, JString};
 use jni::sys::{jint, jlong, jstring};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+#[cfg(any(not(feature = "renderer"), feature = "clay"))]
 use std::path::PathBuf;
 #[cfg(feature = "renderer")]
 use unikit_clay_mobile::Mobile;
@@ -74,16 +75,22 @@ pub extern "system" fn Java_dev_unikit_host_UnikitNative_create(
     _class: JClass,
     width: jint,
     height: jint,
-    assets: JString,
-    storage: JString,
+    _assets: JString,
+    _storage: JString,
     _library: JString,
     _icu: JString,
 ) -> jlong {
     guard(&mut env, 0, |env| {
         let (width, height) = dimensions(width, height)?;
-        let assets = String::from(env.get_string(&assets).map_err(|e| e.to_string())?);
-        let assets = (!assets.is_empty()).then(|| PathBuf::from(assets));
-        let storage = String::from(env.get_string(&storage).map_err(|e| e.to_string())?);
+        #[cfg(any(not(feature = "renderer"), feature = "clay"))]
+        let (assets, storage) = {
+            let assets = String::from(env.get_string(&_assets).map_err(|e| e.to_string())?);
+            let storage = String::from(env.get_string(&_storage).map_err(|e| e.to_string())?);
+            (
+                (!assets.is_empty()).then(|| PathBuf::from(assets)),
+                PathBuf::from(storage),
+            )
+        };
         #[cfg(feature = "renderer")]
         let mobile = {
             let library = String::from(env.get_string(&_library).map_err(|e| e.to_string())?);
@@ -91,15 +98,17 @@ pub extern "system" fn Java_dev_unikit_host_UnikitNative_create(
             Mobile::open(
                 width,
                 height,
+                #[cfg(feature = "clay")]
                 assets,
-                storage.into(),
+                #[cfg(feature = "clay")]
+                storage,
                 std::path::Path::new(&library),
                 &icu,
             )
             .map_err(|e| e.to_string())?
         };
         #[cfg(not(feature = "renderer"))]
-        let mobile = Mobile::new(width, height, assets).with_storage(PathBuf::from(storage));
+        let mobile = Mobile::new(width, height, assets).with_storage(storage);
         Ok(Box::into_raw(Box::new(mobile)) as jlong)
     })
 }

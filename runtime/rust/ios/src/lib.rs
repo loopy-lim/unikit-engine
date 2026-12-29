@@ -38,18 +38,21 @@ unsafe fn write_out(slot: *mut *mut c_char, text: String) {
     }
 }
 
+/// # Safety
+/// Non-null paths must be readable NUL-terminated strings. Use and free the returned handle on this thread only.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn unikit_mobile_new(
     width: u32,
     height: u32,
-    assets_path: *const c_char,
+    _assets_path: *const c_char,
     _bundle_path: *const c_char,
 ) -> *mut UnikitMobile {
     let result = catch_unwind(|| {
-        let assets = if assets_path.is_null() {
+        #[cfg(any(not(feature = "renderer"), feature = "clay"))]
+        let assets = if _assets_path.is_null() {
             None
         } else {
-            let s = unsafe { CStr::from_ptr(assets_path) }
+            let s = unsafe { CStr::from_ptr(_assets_path) }
                 .to_str()
                 .ok()
                 .filter(|p| !p.is_empty());
@@ -65,13 +68,16 @@ pub unsafe extern "C" fn unikit_mobile_new(
                     .to_string_lossy()
                     .as_ref(),
             );
+            #[cfg(feature = "clay")]
             let Some(home) = std::env::var_os("HOME") else {
                 return ptr::null_mut();
             };
             match Mobile::open(
                 width,
                 height,
+                #[cfg(feature = "clay")]
                 assets,
+                #[cfg(feature = "clay")]
                 PathBuf::from(home).join("Library"),
                 &bundle.join("Frameworks/libLynxClayWindowless.dylib"),
                 &bundle.join("clay/icudtl.dat").to_string_lossy(),
@@ -95,6 +101,8 @@ pub unsafe extern "C" fn unikit_mobile_new(
     result.unwrap_or(ptr::null_mut())
 }
 
+/// # Safety
+/// A non-null handle must be a live, exclusively owned result of `unikit_mobile_new` on this thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn unikit_mobile_free(mobile: *mut UnikitMobile) {
     if mobile.is_null() {
@@ -105,6 +113,8 @@ pub unsafe extern "C" fn unikit_mobile_free(mobile: *mut UnikitMobile) {
     }));
 }
 
+/// # Safety
+/// The handle must be null or exclusively accessible on its creating thread. Discard previous pixel borrows first.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn unikit_mobile_resize(mobile: *mut UnikitMobile, width: u32, height: u32) {
     if mobile.is_null() {
@@ -116,6 +126,9 @@ pub unsafe extern "C" fn unikit_mobile_resize(mobile: *mut UnikitMobile, width: 
     }));
 }
 
+/// # Safety
+/// Use a live exclusive handle on its creating thread and a readable NUL-terminated message.
+/// Non-null output slots must be distinct and writable. Release returned strings with `unikit_string_free`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn unikit_mobile_handle(
     mobile: *mut UnikitMobile,
@@ -164,6 +177,8 @@ pub unsafe extern "C" fn unikit_mobile_handle(
     }
 }
 
+/// # Safety
+/// Read a live handle on its creating thread. The returned pixels are borrowed until the next mutation or free.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn unikit_mobile_pixels(mobile: *const UnikitMobile) -> UnikitPixelBuffer {
     if mobile.is_null() {
@@ -193,6 +208,8 @@ pub unsafe extern "C" fn unikit_mobile_pixels(mobile: *const UnikitMobile) -> Un
     })
 }
 
+/// # Safety
+/// Pass null or an unmodified string returned by `unikit_mobile_handle` exactly once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn unikit_string_free(ptr: *mut c_char) {
     if ptr.is_null() {

@@ -4,6 +4,14 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+default = ["standalone"]
+standalone = []
+
+[[bin]]
+name = "unikit-clay"
+required-features = ["standalone"]
+
 [dependencies]
 accesskit = "=0.25.2"
 accesskit_winit = "=0.34.2"

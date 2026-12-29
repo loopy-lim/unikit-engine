@@ -1,5 +1,6 @@
 #![cfg(any(target_os = "android", target_os = "ios"))]
 
+#[cfg(feature = "standalone")]
 #[path = "../../clay/src/images.rs"]
 mod images;
 #[cfg(feature = "standalone")]
@@ -13,8 +14,12 @@ mod storage;
 
 use serde_json::{Value, json};
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashSet};
-use std::path::{Path, PathBuf};
+use std::collections::BinaryHeap;
+#[cfg(feature = "standalone")]
+use std::collections::HashSet;
+use std::path::Path;
+#[cfg(feature = "standalone")]
+use std::path::PathBuf;
 use std::sync::{Mutex, mpsc};
 use std::time::Instant;
 
@@ -25,6 +30,7 @@ enum Event {
     Task(Instant, sdk::Task),
     Failure(String),
     Output(Value),
+    #[cfg(feature = "standalone")]
     Keyboard(bool),
     Frame,
 }
@@ -70,9 +76,13 @@ pub struct Mobile {
     pixels: Vec<u32>,
     size: [usize; 2],
     revision: u64,
+    #[cfg(feature = "standalone")]
     pointer: bool,
+    #[cfg(feature = "standalone")]
     focused: Option<i64>,
+    #[cfg(feature = "standalone")]
     secure: HashSet<i64>,
+    #[cfg(feature = "standalone")]
     images: images::Assets,
     #[cfg(feature = "standalone")]
     assets: Option<PathBuf>,
@@ -86,8 +96,8 @@ impl Mobile {
     pub fn open(
         width: u32,
         height: u32,
-        assets: Option<PathBuf>,
-        _storage: PathBuf,
+        #[cfg(feature = "standalone")] assets: Option<PathBuf>,
+        #[cfg(feature = "standalone")] storage: PathBuf,
         library: &Path,
         icu: &str,
     ) -> Result<Self> {
@@ -101,14 +111,18 @@ impl Mobile {
             pixels: Vec::new(),
             size: [width as usize, height as usize],
             revision: 0,
+            #[cfg(feature = "standalone")]
             pointer: false,
+            #[cfg(feature = "standalone")]
             focused: None,
+            #[cfg(feature = "standalone")]
             secure: HashSet::new(),
+            #[cfg(feature = "standalone")]
             images: images::Assets::mobile(assets.clone()),
             #[cfg(feature = "standalone")]
             assets,
             #[cfg(feature = "standalone")]
-            storage: _storage,
+            storage,
             #[cfg(feature = "standalone")]
             network: None,
         })
@@ -127,8 +141,11 @@ impl Mobile {
     fn pump(&mut self) -> Result<String> {
         let mut events = Vec::new();
         let mut paint = false;
-        self.view.animate(Instant::now())?;
-        let previous_focus = self.focused;
+        #[cfg(feature = "standalone")]
+        let previous_focus = {
+            self.view.animate(Instant::now())?;
+            self.focused
+        };
         for _ in 0..512 {
             if let Some(&Reverse((when, task))) = self.tasks.peek()
                 && when <= Instant::now()
@@ -154,6 +171,14 @@ impl Mobile {
                         paint = true;
                     }
                 }
+                #[cfg(not(feature = "standalone"))]
+                Event::Output(message) => {
+                    if message["type"] != "layout" || message["revision"] != self.revision {
+                        return Err("Unexpected Fabric renderer response".into());
+                    }
+                    events.push(message);
+                }
+                #[cfg(feature = "standalone")]
                 Event::Output(mut message) => {
                     if message["type"] == "layout" && message["svg"] == true {
                         self.view.schedule_svg();
@@ -169,6 +194,7 @@ impl Mobile {
                     }
                     events.push(message);
                 }
+                #[cfg(feature = "standalone")]
                 Event::Keyboard(show) => {
                     if !show {
                         self.focused = None;
@@ -176,10 +202,18 @@ impl Mobile {
                 }
             }
         }
-        if !paint && events.is_empty() && previous_focus == self.focused {
+        #[cfg(feature = "standalone")]
+        let paint_or_focus = paint || previous_focus != self.focused;
+        #[cfg(not(feature = "standalone"))]
+        let paint_or_focus = paint;
+        if !paint_or_focus && events.is_empty() {
             return Ok(String::new());
         }
-        Ok(json!({"type":"clay","events":events,"paint":paint,"keyboard":self.focused.unwrap_or(0),"secure":self.focused.is_some_and(|tag| self.secure.contains(&tag))}).to_string())
+        #[cfg(feature = "standalone")]
+        let batch = json!({"type":"clay","events":events,"paint":paint,"keyboard":self.focused.unwrap_or(0),"secure":self.focused.is_some_and(|tag| self.secure.contains(&tag))});
+        #[cfg(not(feature = "standalone"))]
+        let batch = json!({"events":events,"paint":paint});
+        Ok(batch.to_string())
     }
 
     pub fn handle(&mut self, message: &str) -> std::result::Result<String, String> {
@@ -190,35 +224,66 @@ impl Mobile {
         if message.len() > LIMIT {
             return Err("Mobile message exceeds 8 MiB".into());
         }
-        let mut m: Value = serde_json::from_str(message)?;
+        let m: Value = serde_json::from_str(message)?;
         match m["type"].as_str() {
-            Some("tick") => return self.pump(),
-            Some("animated") => self.view.update(&m)?,
-            #[cfg(feature = "standalone")]
-            Some("network") => return Ok(self.network_message(&m)),
-            #[cfg(feature = "standalone")]
-            Some("storage") => return Ok(storage::reply(Some(&self.storage), &m)),
+            Some("tick") => self.pump(),
             Some("commit") => {
                 if m["revision"].as_u64() != Some(self.revision + 1) {
                     return Err("Bad Clay revision".into());
                 }
-                self.images.prepare(&mut m)?;
-                self.secure.clear();
-                let mut stack: Vec<_> = m["tree"]
-                    .as_array()
-                    .ok_or("Expected tree")?
-                    .iter()
-                    .collect();
-                while let Some(node) = stack.pop() {
-                    if node["attrs"]["type"] == "password" {
-                        self.secure
-                            .insert(node["tag"].as_i64().ok_or("Missing tag")?);
-                    }
-                    stack.extend(node["children"].as_array().ok_or("Missing children")?);
-                }
-                self.view.update(&m)?;
+                self.commit(m)?;
                 self.revision += 1;
+                Ok(String::new())
             }
+            #[cfg(feature = "standalone")]
+            _ => self.command(m),
+            #[cfg(not(feature = "standalone"))]
+            _ => Err("Fabric renderer accepts only commit and tick".into()),
+        }
+    }
+
+    #[cfg(not(feature = "standalone"))]
+    fn commit(&mut self, scene: Value) -> Result<()> {
+        let mut nodes: Vec<_> = scene["tree"]
+            .as_array()
+            .ok_or("Expected Fabric tree")?
+            .iter()
+            .collect();
+        while let Some(node) = nodes.pop() {
+            if !matches!(node["kind"].as_str(), Some("view" | "text" | "raw-text")) {
+                return Err("Unsupported Fabric drawing primitive".into());
+            }
+            nodes.extend(node["children"].as_array().ok_or("Missing children")?);
+        }
+        self.view.submit(&scene)
+    }
+}
+
+#[cfg(feature = "standalone")]
+impl Mobile {
+    fn commit(&mut self, mut m: Value) -> Result<()> {
+        self.images.prepare(&mut m)?;
+        self.secure.clear();
+        let mut stack: Vec<_> = m["tree"]
+            .as_array()
+            .ok_or("Expected tree")?
+            .iter()
+            .collect();
+        while let Some(node) = stack.pop() {
+            if node["attrs"]["type"] == "password" {
+                self.secure
+                    .insert(node["tag"].as_i64().ok_or("Missing tag")?);
+            }
+            stack.extend(node["children"].as_array().ok_or("Missing children")?);
+        }
+        self.view.update(&m)
+    }
+
+    fn command(&mut self, mut m: Value) -> Result<String> {
+        match m["type"].as_str() {
+            Some("animated") => self.view.update(&m)?,
+            Some("network") => return Ok(self.network_message(&m)),
+            Some("storage") => return Ok(storage::reply(Some(&self.storage), &m)),
             Some("imageSize") => {
                 if let (Some(uri), Some(data)) = (m["uri"].as_str(), m["data"].as_str()) {
                     self.images.store(uri, data);

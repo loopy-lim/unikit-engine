@@ -1,3 +1,4 @@
+#[cfg(feature = "standalone")]
 #[path = "motion.rs"]
 mod motion;
 use crate::{Event, Result, dispatch};
@@ -6,6 +7,7 @@ use std::ffi::{CString, c_char, c_void};
 use std::ptr::null_mut;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+#[cfg(feature = "standalone")]
 use unicode_segmentation::UnicodeSegmentation;
 
 type Ptr = *mut c_void;
@@ -19,6 +21,7 @@ pub struct Task {
     id: u64,
 }
 
+#[cfg(feature = "standalone")]
 #[repr(C)]
 #[derive(Default)]
 struct Pointer {
@@ -40,6 +43,7 @@ struct Pointer {
     precise: usize,
 }
 
+#[cfg(feature = "standalone")]
 #[repr(C)]
 struct Key {
     size: usize,
@@ -89,8 +93,11 @@ api! {
     lynx_windowless_renderer_create_with_finalizer: (i32, Ptr, Option<extern "C" fn(Ptr, Ptr)>) -> Ptr;
     lynx_windowless_renderer_bind_on_software_present: (Ptr, extern "C" fn(Ptr, *const u8, usize, usize) -> bool);
     lynx_windowless_renderer_bind_on_post_task: (Ptr, extern "C" fn(Ptr, Task, u64));
+    #[cfg(feature = "standalone")]
     lynx_windowless_renderer_send_pointer_event: (Ptr, *mut Pointer);
+    #[cfg(feature = "standalone")]
     lynx_windowless_renderer_send_key_event: (Ptr, *mut Key);
+    #[cfg(feature = "standalone")]
     lynx_windowless_renderer_bind_show_text_input: (Ptr, extern "C" fn(Ptr, bool));
     lynx_windowless_renderer_run_task: (Ptr, Task);
     lynx_windowless_renderer_release: (Ptr);
@@ -122,6 +129,7 @@ api! {
     lynx_update_meta_set_update_data: (Ptr, Ptr);
     lynx_update_meta_release: (Ptr);
     napi_create_function_weak: (Ptr, Str, usize, Callback, Ptr, *mut Ptr) -> i32;
+    #[cfg(feature = "standalone")]
     napi_create_uint32_weak: (Ptr, u32, *mut Ptr) -> i32;
     napi_set_named_property_weak: (Ptr, Ptr, Str, Ptr) -> i32;
     napi_get_cb_info_weak: (Ptr, Ptr, *mut usize, *mut Ptr, *mut Ptr, *mut Ptr) -> i32;
@@ -186,6 +194,7 @@ extern "C" fn present(_: Ptr, bytes: *const u8, stride: usize, height: usize) ->
     true
 }
 
+#[cfg(feature = "standalone")]
 extern "C" fn keyboard(_: Ptr, show: bool) {
     dispatch(Event::Keyboard(show));
 }
@@ -290,6 +299,7 @@ extern "C" fn send(env: Ptr, info: Ptr) -> Ptr {
         serde_json::from_slice::<serde_json::Value>(&bytes[..size])
     };
     dispatch(match message {
+        #[cfg(feature = "standalone")]
         Ok(message) if message["type"] == "grapheme" => {
             let text = message["text"].as_str().unwrap_or_default();
             let mut clusters = text.graphemes(true);
@@ -317,6 +327,12 @@ pub struct View {
     view: Ptr,
     client: Ptr,
     loaded: bool,
+    #[cfg(feature = "standalone")]
+    input: Interaction,
+}
+
+#[cfg(feature = "standalone")]
+struct Interaction {
     pointer_events: bool,
     contact: bool,
     motion: motion::Motion,
@@ -373,14 +389,18 @@ impl View {
                 view: null_mut(),
                 client: null_mut(),
                 loaded: false,
-                pointer_events: false,
-                contact: false,
-                motion: motion::Motion::default(),
-                svg_deadline: None,
-                start: Instant::now(),
+                #[cfg(feature = "standalone")]
+                input: Interaction {
+                    pointer_events: false,
+                    contact: false,
+                    motion: motion::Motion::default(),
+                    svg_deadline: None,
+                    start: Instant::now(),
+                },
             };
             (api.lynx_windowless_renderer_bind_on_software_present)(renderer, present);
             (api.lynx_windowless_renderer_bind_on_post_task)(renderer, post);
+            #[cfg(feature = "standalone")]
             (api.lynx_windowless_renderer_bind_show_text_input)(renderer, keyboard);
             let builder = (api.lynx_view_builder_create)();
             if builder.is_null() {
@@ -429,19 +449,22 @@ impl View {
             (self.api.lynx_windowless_renderer_run_task)(self.renderer, task);
         }
     }
+}
 
+#[cfg(feature = "standalone")]
+impl View {
     pub fn pointer(&mut self, phase: i32, [x, y]: [f64; 2], down: bool, [dx, dy]: [f64; 2]) {
         if phase == 2 {
-            self.contact = self.pointer_events;
+            self.input.contact = self.input.pointer_events;
         }
-        let touch = self.contact && (0..=3).contains(&phase);
+        let touch = self.input.contact && (0..=3).contains(&phase);
         if phase == 0 || phase == 1 {
-            self.contact = false;
+            self.input.contact = false;
         }
         let mut event = Pointer {
             size: size_of::<Pointer>(),
             phase,
-            timestamp: self.start.elapsed().as_micros() as usize,
+            timestamp: self.input.start.elapsed().as_micros() as usize,
             x,
             y,
             kind: if touch { 2 } else { 1 },
@@ -479,7 +502,7 @@ impl View {
         for kind in [2, 1] {
             let mut event = Key {
                 size: size_of::<Key>(),
-                timestamp: self.start.elapsed().as_micros() as f64,
+                timestamp: self.input.start.elapsed().as_micros() as f64,
                 kind,
                 physical: logical,
                 logical,
@@ -498,16 +521,18 @@ impl View {
     }
 
     pub fn schedule_svg(&mut self) {
-        self.svg_deadline
+        self.input
+            .svg_deadline
             .get_or_insert_with(|| Instant::now() + Duration::from_millis(17));
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn animation_deadline(&self) -> Option<Instant> {
-        self.motion
+        self.input
+            .motion
             .deadline
             .into_iter()
-            .chain(self.svg_deadline)
+            .chain(self.input.svg_deadline)
             .min()
     }
 
@@ -520,12 +545,12 @@ impl View {
     }
 
     pub fn animate(&mut self, now: Instant) -> Result<()> {
-        if self.svg_deadline.is_some_and(|due| due <= now) {
-            self.svg_deadline = None;
+        if self.input.svg_deadline.is_some_and(|due| due <= now) {
+            self.input.svg_deadline = None;
             self.update(&serde_json::json!({"type":"paintSvg"}))?;
         }
-        if self.motion.deadline.is_some_and(|due| due <= now) {
-            let (styles, events) = self.motion.tick(now);
+        if self.input.motion.deadline.is_some_and(|due| due <= now) {
+            let (styles, events) = self.input.motion.tick(now);
             if !styles.is_empty() {
                 self.update(&serde_json::json!({"type":"styles","styles":styles}))?;
             }
@@ -539,7 +564,7 @@ impl View {
             let ops = message["ops"]
                 .as_array()
                 .ok_or("Missing animation commands")?;
-            Self::notify(self.motion.apply(ops, Instant::now()));
+            Self::notify(self.input.motion.apply(ops, Instant::now()));
             return Ok(());
         }
         if message["type"] == "commit" {
@@ -549,10 +574,16 @@ impl View {
                         .as_array()
                         .is_some_and(|items| items.iter().any(listens))
             }
-            self.pointer_events = message["tree"]
+            self.input.pointer_events = message["tree"]
                 .as_array()
                 .is_some_and(|items| items.iter().any(listens));
         }
+        self.submit(message)
+    }
+}
+
+impl View {
+    pub fn submit(&mut self, message: &serde_json::Value) -> Result<()> {
         let json = CString::new(serde_json::to_vec(message)?)?;
         let api = self.api;
         unsafe {
@@ -561,7 +592,10 @@ impl View {
                 return Err("Invalid Clay template data".into());
             }
             if !self.loaded {
+                #[cfg(feature = "standalone")]
                 static SOURCE: &str = concat!(include_str!("bridge.lynxml"), "\0");
+                #[cfg(not(feature = "standalone"))]
+                static SOURCE: &str = concat!(include_str!("fabric.lynxml"), "\0");
                 (api.lynx_view_load_lynx_ml)(
                     self.view,
                     SOURCE.as_ptr().cast(),
