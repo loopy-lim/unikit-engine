@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {project} from '../../src/project.mjs';
 import {metroConfig} from '../../src/runtime.mjs';
-import {compileHermes} from '../../src/macos.mjs';
+import {bundleMacApp, compileHermes} from '../../src/macos.mjs';
 
 if (process.platform !== 'darwin') throw new Error('Requires macOS');
 const rustra = process.argv[2] === '--benchmark-default';
@@ -30,15 +30,22 @@ try {
   const args = [resolve('runtime/portable/init.js'), out];
   const options = {cwd: root, stdio: 'inherit', timeout: 20000};
   if (bunBenchmark) {
-    const bytecode = hermesBenchmark && compileHermes(root, out);
-    const modes = rustra && process.argv[3] ? ['rustra-baseline', 'rustra'] :
+    const compareDefault = rustra && process.argv[3];
+    const previous = compareDefault && compileHermes(root, out);
+    let bytecode;
+    if (hermesBenchmark) {
+      const dir = mkdtempSync(join(root, 'hermes-'));
+      bytecode = compileHermes(dir, await bundleMacApp(p, dir, 'hermes'));
+    }
+    const modes = compareDefault ? ['rustra-baseline', 'rustra'] :
       hermesBenchmark ? ['partial', rustra ? 'rustra' : 'hermes'] : process.argv[3] ? ['baseline', 'full', 'partial'] : ['full', 'partial'];
-    for (let i = 0; i < 5; ++i) {
-      for (const mode of modes) {
+    for (let i = 0; i < (compareDefault ? 10 : 5); ++i) {
+      for (const mode of compareDefault && i % 2 === 0 ? [...modes].reverse() : modes) {
         console.log(`round=${i + 1} variant=${mode}`);
         if (mode === 'hermes' || mode === 'rustra' || mode === 'rustra-baseline') {
           const host = mode === 'rustra-baseline' ? resolve(process.argv[3], 'rustra-app-test') : resolve(`.build/portable/${mode}-app-test`);
-          execFileSync(host, [...bytecode, p.app], {...options,
+          const files = mode === 'rustra-baseline' ? previous : bytecode;
+          execFileSync(host, [...files, p.app], {...options,
             env: {...process.env, UNIKIT_TEST_RENDER: 'full'}});
           continue;
         }

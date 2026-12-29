@@ -55,7 +55,13 @@ try {
   writeFileSync(join(root, 'tls.conf'), '[req]\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\n[ext]\nsubjectAltName=IP:127.0.0.1\nbasicConstraints=critical,CA:TRUE\n');
   exec('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-config', 'tls.conf',
     '-subj', '/CN=127.0.0.1', '-keyout', 'tls.key', '-out', 'tls.crt']);
-  writeFileSync(join(root, 'babel.config.js'), "module.exports = {presets: ['module:@react-native/babel-preset']};\n");
+  writeFileSync(join(root, 'babel.config.js'), `
+    module.exports = api => {
+      const profile = api.caller(caller => caller?.unstable_transformProfile);
+      if (profile !== 'hermes-stable') throw new Error('Missing Hermes transform profile');
+      return {presets: ['module:@react-native/babel-preset']};
+    };
+  `);
   writeFileSync(join(root, 'app.json'), JSON.stringify({name: 'Probe'}));
   writeFileSync(join(root, 'failure.js'), 'throw new Error("expected Hermes failure");\n');
   const custom = process.argv.includes('--calculator');

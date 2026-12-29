@@ -38,11 +38,14 @@ export function macHost(engine = macEngine) {
   }
 }
 
-export async function bundleMacApp(p, dir) {
+export async function bundleMacApp(p, dir, engine = 'jsc') {
   const {metro, config} = await metroConfig(p);
   config.resolver.useWatchman = false;
   const out = join(dir, 'app.bundle.js');
-  const {assets} = await metro.runBuild(config, {entry: p.entry, platform: 'ios', dev: false, minify: false, assets: true, out});
+  const {assets} = await metro.runBuild(config, {
+    entry: p.entry, platform: 'ios', dev: false, minify: false, assets: true, out,
+    unstable_transformProfile: engine.startsWith('hermes') ? 'hermes-stable' : 'default',
+  });
   stageAssets(dir, assets);
   return out;
 }
@@ -64,7 +67,7 @@ export async function macos(p, engine = macEngine, modules = []) {
   if (modules.length && engine !== 'bun') throw new Error('--module requires Bun');
   const dir = mkdtempSync(join(tmpdir(), 'unikit-macos-'));
   try {
-    const out = await bundleMacApp(p, dir);
+    const out = await bundleMacApp(p, dir, engine);
     if (engine === 'bun') {
       await launchWindows(p, 'bun', undefined, start => start([join(portable, 'bun.mjs'), host, init, out, p.app, ...modules]));
     } else {
@@ -112,7 +115,7 @@ export async function patchMacApp(p, output = join(p.root, 'dist'), version, key
   if (config.format !== 'UKHBC001') throw new Error('Build Hermes with --update-key first');
   const dir = mkdtempSync(join(tmpdir(), 'unikit-patch-'));
   try {
-    const source = await bundleMacApp(p, dir);
+    const source = await bundleMacApp(p, dir, config.engine);
     for (const file of readdirSync(dir, {recursive: true})) {
       if (!file.startsWith('assets/') || !lstatSync(join(dir, file)).isFile()) continue;
       const asset = join(resources, file);
@@ -224,7 +227,7 @@ export async function buildMacApp(p, output = join(p.root, 'dist'), id, packageD
   let keepBackup = false;
   try {
     mkdirSync(resources, {recursive: true});
-    const source = await bundleMacApp(p, resources);
+    const source = await bundleMacApp(p, resources, engine);
     if (engine.startsWith('hermes')) {
       compileHermes(resources, source);
       rmSync(source);

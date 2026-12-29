@@ -20,13 +20,14 @@ for (const [index, name] of ['HelloWorld', 'RiderApp'].entries()) {
   const cwd = process.cwd();
   try {
     process.chdir(p.root);
-    const out = await bundleMacApp(p, dir);
     if (hermes) {
-      const bytecode = compileHermes(dir, out);
+      const hbc = mkdtempSync(join(dir, 'hermes-'));
+      const bytecode = compileHermes(hbc, await bundleMacApp(p, hbc, 'hermes'));
       for (const name of ['hermes-app-test', 'rustra-app-test']) {
         execFileSync(join(cwd, '.build/portable', name), [...bytecode, p.app], {stdio: 'inherit', timeout: 20000});
       }
     }
+    const out = await bundleMacApp(p, dir);
     execFileSync(host, [init, out, p.app], {stdio: 'inherit', timeout: 20000});
     execFileSync('bun', [bun, addon, init, out, p.app], {stdio: 'inherit', timeout: 20000});
   } finally {
