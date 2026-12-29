@@ -6,7 +6,7 @@ import { dirname, join, relative } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
-import { CLAY_COMMIT, CLAY_DIR, CLAY_PATCH, CLAY_PLATFORMS, CLAY_RELEASE, clayHost, claySDK, extractZip, installBuiltClaySDK, installClaySDK, stageClaySDK } from '../src/clay-sdk.mjs';
+import { CLAY_COMMIT, CLAY_DIR, CLAY_FONTCONFIG, CLAY_PATCH, CLAY_PLATFORMS, CLAY_RELEASE, clayHost, claySDK, extractZip, installBuiltClaySDK, installClaySDK, stageClaySDK } from '../src/clay-sdk.mjs';
 import { sourceTarget } from '../src/clay-source.mjs';
 
 const cli = fileURLToPath(new URL('../src/clay-sdk.mjs', import.meta.url));
@@ -155,6 +155,9 @@ test('source targets use the official desktop package and headless renderer for 
     const {target, asset, args} = sourceTarget(platform);
     assert.equal(asset, CLAY_PLATFORMS[platform].asset);
     assert.ok(target.endsWith(':package_sdk'));
+    for (const key of ['skia_use_fontconfig', 'flutter_use_fontconfig']) {
+      assert.equal(args.includes(`${key} = true`), platform === 'linux-x64');
+    }
     assert.ok(args.includes(`target_cpu = "${platform.split('-')[1]}"`));
     for (const key of ['is_headless', 'enable_clay', 'enable_napi_binding']) assert.ok(args.includes(`${key} = true`));
   }
@@ -183,10 +186,23 @@ hostTest('local builds require the pinned patch and verify before replacing the 
   assert.ok(readFileSync(join(copied.dir, 'UNIKIT-CHANGES'), 'utf8').includes(CLAY_COMMIT));
   const options = {dir, fetch: assert.fail};
   assert.equal((await installClaySDK(options)).source, CLAY_COMMIT);
+  if (platform === 'linux-x64') {
+    assert.equal(copied.fontconfig, CLAY_FONTCONFIG);
+    const manifest = join(copied.dir, 'clay-sdk.json');
+    const valid = readFileSync(manifest);
+    writeFileSync(manifest, JSON.stringify({...JSON.parse(valid), fontconfig: undefined}));
+    assert.throws(() => claySDK(join(dir, 'moved')), /Fontconfig.*--rebuild/);
+    writeFileSync(manifest, valid);
+    const definition = join(copied.dir, 'fontconfig.gn');
+    const original = readFileSync(definition);
+    writeFileSync(definition, 'changed');
+    assert.throws(() => claySDK(join(dir, 'moved')), /Invalid locally built Clay SDK file: fontconfig.gn/);
+    writeFileSync(definition, original);
+  }
   writeFileSync(built.icu, 'corrupt');
   await assert.rejects(installClaySDK(options), /Invalid locally built/);
   writeFileSync(join(copied.dir, 'shutdown.patch'), 'changed');
-  assert.throws(() => claySDK(join(dir, 'moved')), /Invalid locally built/);
+  assert.throws(() => claySDK(join(dir, 'moved')), /Invalid locally built Clay SDK file: shutdown.patch/);
 });
 
 test('extractZip inflates stored and deflated entries, creates parents, normalizes modes, and verifies CRCs', t => {

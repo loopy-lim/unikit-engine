@@ -40,13 +40,17 @@ export function androidClaySDK(dir = dest) {
   return {dir, platform: 'android-arm64', source: info.source, sha256: info.files[library]};
 }
 
-export function installAndroid(src, binary, commit, env) {
+export function androidExports(binary, env) {
   const tools = join(env.ANDROID_NDK, `toolchains/llvm/prebuilt/${process.platform}-x86_64/bin`);
   const headers = execFileSync(join(tools, 'llvm-readelf'), ['-h', '-l', binary], {encoding: 'utf8'});
   const loads = headers.split('\n').filter(line => /^\s*LOAD\s/.test(line));
-  if (!/Machine:\s+AArch64/.test(headers) || !loads.length || loads.some(line => Number(line.trim().split(/\s+/).at(-1)) < 16384)) throw new Error('Expected ARM64 Clay with 16 KiB page alignment');
+  if (!/Machine:\s+AArch64/.test(headers) || !loads.length || !loads.every(line => Number(line.trim().split(/\s+/).at(-1)) >= 16384)) throw new Error('Expected ARM64 Clay with 16 KiB page alignment');
   const exports = execFileSync(join(tools, 'llvm-nm'), ['-D', '--defined-only', binary], {encoding: 'utf8', maxBuffer: 16 * 1024 * 1024});
-  const names = new Set(exports.split('\n').map(line => line.trim().split(/\s+/).at(-1)));
+  return new Set(exports.split('\n').map(line => line.trim().split(/\s+/).at(-1)));
+}
+
+export function installAndroid(src, binary, commit, env) {
+  const names = androidExports(binary, env);
   for (const [, symbol] of readFileSync(join(root, 'runtime/rust/clay/src/sdk.rs'), 'utf8').matchAll(/^    ((?:lynx|napi)_\w+):/gm)) {
     if (!names.has(symbol)) throw new Error(`Missing Clay symbol: ${symbol}`);
   }

@@ -9,9 +9,11 @@ import {crc32, inflateRawSync} from 'node:zlib';
 export const CLAY_RELEASE = '4.3.0';
 export const CLAY_COMMIT = 'd2e1ad34870e694e823666276824ead235e904bf';
 export const CLAY_PATCH = '7dce54ad23e4f2d1ba86794e6764e0db2ed23ad00ca720f2820ea3e5838b2d09';
+export const CLAY_FONTCONFIG = '0f7b48a07589035e7d6bcf5231a528815dbf4764ed32b05974a2dd1e3b941ea7';
 const sha256 = file => createHash('sha256').update(readFileSync(file)).digest('hex');
 const origin = `https://github.com/lynx-family/lynx/releases/download/${CLAY_RELEASE}/`;
 const fix = 'run npm run clay:build in the UniKit source checkout';
+const rebuild = 'run npm run clay:source -- --rebuild in the UniKit source checkout';
 const bundles = ['bundles/LynxResources.bundle/Contents/Resources/lynx_core.js', 'bundles/LynxDebugResources.bundle/Contents/Resources/lynx_core_dev.js'];
 const scripts = ['lynx_core.js', 'lynx_core_dev.js'];
 export const CLAY_PLATFORMS = Object.fromEntries([
@@ -135,6 +137,11 @@ export function claySDK(root, platform = clayHost()) {
   const paths = {};
   const files = {library: spec.library, icu: spec.icu, core: spec.core[0], debug: spec.core[1]};
   if (built) files.patch = 'shutdown.patch';
+  if (built && platform === 'linux-x64') {
+    if (info.fontconfig !== CLAY_FONTCONFIG) throw new Error(`Missing or invalid Clay Fontconfig support: ${rebuild}`);
+    files.fontconfig = 'fontconfig.gn';
+  }
+  const pinned = {patch: CLAY_PATCH, fontconfig: CLAY_FONTCONFIG};
   for (const [field, file] of Object.entries(files)) {
     let path = dir;
     for (const part of file.split('/')) {
@@ -142,15 +149,16 @@ export function claySDK(root, platform = clayHost()) {
       if (lstatSync(path, {throwIfNoEntry: false})?.isSymbolicLink()) throw new Error(`Unexpected link in Clay SDK: ${path}`);
     }
     const stat = lstatSync(path, {throwIfNoEntry: false});
-    if (!stat?.isFile() || stat.size === 0) throw new Error(`Incomplete Clay SDK in ${dir}: missing ${file}: ${fix}`);
-    if (built && sha256(path) !== (field === 'patch' ? CLAY_PATCH : info.files?.[file])) {
-      throw new Error(`Invalid locally built Clay SDK file: ${file}. Run npm run clay:source`);
+    if (!stat?.isFile() || stat.size === 0) throw new Error(`Incomplete Clay SDK in ${dir}: missing ${file}: ${built ? rebuild : fix}`);
+    if (built && sha256(path) !== (pinned[field] ?? info.files?.[file])) {
+      throw new Error(`Invalid locally built Clay SDK file: ${file}: ${rebuild}`);
     }
     paths[field] = path;
   }
   checkBinary(paths.library, platform);
   return {library: paths.library, icu: paths.icu, core: paths.core, dir, platform, version: CLAY_RELEASE,
-    ...(built && {source: CLAY_COMMIT, patch: CLAY_PATCH, sha256: info.sha256})};
+    ...(built && {source: CLAY_COMMIT, patch: CLAY_PATCH, sha256: info.sha256}),
+    ...(paths.fontconfig && {fontconfig: CLAY_FONTCONFIG})};
 }
 
 const trusted = url => {
@@ -243,7 +251,13 @@ function installArchive(zip, dir, info, patch, verify) {
       const spec = layout(platform);
       info.files = Object.fromEntries([spec.library, spec.icu, ...spec.core].map(file => [file, sha256(join(sdk, file))]));
       writeFileSync(join(sdk, 'shutdown.patch'), readFileSync(patch), {flag: 'wx'});
-      writeFileSync(join(sdk, 'UNIKIT-CHANGES'), `UniKit modified Lynx ${info.source}: release Clay services and drain callbacks before destroying task runners. See shutdown.patch.\n`, {flag: 'wx'});
+      let changes = `UniKit modified Lynx ${info.source}: release Clay services and drain callbacks before destroying task runners. See shutdown.patch.\n`;
+      if (platform === 'linux-x64') {
+        info.fontconfig = CLAY_FONTCONFIG;
+        writeFileSync(join(sdk, 'fontconfig.gn'), readFileSync(new URL('../runtime/rust/clay/fontconfig.gn', import.meta.url)), {flag: 'wx'});
+        changes += 'Linux: enable system font fallback with Fontconfig. See fontconfig.gn.\n';
+      }
+      writeFileSync(join(sdk, 'UNIKIT-CHANGES'), changes, {flag: 'wx'});
     }
     writeFileSync(join(sdk, 'clay-sdk.json'), JSON.stringify(info) + '\n', {flag: 'wx'});
     claySDK(staging, platform);

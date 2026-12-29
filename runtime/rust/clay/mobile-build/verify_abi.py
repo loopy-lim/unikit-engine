@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Verify mobile Clay windowless shared library ABI, symbols, and runtime deps."""
+from __future__ import annotations
+
 import argparse
 import os
 import re
@@ -45,6 +47,7 @@ REQUIRED_SYMBOLS = [
     "lynx_update_meta_set_update_data",
     "lynx_update_meta_release",
     "napi_create_function_weak",
+    "napi_create_uint32_weak",
     "napi_set_named_property_weak",
     "napi_get_cb_info_weak",
     "napi_get_value_string_utf8_weak",
@@ -130,9 +133,11 @@ def verify_android(lib: Path, include_dir: Path | None, ndk: Path):
     )
 
 
-def verify_ios(lib: Path, include_dir: Path | None, simulator: bool):
+def verify_ios(lib: Path, include_dir: Path | None, label: str):
+    simulator = label.startswith("ios-sim-")
+    arch = "x86_64" if label == "ios-sim-x64" else "arm64"
     file_out = run_capture(["file", str(lib)])
-    assert "Mach-O 64-bit dynamically linked shared library arm64" in file_out, (
+    assert f"Mach-O 64-bit dynamically linked shared library {arch}" in file_out, (
         f"Unexpected Mach-O type: {file_out}"
     )
 
@@ -161,7 +166,7 @@ def verify_ios(lib: Path, include_dir: Path | None, simulator: bool):
 
     if include_dir is not None:
         sdk = "iphonesimulator" if simulator else "iphoneos"
-        target = "arm64-apple-ios13.0-simulator" if simulator else "arm64-apple-ios13.0"
+        target = f"{arch}-apple-ios13.0-simulator" if simulator else "arm64-apple-ios13.0"
         check_cc = Path(__file__).resolve().parent / "abi_link_check.cc"
         with tempfile.TemporaryDirectory() as tmp:
             out_bin = Path(tmp) / "abi_link_check"
@@ -185,7 +190,6 @@ def verify_ios(lib: Path, include_dir: Path | None, simulator: bool):
                 check=True,
             )
 
-    label = "ios-sim-arm64" if simulator else "ios-device-arm64"
     print(
         f"PASS {label}: {lib} ({lib.stat().st_size} bytes), "
         f"platform={expected_platform}, deps={len(deps)}, "
@@ -199,7 +203,7 @@ def main():
     parser.add_argument(
         "--platform",
         required=True,
-        choices=["android-arm64", "ios-sim-arm64", "ios-device-arm64"],
+        choices=["android-arm64", "ios-sim-arm64", "ios-sim-x64", "ios-device-arm64"],
     )
     parser.add_argument("--library", required=True, type=Path)
     parser.add_argument("--include-dir", type=Path)
@@ -212,11 +216,7 @@ def main():
             sys.exit("error: --android-ndk or ANDROID_NDK is required for android-arm64")
         verify_android(args.library, args.include_dir, ndk)
     else:
-        verify_ios(
-            args.library,
-            args.include_dir,
-            simulator=(args.platform == "ios-sim-arm64"),
-        )
+        verify_ios(args.library, args.include_dir, args.platform)
 
 
 if __name__ == "__main__":

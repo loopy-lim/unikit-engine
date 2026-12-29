@@ -5,7 +5,7 @@ import {availableParallelism} from 'node:os';
 import {delimiter, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
-import {CLAY_COMMIT, CLAY_DIR, CLAY_PATCH, CLAY_PLATFORMS, clayHost, claySDK, installBuiltClaySDK} from './clay-sdk.mjs';
+import {CLAY_COMMIT, CLAY_DIR, CLAY_FONTCONFIG, CLAY_PATCH, CLAY_PLATFORMS, clayHost, claySDK, installBuiltClaySDK} from './clay-sdk.mjs';
 import {ANDROID_SOURCE as mobileSource, configureNDK, installAndroid, patchAndroid} from './clay-android.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -23,7 +23,8 @@ export function sourceTarget(platform) {
     use_ndk_static_cxx: false, enable_linker_map: false, enable_clay: true, is_headless: true,
     skia_enable_flutter_defines: true, skia_use_dng_sdk: false, skia_use_sfntly: false,
     skia_enable_pdf: false, skia_enable_svg: true, enable_svg: true, skia_enable_skottie: true,
-    skia_use_x11: false, skia_use_wuffs: true, skia_use_expat: true, skia_use_fontconfig: false,
+    skia_use_x11: false, skia_use_wuffs: true, skia_use_expat: true, skia_use_fontconfig: os === 'linux',
+    ...(os === 'linux' && {flutter_use_fontconfig: true}),
     clay_enable_skshaper: true, skia_use_icu: true, allow_deprecated_api_calls: true,
     stripped_symbols: true, is_official_build: true, enable_lto: false, enable_lepusng_worklet: true,
     enable_napi_binding: true, enable_inspector: true, jsengine_type: 'quickjs', is_debug: false,
@@ -68,6 +69,19 @@ function patchDesktop(src, env) {
   else if (changes !== readFileSync(patch, 'utf8')) throw new Error(`Unexpected edits in ${src}; choose a fresh --work-dir`);
 }
 
+function linuxFontconfig(src) {
+  const source = join(root, 'runtime/rust/clay/fontconfig.gn');
+  const dir = join(src, 'build/secondary/third_party/fontconfig');
+  const target = join(dir, 'BUILD.gn');
+  if (hash(source) !== CLAY_FONTCONFIG) throw new Error('Unexpected Clay fontconfig definition');
+  if (existsSync(join(src, 'third_party/fontconfig/BUILD.gn'))) throw new Error('Unexpected Lynx fontconfig override');
+  mkdirSync(dir, {recursive: true});
+  if (!existsSync(target)) writeFileSync(target, readFileSync(source), {flag: 'wx'});
+  if (!lstatSync(target).isFile() || hash(target) !== CLAY_FONTCONFIG) {
+    throw new Error('Unexpected Clay fontconfig target');
+  }
+}
+
 function dependencies(work, src, env, python, commit) {
   const mobile = commit === mobileSource;
   const habitat = mobile ? '0.3.151' : '0.3.150';
@@ -99,6 +113,12 @@ function dependencies(work, src, env, python, commit) {
   writeFileSync(installed, `${commit}\n`);
 }
 
+export function prepareMobileSource(work, env, python) {
+  const src = checkout(work, env, mobileSource);
+  dependencies(work, src, env, python, mobileSource);
+  return src;
+}
+
 function main(argv) {
   const {values} = parseArgs({args: argv, options: {help: {type: 'boolean'}, 'work-dir': {type: 'string'}, jobs: {type: 'string'}, python: {type: 'string'}, rebuild: {type: 'boolean'}, android: {type: 'boolean'}}});
   if (values.help) return console.log('clay-source [--android] [--work-dir PATH] [--jobs N] [--python PYTHON] [--rebuild]');
@@ -122,6 +142,7 @@ function main(argv) {
   const src = checkout(work, env, commit);
   dependencies(work, src, env, values.python ?? (windows ? 'python' : 'python3'), commit);
   if (!android) patchDesktop(src, env);
+  if (!android && platform === 'linux-x64') linuxFontconfig(src);
   const {args, asset, target} = android ? patchAndroid(src, env, patch) : sourceTarget(platform);
   const out = android ? 'out/UniKitAndroid' : 'out/UniKit';
   mkdirSync(join(src, out), {recursive: true});

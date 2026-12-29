@@ -1,4 +1,5 @@
 #!/bin/bash
+# Builds an iOS Simulator .app around an unmodified RN bundle.
 set -euo pipefail
 
 if (( $# != 3 )); then
@@ -41,12 +42,39 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 
+CLAY=0
+clay=
+if [[ -f "$INPUT_DIR/clay.enabled" ]]; then
+  CLAY=1
+  clay="${UNIKIT_IOS_CLAY_SDK:-$REPO_ROOT/.build/clay-mobile-sdk/ios-sim-arm64}"
+  for file in libLynxClayWindowless.dylib icudtl.dat clay-sdk.json UNIKIT-CHANGES; do
+    if [[ ! -f "$clay/$file" ]]; then
+      echo "error: missing $clay/$file: run node src/clay-ios.mjs on macOS or point UNIKIT_IOS_CLAY_SDK at a verified SDK directory" >&2
+      exit 1
+    fi
+  done
+  if [[ "$(od -An -tx1 -N4 "$clay/libLynxClayWindowless.dylib" | tr -d ' \n')" != "cffaedfe" ]]; then
+    echo "error: $clay/libLynxClayWindowless.dylib is not a 64-bit Mach-O library" >&2
+    exit 1
+  fi
+  node "$REPO_ROOT/src/clay-ios.mjs" --check --dir "$clay" >/dev/null
+fi
+
 export CARGO_TARGET_DIR="${UNIKIT_IOS_TARGET_DIR:-$REPO_ROOT/.build/ios-host/cargo-target}"
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
 TARGET="aarch64-apple-ios-sim"
+ARCH=arm64
+if (( ! CLAY )) && [[ $(uname -m) == x86_64 ]]; then
+  TARGET=x86_64-apple-ios
+  ARCH=x86_64
+fi
 EXEC_NAME="UniKitHost"
 
-cargo build --locked --manifest-path "$SCRIPT_DIR/Cargo.toml" --target "$TARGET"
+features=()
+if (( CLAY )); then
+  features=(--no-default-features --features clay)
+fi
+cargo build --locked --manifest-path "$SCRIPT_DIR/Cargo.toml" --target "$TARGET" ${features[@]+"${features[@]}"}
 
 LIB_PATH="$CARGO_TARGET_DIR/$TARGET/debug/libunikit_ios_host.a"
 if [[ ! -f "$LIB_PATH" ]]; then
@@ -58,7 +86,7 @@ mkdir -p "$(dirname "$OUTPUT_APP")"
 mkdir "$OUTPUT_APP"
 
 xcrun --sdk iphonesimulator swiftc \
-  -target arm64-apple-ios17.0-simulator \
+  -target "$ARCH-apple-ios17.0-simulator" \
   -parse-as-library \
   -import-objc-header "$SCRIPT_DIR/bridge.h" \
   "$SCRIPT_DIR/Sources/HostBridge.swift" \
@@ -66,6 +94,7 @@ xcrun --sdk iphonesimulator swiftc \
   "$SCRIPT_DIR/Sources/AppDelegate.swift" \
   "$LIB_PATH" \
   -framework UIKit \
+  -framework AudioToolbox \
   -framework Foundation \
   -framework CoreGraphics \
   -framework QuartzCore \
@@ -76,6 +105,16 @@ cp "$INPUT_DIR/bridge.js" "$OUTPUT_APP/bridge.js"
 cp "$INPUT_DIR/app.bundle.js" "$OUTPUT_APP/app.bundle.js"
 if [[ -d "$INPUT_DIR/assets" ]]; then
   cp -R "$INPUT_DIR/assets" "$OUTPUT_APP/assets"
+fi
+
+if (( CLAY )); then
+  mkdir "$OUTPUT_APP/Frameworks" "$OUTPUT_APP/clay"
+  cp "$clay/libLynxClayWindowless.dylib" "$OUTPUT_APP/Frameworks/"
+  cp "$clay/icudtl.dat" "$clay/UNIKIT-CHANGES" "$OUTPUT_APP/clay/"
+  cp "$REPO_ROOT/runtime/rust/clay/"{LYNX-LICENSE,LYNX-NOTICE,CLAY-LICENSE,CLAY-LICENSE.flutter} "$OUTPUT_APP/clay/"
+  chmod 755 "$OUTPUT_APP/Frameworks/libLynxClayWindowless.dylib"
+  codesign --force --sign - "$OUTPUT_APP/Frameworks/libLynxClayWindowless.dylib"
+  codesign --verify "$OUTPUT_APP/Frameworks/libLynxClayWindowless.dylib"
 fi
 
 cat > "$OUTPUT_APP/Info.plist" <<EOF
@@ -142,4 +181,5 @@ cat > "$OUTPUT_APP/Info.plist" <<EOF
 EOF
 
 codesign --force --sign - "$OUTPUT_APP"
+codesign --verify "$OUTPUT_APP"
 printf '%s\n' "$OUTPUT_APP"

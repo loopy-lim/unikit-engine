@@ -64,6 +64,7 @@ static const void* const kRequiredSymbols[] = {
     reinterpret_cast<const void*>(&lynx_update_meta_set_update_data),
     reinterpret_cast<const void*>(&lynx_update_meta_release),
     reinterpret_cast<const void*>(&napi_create_function_weak),
+    reinterpret_cast<const void*>(&napi_create_uint32_weak),
     reinterpret_cast<const void*>(&napi_set_named_property_weak),
     reinterpret_cast<const void*>(&napi_get_cb_info_weak),
     reinterpret_cast<const void*>(&napi_get_value_string_utf8_weak),
