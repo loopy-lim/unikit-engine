@@ -28,7 +28,7 @@ UzRatesApp 테스트 프로젝트의 기존 진입점으로 Converter·Settings 
 
 [마운트 소스 준비 명령](docs/clay.md#macoswindows의-rn-마운트-브리지-개발-중)으로 `react-native-macos@0.83.2`와 `react-native-windows@0.85.4`의 소스 사본에 관찰 코드를 넣었다. 원본과 설치된 의존성은 바꾸지 않는다. [CocoaPods·MSBuild 훅](docs/desktop-fabric.md)으로 소스 교체와 라이브러리 링크를 준비할 수 있다. 오프스크린 프레임 콜백을 포함한 Rust 정적 라이브러리는 macOS x64와 Windows x64로 교차 빌드했다. macOS ARM64는 이전 마운트 전용 버전만 확인했다.
 
-Linux에서 두 조합의 ReactCommon C++ 헤더로 공통 어댑터를 컴파일했다. 픽셀 검사는 별도로 Linux의 RN 0.89.1 테스트 트랜잭션과 Clay SDK를 사용해 뷰 추가·색상 변경·삭제를 확인했다. 프로세스 내 렌더러의 픽셀 콜백, 분리·재부착과 다른 스레드에서의 해제도 Linux에서 검사했다. 현재 한 번에 한 surface만 오프스크린으로 렌더링한다. Intel macOS VM에서 실제 RN macOS 마운트 소스의 Xcode 컴파일과 Rust 부분 링크, AppKit 타이머의 첫 픽셀과 재부착을 확인했다. 화면이 없는 세션에서 후속 색상 갱신은 실패했다. **두 플랫폼의 네이티브 앱 빌드, Hermes 실행, 창 합성 및 입력은 미검증**이다. 일반 `unikit dev`는 아직 아래 독립 호스트를 사용한다.
+Linux에서 두 조합의 ReactCommon C++ 헤더로 공통 어댑터를 컴파일했다. 픽셀 검사는 별도로 Linux의 RN 0.89.1 테스트 트랜잭션과 Clay SDK를 사용해 뷰 추가·색상 변경·삭제를 확인했다. 프로세스 내 렌더러의 픽셀 콜백, 분리·재부착과 다른 스레드에서의 해제도 Linux에서 검사했다. 현재 한 번에 한 surface만 오프스크린으로 렌더링한다. Intel macOS VM에서 실제 RN macOS 마운트 소스의 Xcode 컴파일과 Rust 부분 링크를 확인했다. 화면이 없는 AppKit 세션에서는 변경된 장면마다 새 Clay 뷰로 한 프레임을 그려 후속 색상 갱신, 크기 변경, 뷰 삭제, 분리·재부착과 정상 종료를 검증했다. 디스플레이가 연결된 Mac의 프레임 갱신은 별도 검증이 필요하다. **두 플랫폼의 네이티브 앱 빌드, Hermes 실행, 창 합성 및 입력은 미검증**이다. 일반 `unikit dev`는 아직 아래 독립 호스트를 사용한다.
 
 ## Clay 독립 실행 경로
 

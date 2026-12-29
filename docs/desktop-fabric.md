@@ -59,6 +59,8 @@ xvfb-run -a cargo test --locked --manifest-path runtime/rust/Cargo.toml -p uniki
 
 마지막 검사는 Linux SDK에서 FFI 마운트 갱신, 실제 색상 변경, 분리·재부착, 다른 스레드에서의 관리자 해제를 확인한다. 생성기 테스트는 예제 소스와 Ruby 대역을 쓴다.
 
+macOS 14 이상에서 화면이 없는 세션은 Clay가 후속 프레임을 그릴 때 기다리는 `NSScreen` 디스플레이 링크가 없다. 이때만 변경된 장면마다 새 오프스크린 Clay 뷰를 열어 첫 프레임을 받고, UI 스레드에서 뷰와 작업 큐를 해제한다. 그리는 중에 들어온 마운트는 다음 틱에 최신 장면으로 반영한다. 화면이 있으면 기존 뷰를 유지하고 데이터만 갱신한다. 이 변경을 적용하려면 Rust 정적 라이브러리를 다시 빌드하고 마운트 사본도 새로 생성한다.
+
 macOS에서는 해당 아키텍처의 SDK와 라이브러리를 준비한 뒤 아래처럼 메인 스레드에서 AppKit 타이머를 실행한다. 이 검사는 RN 앱 대신 테스트 마운트 데이터를 사용한다.
 
 ```sh
@@ -70,4 +72,4 @@ xcrun clang++ -std=c++20 -fobjc-arc -fblocks -Iruntime/fabric/desktop \
 .build/desktop-frames
 ```
 
-Intel macOS VM의 Xcode 26에서 실제 `RCTMountingManager.mm` 사본을 컴파일하고 `ld -r`로 Rust 심벌을 연결했다. Xcodeproj 프로젝트에서 컴파일 참조 교체와 xcconfig 링크 설정 저장을 확인했다. `NSScreen.screens.count == 0`인 세션에서 전체 검사는 두 번째 색상으로 갱신되지 않아 실패했다. `--initial-only`는 갱신을 생략하며, 이 모드에서 첫 프레임과 분리·재부착 후 첫 프레임, 정상 종료를 확인했다. 실제 RN 앱의 최종 링크와 창 합성, Windows의 MSBuild와 타이머 실행은 별도 검증이 필요하다.
+Intel macOS VM의 Xcode 26에서 실제 `RCTMountingManager.mm` 사본을 컴파일하고 `ld -r`로 Rust 심벌을 연결했다. Xcodeproj 프로젝트에서 컴파일 참조 교체와 xcconfig 링크 설정 저장을 확인했다. `NSScreen.screens.count == 0`인 세션에서 첫 픽셀, 같은 크기에서 색상 갱신, 연속 마운트의 마지막 색상, 크기 변경, 뷰 삭제 후 흰 배경, 분리·재부착과 정상 종료를 확인했다. 실제 RN 앱의 최종 링크와 창 합성, Windows의 MSBuild와 타이머 실행은 별도 검증이 필요하다.

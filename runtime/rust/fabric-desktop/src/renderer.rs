@@ -51,6 +51,11 @@ impl Drop for Session {
 struct Renderer {
     key: (usize, i32),
     ticket: u64,
+    single_frame: bool,
+    pass: Option<RenderPass>,
+}
+
+struct RenderPass {
     viewport: [f32; 3],
     tasks: BinaryHeap<Reverse<(Instant, sdk::Task)>>,
     events: mpsc::Receiver<Event>,
@@ -74,7 +79,8 @@ impl Renderer {
                 .get_mut(&self.key)
                 .filter(|s| s.ticket == self.ticket)
                 .ok_or("Detached surface")?;
-            let scene = if surface.dirty && surface.viewport.is_some() {
+            let ready = !self.single_frame || self.pass.is_none();
+            let scene = if ready && surface.dirty && surface.viewport.is_some() {
                 surface.dirty = false;
                 Some(surface.scene(self.key.1).ok_or("Invalid Fabric tree")?)
             } else {
@@ -82,18 +88,55 @@ impl Renderer {
             };
             (surface.viewport, scene)
         };
-        if let Some([width, height, scale]) = viewport
-            && viewport != Some(self.viewport)
-        {
-            self.view.resize(width, height, scale);
-            self.viewport = [width, height, scale];
-        }
-        if let Some(scene) = scene {
+        if let (Some(scene), Some(size)) = (scene, viewport) {
             if serde_json::to_vec(&scene)?.len() > LIMIT {
                 return Err("Fabric snapshot exceeds 8 MiB".into());
             }
-            self.view.submit(&scene)?;
+            let pass = match self.pass.as_mut() {
+                Some(pass) => pass,
+                None => self.pass.insert(RenderPass::new(size)?),
+            };
+            if pass.viewport != size {
+                let [width, height, scale] = size;
+                pass.view.resize(width, height, scale);
+                pass.viewport = size;
+            }
+            pass.view.submit(&scene)?;
         }
+        let Some(pass) = self.pass.as_mut() else {
+            return Ok(None);
+        };
+        let frame = pass.tick()?;
+        let current = viewport == Some(pass.viewport);
+        if self.single_frame && frame.is_some() {
+            self.pass.take();
+        }
+        Ok(frame.filter(|_| current && self.attached()))
+    }
+}
+
+impl RenderPass {
+    fn new(viewport: [f32; 3]) -> Result<Self> {
+        let (tx, events) = mpsc::channel();
+        {
+            let mut current = EVENTS.lock().map_err(|_| "Unavailable Clay event queue")?;
+            if current.is_some() {
+                return Err("Clay renderer already in use".into());
+            }
+            *current = Some(tx);
+        }
+        let session = Session;
+        let [width, height, scale] = viewport;
+        Ok(Self {
+            viewport,
+            tasks: BinaryHeap::new(),
+            events,
+            view: sdk::View::new(width, height, scale)?,
+            _session: session,
+        })
+    }
+
+    fn tick(&mut self) -> Result<Option<sdk::Frame>> {
         for _ in 0..256 {
             match self.events.try_recv() {
                 Ok(Event::Task(due, task)) => self.tasks.push(Reverse((due, task))),
@@ -116,7 +159,7 @@ impl Renderer {
             self.tasks.pop();
             self.view.run(task);
         }
-        Ok(sdk::take_frame().filter(|_| viewport.is_some() && self.attached()))
+        Ok(sdk::take_frame())
     }
 }
 
@@ -154,6 +197,16 @@ extern "C" fn unikit_desktop_viewport(
 
 #[unsafe(no_mangle)]
 extern "C" fn unikit_desktop_begin(owner: *const c_void, root: i32) -> u64 {
+    begin(owner, root, false)
+}
+
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+extern "C" fn unikit_desktop_begin_headless(owner: *const c_void, root: i32) -> u64 {
+    begin(owner, root, true)
+}
+
+fn begin(owner: *const c_void, root: i32, single_frame: bool) -> u64 {
     let key = (owner as usize, root);
     retire_detached();
     ACTIVE
@@ -168,27 +221,20 @@ extern "C" fn unikit_desktop_begin(owner: *const c_void, root: i32) -> u64 {
                 surface.dirty = true;
                 (surface.ticket, surface.viewport?)
             };
-            let (tx, events) = mpsc::channel();
-            {
-                let mut current = EVENTS.lock().ok()?;
-                if current.is_some() {
-                    return None;
-                }
-                *current = Some(tx);
-            }
-            let session = Session;
-            let [w, h, scale] = viewport;
-            let view = sdk::View::new(w, h, scale)
-                .map_err(|err| eprintln!("UniKit desktop Clay: {err}"))
-                .ok()?;
+            let pass = if single_frame {
+                None
+            } else {
+                Some(
+                    RenderPass::new(viewport)
+                        .map_err(|err| eprintln!("UniKit desktop Clay: {err}"))
+                        .ok()?,
+                )
+            };
             *active = Some(Renderer {
                 key,
                 ticket,
-                viewport,
-                tasks: BinaryHeap::new(),
-                events,
-                view,
-                _session: session,
+                single_frame,
+                pass,
             });
             Some(ticket)
         })

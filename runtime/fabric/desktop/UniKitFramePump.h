@@ -14,6 +14,9 @@
 
 namespace unikit {
 extern "C" uint64_t unikit_desktop_begin(const void *owner, int32_t surface);
+#ifndef _WIN32
+extern "C" uint64_t unikit_desktop_begin_headless(const void *owner, int32_t surface);
+#endif
 extern "C" bool unikit_desktop_tick(uint64_t ticket, UniKitFrameHandler receive);
 extern "C" void unikit_desktop_end(uint64_t ticket);
 
@@ -24,9 +27,9 @@ static void present(int32_t surface, const uint32_t *pixels, size_t width, size_
 }
 
 static void scheduleFrames(const void *owner, int32_t surface) {
+#ifdef _WIN32
   const auto ticket = unikit_desktop_begin(owner, surface);
   if (!ticket) return;
-#ifdef _WIN32
   try {
     using namespace winrt::Microsoft::UI::Dispatching;
     auto queue = DispatcherQueue::GetForCurrentThread();
@@ -52,6 +55,12 @@ static void scheduleFrames(const void *owner, int32_t surface) {
     ::OutputDebugStringW(L"UniKit: cannot schedule Clay frames\n");
   }
 #else
+  auto begin = unikit_desktop_begin;
+  if (@available(macOS 14.0, *)) {
+    if (!NSScreen.screens.count) begin = unikit_desktop_begin_headless;
+  }
+  const auto ticket = begin(owner, surface);
+  if (!ticket) return;
   NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
   id observer = [center addObserverForName:NSApplicationWillTerminateNotification object:nil queue:nil
                               usingBlock:^(NSNotification *) { unikit_desktop_end(ticket); }];

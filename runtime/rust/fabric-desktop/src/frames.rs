@@ -36,7 +36,7 @@ fn mounted_frames() {
     let manager = 1u8;
     let owner = (&raw const manager).cast();
     let mut old = 0;
-    for pass in 0..2 {
+    for (single_frame, detach) in [(false, true), (false, false), (true, true), (true, false)] {
         unikit_desktop_attach(owner, 11);
         unikit_desktop_viewport(owner, 11, f32::NAN, 120., 1.);
         assert_eq!(unikit_desktop_begin(owner, 11), 0);
@@ -56,7 +56,7 @@ fn mounted_frames() {
         };
         let batch = [Change { op: CREATE, ..view }, view];
         assert!(unsafe { unikit_desktop_mount(owner, 11, batch.as_ptr(), batch.len()) });
-        let ticket = unikit_desktop_begin(owner, 11);
+        let ticket = begin(owner, 11, single_frame);
         assert_ne!(ticket, 0);
         assert_ne!(ticket, old);
         assert_eq!(unikit_desktop_begin(owner, 11), 0);
@@ -66,7 +66,13 @@ fn mounted_frames() {
         view.background = 0x0a1e50ff;
         assert!(unsafe { unikit_desktop_mount(owner, 11, &view, 1) });
         wait(ticket, 0x0a1e50);
-        if pass == 0 {
+        if single_frame {
+            for _ in 0..3 {
+                assert!(unikit_desktop_tick(ticket, receive));
+                assert!(EVENTS.lock().unwrap().is_none());
+            }
+        }
+        if detach {
             unikit_desktop_detach(owner, 11);
         } else {
             let key = owner as usize;
