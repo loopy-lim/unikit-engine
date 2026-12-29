@@ -43,9 +43,130 @@ pub(super) fn dispatch(event: Event) {
     }
 }
 
+enum Slot {
+    Raw,
+    Asset,
+    Branch(Slots),
+}
+
+impl Slot {
+    fn has_assets(&self) -> bool {
+        match self {
+            Self::Raw => false,
+            Self::Asset => true,
+            Self::Branch(children) => children.0.iter().any(Self::has_assets),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Slots(Vec<Slot>);
+
+impl Slots {
+    fn apply(&mut self, tree: &Value, patch: bool) -> Result<()> {
+        self.update(tree, patch, !patch)
+    }
+
+    fn update(&mut self, tree: &Value, patch: bool, allow_assets: bool) -> Result<()> {
+        let nodes = tree.as_array().ok_or("Invalid Clay slots")?;
+        if !patch {
+            self.0.clear();
+        } else if self.0.iter().skip(nodes.len()).any(Slot::has_assets) {
+            return Err("Images require a full Clay scene".into());
+        }
+        self.0.truncate(nodes.len());
+        for (index, node) in nodes.iter().enumerate() {
+            if patch && node.is_null() && index < self.0.len() {
+                continue;
+            }
+            if patch && node.is_array() {
+                let Some(Slot::Branch(children)) = self.0.get_mut(index) else {
+                    return Err("Invalid Clay patch index".into());
+                };
+                children.apply(node, true)?;
+                continue;
+            }
+            let asset = node.get("asset").is_some();
+            if !allow_assets && (asset || self.0.get(index).is_some_and(Slot::has_assets)) {
+                return Err("Images require a full Clay scene".into());
+            }
+            let children = match node["kind"].as_str() {
+                Some("raw-text")
+                    if !asset
+                        && node["attrs"]["text"].is_string()
+                        && node.get("children").is_none() =>
+                {
+                    Slot::Raw
+                }
+                Some("view")
+                    if asset
+                        && node["asset"].is_string()
+                        && node["children"].as_array().is_some_and(Vec::is_empty) =>
+                {
+                    Slot::Asset
+                }
+                Some("view" | "text" | "svg")
+                    if !asset && node["attrs"].is_object() && node["style"].is_string() =>
+                {
+                    let mut children = Slots::default();
+                    children.update(&node["children"], false, allow_assets)?;
+                    Slot::Branch(children)
+                }
+                _ => return Err("Invalid Clay node or slot reference".into()),
+            };
+            if index == self.0.len() {
+                self.0.push(children);
+            } else {
+                self.0[index] = children;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn merge_slots(previous: &mut Value, next: &mut Value) -> Result<()> {
+    let old = previous.as_array_mut().ok_or("Missing Clay slots")?;
+    let new = next.as_array_mut().ok_or("Missing Clay patch")?;
+    for (index, slot) in new.iter_mut().enumerate() {
+        if slot.is_object() {
+            continue;
+        }
+        let base = old.get_mut(index).ok_or("Invalid Clay patch index")?;
+        if slot.is_null() {
+            *slot = base.take();
+        } else if base.is_object() {
+            merge_slots(&mut base["children"], slot)?;
+            base["children"] = slot.take();
+            *slot = base.take();
+        } else if !base.is_null() {
+            merge_slots(base, slot)?;
+        }
+    }
+    Ok(())
+}
+
+fn queue_commit(pending: &Pending, mut message: Value) -> Result<()> {
+    let mut queue = pending.lock().unwrap();
+    let notify = queue.is_none();
+    if message["patch"] == true
+        && let Some(base) = queue.as_mut()
+    {
+        merge_slots(&mut base["tree"], &mut message["tree"])?;
+        message["patch"] = Value::Bool(base["patch"] == true);
+    }
+    *queue = Some(message);
+    drop(queue);
+    if notify {
+        dispatch(Event::Commit);
+    }
+    Ok(())
+}
+
 fn read(stdout: ChildStdout, pending: Pending) -> Result<()> {
     let mut input = BufReader::new(stdout);
     let mut line = Vec::new();
+    let mut scene_bytes = 0;
+    let mut slots = Slots::default();
     loop {
         line.clear();
         if input
@@ -62,10 +183,16 @@ fn read(stdout: ChildStdout, pending: Pending) -> Result<()> {
         let message: Value = serde_json::from_slice(&line)?;
         match message["type"].as_str() {
             Some("commit") if message["tree"].is_array() => {
-                let previous = pending.lock().unwrap().replace(message);
-                if previous.is_none() {
-                    dispatch(Event::Commit);
+                if message["patch"] == true {
+                    if scene_bytes == 0 || scene_bytes + line.len() > LIMIT {
+                        return Err("Invalid Hermes patch stream".into());
+                    }
+                    scene_bytes += line.len();
+                } else {
+                    scene_bytes = line.len();
                 }
+                slots.apply(&message["tree"], message["patch"] == true)?;
+                queue_commit(&pending, message)?;
             }
             Some("keyboard") => {
                 let active = message["active"]
@@ -169,6 +296,21 @@ fn mount_assets(message: &mut Value, root: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
+fn copy_rows(buffer: &mut [u32], pixels: &[u32], width: usize, initialized: bool) {
+    if !initialized {
+        buffer.copy_from_slice(pixels);
+        return;
+    }
+    for (dst, src) in buffer
+        .chunks_exact_mut(width)
+        .zip(pixels.chunks_exact(width))
+    {
+        if dst != src {
+            dst.copy_from_slice(src);
+        }
+    }
+}
+
 struct Display {
     view: View,
     window: Rc<Window>,
@@ -204,6 +346,7 @@ impl Display {
             next_commit: Instant::now(),
         };
         display.resize()?;
+        display.view.submit(&json!({"type":"commit", "tree":[]}))?;
         Ok(display)
     }
 
@@ -229,7 +372,7 @@ impl Display {
         self.view.resize(width, height, scale as f32);
         self.send(json!({
             "type":"size", "width":width, "height":height, "scale":scale,
-            "dark":self.window.theme()==Some(Theme::Dark)
+            "dark":self.window.theme()==Some(Theme::Dark), "patches":true
         }))
     }
 
@@ -243,7 +386,8 @@ impl Display {
         }
         self.surface.resize(w.try_into()?, h.try_into()?)?;
         let mut buffer = self.surface.buffer_mut()?;
-        buffer.copy_from_slice(&frame.pixels);
+        let initialized = buffer.age() != 0;
+        copy_rows(&mut buffer, &frame.pixels, frame.width, initialized);
         buffer.present()?;
         Ok(())
     }
@@ -353,7 +497,9 @@ impl Display {
         let Some(mut message) = pending.lock().unwrap().take() else {
             return Ok(());
         };
-        mount_assets(&mut message, assets)?;
+        if message["patch"] != true {
+            mount_assets(&mut message, assets)?;
+        }
         self.view.submit(&message)?;
         self.next_commit = Instant::now() + Duration::from_millis(16);
         Ok(())
@@ -518,6 +664,73 @@ fn reap(child: &mut Child) -> Result<()> {
             return Err(format!("Hermes shutdown timed out; terminated with {status}").into());
         }
         thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn validate_patches_against_the_last_scene_not_the_pending_queue() {
+    let mut slots = Slots::default();
+    let view = json!({"kind":"view","attrs":{},"style":"","children":[]});
+    slots.apply(&json!([view]), false).unwrap();
+    slots.apply(&json!([null]), true).unwrap();
+    slots.apply(&json!([[view]]), true).unwrap();
+    slots.apply(&json!([[null]]), true).unwrap();
+    slots.apply(&json!([[]]), true).unwrap();
+    assert!(slots.apply(&json!([[null]]), true).is_err());
+    slots.apply(&json!([]), false).unwrap();
+    assert!(slots.apply(&json!([null]), true).is_err());
+    assert!(slots.apply(&json!([[]]), true).is_err());
+    assert!(slots.apply(&json!([null]), false).is_err());
+    assert!(slots.apply(&json!([{"kind":"image"}]), false).is_err());
+}
+
+#[test]
+fn image_budget_is_only_recomputed_for_full_scenes() {
+    let mut slots = Slots::default();
+    let image = json!({"kind":"view","attrs":{},"style":"","children":[],"asset":"a.png"});
+    let branch = json!({"kind":"view","attrs":{},"style":"","children":[image]});
+    assert!(slots.apply(&json!([branch]), true).is_err());
+    slots.apply(&json!([branch]), false).unwrap();
+    slots.apply(&json!([null]), true).unwrap();
+    assert!(slots.apply(&json!([]), true).is_err());
+    assert!(slots.apply(&json!([[]]), true).is_err());
+    slots.apply(&json!([]), false).unwrap();
+}
+
+#[test]
+fn pending_patches_keep_prior_edits_and_truncate_children() {
+    let queue = Pending::default();
+    let patch = |tree: Value| queue_commit(&queue, json!({"patch":true, "tree":tree})).unwrap();
+    let a = json!({"kind":"view", "style":"a", "children":[]});
+    let b = json!({"kind":"view", "style":"b", "children":[]});
+    let root = json!({"kind":"view", "style":"parent", "children":[a,a,a]});
+    queue_commit(&queue, json!({"tree":[root,a]})).unwrap();
+    patch(json!([[null, b, null], null]));
+    patch(json!([[b, null], null]));
+    let full = queue.lock().unwrap().take().unwrap();
+    assert_eq!(full["patch"], false);
+    assert_eq!(full["tree"][0]["style"], "parent");
+    assert_eq!(full["tree"][0]["children"], json!([b, b]));
+    assert_eq!(full["tree"][1], a);
+    patch(json!([[null, b], null]));
+    patch(json!([[a, null], b]));
+    assert_eq!(
+        queue.lock().unwrap().take().unwrap()["tree"],
+        json!([[a, b], b])
+    );
+    patch(json!([null, b]));
+    queue_commit(&queue, json!({"tree":[a]})).unwrap();
+    assert_eq!(queue.lock().unwrap().take().unwrap()["tree"], json!([a]));
+    assert!(merge_slots(&mut json!([]), &mut json!([null])).is_err());
+}
+
+#[test]
+fn rows_match_the_latest_frame_even_with_older_buffers() {
+    let pixels = [1, 2, 3, 4, 5, 6];
+    for initialized in [false, true] {
+        let mut buffer = [1, 0, 3, 4, 0, 6];
+        copy_rows(&mut buffer, &pixels, 2, initialized);
+        assert_eq!(buffer, pixels);
     }
 }
 

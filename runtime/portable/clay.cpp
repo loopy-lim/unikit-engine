@@ -14,7 +14,7 @@
 
 using folly::dynamic;
 namespace jsi = facebook::jsi;
-std::string clayCommit(const Scene &scene);
+std::string clayCommit(Scene &scene, size_t &wireBytes);
 extern "C" void unikit_font_alias(const char *, const char *);
 extern "C" bool unikit_register_fonts(const char *, void (*)(const char *, const char *));
 extern "C" size_t unikit_grapheme_bytes(const char *, size_t, bool);
@@ -220,7 +220,8 @@ void run(const char *app, std::string dir, const char *storage) {
   };
   std::unique_ptr<Host> host;
   std::string pending;
-  bool keyboard = false;
+  bool keyboard = false, patches = false;
+  size_t wireBytes = 0;
   auto frame = Clock::now();
   for (;;) {
     pollfd fds[] = {{STDIN_FILENO, POLLIN, 0}, {wake, POLLIN, 0}};
@@ -250,11 +251,15 @@ void run(const char *app, std::string dir, const char *storage) {
         pending.erase(0, end + 1);
         if (!host) {
           if (msg.at("type") != "size") throw std::runtime_error("Expected window dimensions");
+          patches = msg.getDefault("patches", false).asBool();
           rt->global().setProperty(*rt, "__unikitDark", msg.at("dark").asBool());
           host = std::make_unique<Host>(std::move(rt), (dir + "/init.js").c_str(), (dir + "/app.bundle.js").c_str(), app,
               msg.at("width").asDouble(), msg.at("height").asDouble(), msg.at("scale").asDouble(), storage, "active",
               std::nullopt, notify, notify, install);
-        } else input(*host, msg);
+        } else {
+          if (msg.at("type") == "size") host->scene.changes.reset();
+          input(*host, msg);
+        }
         if (auto tag = std::exchange(host->scene.focusRequest, {})) focus(*host, *tag);
       }
     }
@@ -270,7 +275,11 @@ void run(const char *app, std::string dir, const char *storage) {
       keyboard = scene.activeInput != 0;
       send(folly::toJson(dynamic::object("type", "keyboard")("active", keyboard)));
     }
-    if (std::exchange(scene.dirty, false)) send(clayCommit(scene));
+    if (std::exchange(scene.dirty, false)) {
+      send(clayCommit(scene, wireBytes));
+      if (scene.changes) scene.changes->clear();
+      else if (patches) scene.changes.emplace();
+    }
   }
   if (host) host->stop();
   host.reset();

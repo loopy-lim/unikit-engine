@@ -168,6 +168,9 @@ extern "C" fn present(_: Ptr, bytes: *const u8, stride: usize, height: usize) ->
         .map(|&[r, g, b, a]| {
             #[cfg(not(any(target_vendor = "apple", target_os = "android")))]
             let (r, b) = (b, r);
+            if a == 255 {
+                return u32::from_be_bytes([0, r, g, b]);
+            }
             let white = 255 - a;
             u32::from_be_bytes([
                 0,

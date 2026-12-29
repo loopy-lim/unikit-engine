@@ -8,7 +8,13 @@
     var slots = parent.children;
     while (slots.length > nodes.length) __RemoveElement(parent.el, slots.pop().el);
     for (var i = 0; i < nodes.length; i++) {
-      var node = nodes[i], slot = slots[i], raw = node.kind === 'raw-text';
+      var node = nodes[i], slot = slots[i];
+      if (!bridge && node == null) continue;
+      if (!bridge && Array.isArray(node)) {
+        paint(slot, node);
+        continue;
+      }
+      var raw = node.kind === 'raw-text';
       if (!slot || slot.kind !== node.kind || (raw && slot.text !== node.attrs.text)) {
         var el = raw ? __CreateRawText(node.attrs.text) : __CreateElement(node.kind, pageId);
         if (!raw) __SetAttribute(el, 'flatten', false);

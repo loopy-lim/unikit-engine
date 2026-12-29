@@ -22,6 +22,10 @@ unikit package --id dev.example.notes --output ./Notes
 
 Linux x64에서는 기본 호스트와 `--standalone`이 서로 다른 번들과 캐시를 사용한다. `doctor`가 `runtime: hermes-fabric`과 `bridge: rustra`를 보고하면 새 경로다. 직접 준비하려면 `npm run clay:hermes`로 호스트를, `npm run clay:build`로 SDK와 비교용 호스트를 빌드한다. 기본 호스트는 Bun(빌드 도구), Rust, Clang++, CMake, Ninja, bsdtar, patch, pkg-config, ICU, PangoCairo 1.50 이상, SQLite, fmt, double-conversion 개발 파일이 필요하다. `runtime/bootstrap.sh --hermes-only`는 기존 Linux 엔진 캐시를 사용하지만 Bun 런타임을 컴파일하지 않는다.
 
+Linux x64 기본 빌드는 `unikit-fabric`과 `unikit-hermes`를 모두 Release로 빌드한다. CLI가 이전처럼 SDK와 호스트를 찾도록 일반 빌드는 `runtime/rust/target/debug/`에, Rustra 플러그인 빌드는 조합별 디렉터리에 실행 파일을 복사한다. 기존 패키지에 적용하려면 `package`를 다시 실행한다.
+
+첫 화면과 크기 변경 때는 전체 장면을 보낸다. 창 호스트가 첫 `size` 메시지에서 `patches`를 요청하면, 이후에는 변경된 하위 트리만 보낼 수 있다. 이전 위치를 유지하는 슬롯은 `null`, 자식만 바뀐 슬롯은 배열, 교체할 슬롯은 전체 노드다. Rust는 대기 중인 변경을 순서대로 병합한다. 이미지 검증 예산을 다시 계산해야 하거나 누적 전송량이 8 MiB를 넘으면 전체 장면으로 갱신한다. 이는 Linux 호스트 사이의 전송 형식이며, RN 이벤트나 모바일 커밋 확인 방식은 바뀌지 않는다.
+
 독립 호스트(macOS·Windows의 Clay 경로, Linux·모바일 `--standalone`)에서 `doctor`의 `nativePackages`는 직접 선언한 의존성을 상위 `node_modules`까지 탐색한다. `adapter`는 엔진 내장 연결 이름이며 해당 패키지 전체 API가 동작한다는 뜻은 아니다. 현재 AsyncStorage, Safe Area의 초기 창 크기와 0 인셋, 데스크톱 Clipboard의 문자열, Clay SVG의 일부 도형과 그라데이션, `react-native-screens`의 비활성 탭 숨김을 지원한다. Linux에서 UzRatesApp의 Converter → Settings → Rates 전환 후 첫 화면과 동일한 픽셀을 확인했다. 환율 데이터 로드와 네이티브 스택 전환 전체를 검증한 것은 아니다. 임의의 Pod·Gradle 모듈을 컴파일하지 않는다. 앱 이름이 다르고 `--app`을 지정하지 않았다면 `LogBox` 외 등록 키가 하나일 때만 그 키로 실행한다.
 
 수동 빌드 명령 `npm run clay:build`는 `unikit-clay`, `unikit-network`와 호스트용 SDK를 빌드한다. 첫 빌드에는 Git, curl, Python(venv·pip 포함, 검증 버전 3.12), 플랫폼 개발 도구(macOS는 Xcode, Windows는 Visual Studio C++와 PowerShell 7), 네트워크와 그래픽 세션이 필요하다. Linux의 화면 없는 환경에서는 `xvfb-run -a npm run clay:build`를 사용한다. SDK와 도구는 앱이 아니라 엔진의 전용 작업 디렉터리 `.build/clay-build-src`에 받는다. 신뢰하는 경로만 사용한다.

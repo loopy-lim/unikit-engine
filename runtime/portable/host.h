@@ -38,6 +38,8 @@ struct Scene {
     std::shared_ptr<SvgNode> svg;
 #ifdef UNIKIT_CLAY
     std::vector<fb_text_run> runs;
+    std::optional<size_t> claySlot;
+    bool clayHasAssets = false;
     bool singleLine = false, caretAtStart = false;
     std::string preedit, imageUri;
     std::pair<size_t, size_t> selectionBytes() const;

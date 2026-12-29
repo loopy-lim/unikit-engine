@@ -36,9 +36,7 @@ cp "$codecs/package/LICENSE" "$out/RUSTRA-LICENSE"
 cp .build/js/node_modules/react-native/LICENSE "$out/RN-LICENSE"
 cp .build/js/node_modules/react-native-reanimated/LICENSE "$out/REANIMATED-LICENSE"
 cp .build/js/node_modules/react-native-worklets/LICENSE "$out/WORKLETS-LICENSE"
-cargo build --locked --manifest-path runtime/rust/Cargo.toml --target-dir runtime/rust/target \
+cargo build --locked --release --manifest-path runtime/rust/Cargo.toml --target-dir runtime/rust/target \
   -p unikit-fabric
-if [[ $# -gt 0 ]]; then
-  install -m755 runtime/rust/target/debug/unikit-fabric "$out/unikit-fabric.tmp"
-  mv -f "$out/unikit-fabric.tmp" "$out/unikit-fabric"
-fi
+install -m755 runtime/rust/target/release/unikit-fabric "$out/unikit-fabric.tmp"
+mv -f "$out/unikit-fabric.tmp" "$out/unikit-fabric"

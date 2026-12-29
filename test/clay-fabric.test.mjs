@@ -9,6 +9,38 @@ import {fabricProject, installAndroidRenderer, stageProject} from '../src/fabric
 import {project} from '../src/project.mjs';
 
 test('Fabric draws mounted text and views without asking Clay for measurements or input', () => {
+  const {page, output, update, text, view} = renderer();
+  update(1, [text('한글', {'text-maxline': '1'}), view]);
+  const label = page.children[0];
+  assert.equal(label['text-maxline'], '1');
+  update(2, [text('변경', {})]);
+  assert.equal(page.children.length, 1);
+  assert.equal(label, page.children[0]);
+  assert.equal(label['text-maxline'], null);
+  assert.deepEqual(label.children, [{text: '변경'}]);
+  update(3, [view]);
+  assert.equal(page.children[0].style, 'left:10px;');
+  update(4, []);
+  assert.deepEqual(page.children, []);
+  assert.deepEqual(output, [1, 2, 3, 4].flatMap(revision => ['flush', {type: 'layout', revision}]));
+});
+
+test('Desktop Clay preserves untouched slots, updates nested text and removes hidden siblings', () => {
+  const {page, output, update, text, view} = renderer();
+  update(null, [view, {...view, children: [text('before', {}), view]}, view]);
+  const [first, parent] = page.children;
+  update(null, [null, [text('after', {})]]);
+  assert.equal(page.children.length, 2);
+  assert.equal(page.children[0], first);
+  assert.equal(page.children[1], parent);
+  assert.equal(parent.children.length, 1);
+  assert.deepEqual(parent.children[0].children, [{text: 'after'}]);
+  update(null, [null, []]);
+  assert.deepEqual(parent.children, []);
+  assert.deepEqual(output, ['flush', 'flush', 'flush']);
+});
+
+function renderer() {
   const source = readFileSync(new URL('../runtime/rust/clay/src/fabric.lynxml', import.meta.url), 'utf8');
   const page = {children: []}, handlers = {}, output = [];
   runInNewContext(source.split('<script thread="main">')[1].split('</script>')[0], {
@@ -29,20 +61,8 @@ test('Fabric draws mounted text and views without asking Clay for measurements o
     children: [{kind: 'raw-text', attrs: {text: value}, children: []}]});
   const view = {kind: 'view', attrs: {}, style: 'left:10px;', children: []};
   const update = (revision, tree) => handlers[revision === 1 ? '__RenderPage' : '__UpdatePage']({data: [{type: 'commit', revision, tree}]});
-  update(1, [text('한글', {'text-maxline': '1'}), view]);
-  const label = page.children[0];
-  assert.equal(label['text-maxline'], '1');
-  update(2, [text('변경', {})]);
-  assert.equal(page.children.length, 1);
-  assert.equal(label, page.children[0]);
-  assert.equal(label['text-maxline'], null);
-  assert.deepEqual(label.children, [{text: '변경'}]);
-  update(3, [view]);
-  assert.equal(page.children[0].style, 'left:10px;');
-  update(4, []);
-  assert.deepEqual(page.children, []);
-  assert.deepEqual(output, [1, 2, 3, 4].flatMap(revision => ['flush', {type: 'layout', revision}]));
-});
+  return {page, output, update, text, view};
+}
 
 function fixture(t) {
   const base = mkdtempSync(join(tmpdir(), 'fabric-build-'));

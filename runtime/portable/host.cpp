@@ -461,7 +461,7 @@ void Host::edit(int tag, uint32_t phase, std::string text, int start, int end) {
   }
   if (phase == 1) scene.activeInput = tag;
   if (phase == 4) scene.activeInput = 0;
-  if (phase != 5 && phase != 6) scene.dirty = true;
+  if (phase != 2 && phase != 5 && phase != 6) scene.changed(tag);
   fb_input input{1, tag, 1, node.props.generation, now(), phase};
   runtime->mount.edit(input, phase == 6 ? text : node.text, node.edits, start, end);
   runtime->drain();

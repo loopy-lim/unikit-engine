@@ -6,6 +6,7 @@
 #include <fmt/format.h>
 #include <folly/json.h>
 #include <pango/pangocairo.h>
+#include <utility>
 
 using folly::dynamic;
 
@@ -213,13 +214,29 @@ dynamic text(const Scene::Node &node, float cutX, float cutY, bool focused) {
 }
 }
 
-std::string clayCommit(const Scene &scene) {
+std::string clayCommit(Scene &scene, size_t &wireBytes) {
+  constexpr size_t limit = 8 * 1024 * 1024;
+  bool patch = scene.changes && !scene.changes->empty() && !scene.changes->contains(1);
+  std::unordered_set<int> ancestors;
+  if (patch) {
+    for (int tag : *scene.changes) {
+      auto it = scene.nodes.find(tag);
+      if (it == scene.nodes.end() || it->second.clayHasAssets) {
+        patch = false;
+        break;
+      }
+      while (it != scene.nodes.end() && it->second.parent && ancestors.insert(it->second.parent).second)
+        it = scene.nodes.find(it->second.parent);
+    }
+  }
+  size_t assets = 0;
   struct Clip { float left, top, right, bottom; };
   constexpr Clip unbounded{-INFINITY, -INFINITY, INFINITY, INFINITY};
-  auto children = [&](auto &self, const Scene::Node &parent, Clip clip, float cutX, float cutY) -> dynamic {
+  auto children = [&](auto &self, const Scene::Node &parent, Clip clip, float cutX, float cutY, bool sparse) -> dynamic {
     auto result = dynamic::array();
     for (auto tag : parent.children) {
-      const auto &node = scene.nodes.at(tag);
+      auto &node = scene.nodes.at(tag);
+      auto previous = std::exchange(node.claySlot, std::nullopt);
       const auto &p = node.props;
       if (p.screen_hidden) continue;
       const auto &l = p.layout;
@@ -233,7 +250,19 @@ std::string clayCommit(const Scene &scene) {
       bool clipped = p.style.clip || p.kind == 5 || p.kind == 6;
       bool outside = visible.left >= visible.right || visible.top >= visible.bottom;
       if (outside && (clipped || node.children.empty())) continue;
+      if (outside && p.kind == 12 && node.svg) continue;
       if (outside) visible = {0, 0, 0, 0};
+      node.claySlot = result.size();
+      if (sparse && previous == node.claySlot && !scene.changes->contains(tag)) {
+        if (!ancestors.contains(tag)) {
+          result.push_back(nullptr);
+          continue;
+        }
+        if (p.kind != 2 && p.kind != 6 && p.kind != 12 && node.imageUri.empty()) {
+          result.push_back(self(self, node, clipped ? visible : local, visible.left, visible.top, true));
+          continue;
+        }
+      }
       auto css = fmt::format("position:absolute;box-sizing:border-box;left:{}px;top:{}px;width:{}px;height:{}px;",
           x + visible.left - cutX, y + visible.top - cutY, visible.right - visible.left, visible.bottom - visible.top);
       if (p.style.background_rgba) css += "background-color:" + color(p.style.background_rgba) + ";";
@@ -247,24 +276,37 @@ std::string clayCommit(const Scene &scene) {
       if (transformed)
         css += fmt::format("transform:matrix({},{},{},{},{},{});", a[0], a[1], a[2], a[3], a[4], a[5]);
       if (p.kind == 12 && node.svg) {
-        if (!outside) {
-          auto svg = claySvg(scene, node, visible.left, visible.top, visible.right - visible.left, visible.bottom - visible.top);
-          result.push_back(dynamic::object("kind", "svg")("style", std::move(css))
-              ("attrs", dynamic::object("content", std::move(svg)))("children", dynamic::array()));
-        }
+        auto svg = claySvg(scene, node, visible.left, visible.top, visible.right - visible.left, visible.bottom - visible.top);
+        result.push_back(dynamic::object("kind", "svg")("style", std::move(css))
+            ("attrs", dynamic::object("content", std::move(svg)))("children", dynamic::array()));
         continue;
       }
-      auto nested = self(self, node, clipped ? visible : local, visible.left, visible.top);
+      auto before = assets;
+      auto nested = self(self, node, clipped ? visible : local, visible.left, visible.top, false);
       if (p.kind == 2 || p.kind == 6) nested.push_back(text(node, visible.left, visible.top, tag == scene.activeInput));
       if (!node.imageUri.empty() && !outside) {
+        ++assets;
         auto bounds = dynamic::array(l.width, l.height, visible.left, visible.top, visible.right, visible.bottom);
         nested.push_back(dynamic::object("kind", "view")("style", "")("attrs", dynamic::object())
             ("asset", node.imageUri)("resize", int(p.image_mode))("scale", p.image_scale)
             ("bounds", std::move(bounds))("children", dynamic::array()));
       }
+      node.clayHasAssets = assets != before;
       result.push_back(dynamic::object("kind", "view")("style", std::move(css))("attrs", dynamic::object())("children", std::move(nested)));
     }
     return result;
   };
-  return folly::toJson(dynamic::object("type", "commit")("tree", children(children, scene.nodes.at(1), unbounded, 0, 0)));
+  auto encode = [&](bool sparse) {
+    auto tree = children(children, scene.nodes.at(1), unbounded, 0, 0, sparse);
+    return folly::toJson(dynamic::object("type", "commit")("patch", sparse)("tree", std::move(tree)));
+  };
+  if (patch) {
+    auto delta = encode(true);
+    wireBytes += delta.size() + 1;
+    if (!assets && wireBytes <= limit) return delta;
+  }
+  auto snapshot = encode(false);
+  wireBytes = snapshot.size() + 1;
+  if (wireBytes > limit) throw std::runtime_error("Clay scene too large");
+  return snapshot;
 }

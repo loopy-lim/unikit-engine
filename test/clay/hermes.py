@@ -1,9 +1,11 @@
 import base64
 import ctypes as c
 from contextlib import contextmanager
+import hashlib
 import http.server
 import json
 import os
+import select
 from pathlib import Path
 import shutil
 import signal
@@ -39,6 +41,63 @@ def check_worker(package, env):
     assert all(m['type'] in ('commit', 'keyboard') for m in commits)
     tree = json.dumps(commits[-1]['tree'], ensure_ascii=False)
     assert 'Typed 서울"' in tree and 'Scroll 90' in tree and 'width:300px;height:100px' in tree, tree
+
+
+def check_invalid_slots(package, env):
+    with tempfile.TemporaryDirectory(dir=package.parent) as tmp:
+        folder = Path(tmp)
+        for name in ['start', 'unikit-fabric']:
+            shutil.copy(package/name, folder)
+        (folder/'clay-sdk').symlink_to(package/'clay-sdk')
+        worker = folder/'unikit-hermes'
+        view = dict(kind='view', attrs={}, style='', children=[])
+        asset = dict(view, asset='sample.png', bounds=[20, 20, 0, 0, 20, 20], resize=2, scale=1)
+        for initial, tree, patch, error in [
+            ([], [None], True, b'Invalid Clay node or slot reference'),
+            ([view], [None], False, b'Invalid Clay node or slot reference'),
+            ([view], [dict(view, children=[asset])], True, b'Images require a full Clay scene'),
+        ]:
+            first = json.dumps(dict(type='commit', tree=initial))
+            invalid = json.dumps(dict(type='commit', patch=patch, tree=tree))
+            for gap in ['', 'sleep .3']:
+                worker.write_text(f"#!/bin/sh\nread size\necho '{first}'\n{gap}\necho '{invalid}'\nsleep .1\n")
+                worker.chmod(0o700)
+                run = sp.run([folder/'start'], env=env, capture_output=True, timeout=5)
+                assert run.returncode == 1 and error in run.stderr, run.stderr
+
+
+def check_patches(package, env):
+    child = sp.Popen([package/'unikit-hermes', 'Counter', package, package/'patches.sqlite'], env=env,
+                     stdin=sp.PIPE, stdout=sp.PIPE, bufsize=0)
+    pending = bytearray()
+
+    def exchange(messages, expected):
+        child.stdin.write(b''.join(json.dumps(m).encode() + b'\n' for m in messages))
+        deadline = time.monotonic() + 5
+        while True:
+            while b'\n' not in pending:
+                assert select.select([child.stdout], [], [], max(0, deadline - time.monotonic()))[0], expected
+                data = os.read(child.stdout.fileno(), 65536)
+                assert data, child.poll()
+                pending.extend(data)
+            line, _, rest = pending.partition(b'\n')
+            pending[:] = rest
+            message = json.loads(line)
+            if message['type'] == 'commit' and expected in line:
+                return message, len(line)
+
+    try:
+        size = dict(type='size', width=800, height=600, scale=1, dark=False, patches=True)
+        full, before = exchange([size], b'Hermes ')
+        assert not full['patch']
+        delta, after = exchange([dict(type='pointer', phase=phase, x=10, y=130) for phase in ['down', 'up']] +
+                                [dict(type='ime', text='patch-test')], b'Typed patch-test')
+        assert delta['patch'] and after < before, (after, before)
+        resized, _ = exchange([dict(size, width=600)], b'width:300px;height:100px')
+        assert not resized['patch'] and 'Typed patch-test' in json.dumps(resized)
+    finally:
+        child.stdin.close()
+        assert child.wait(timeout=5) == 0
 
 
 @contextmanager
@@ -96,7 +155,11 @@ def exercise(tmp, display, port, ime):
     assert not (package/'node').exists() and not (package/'unikit-clay').exists()
     mismatch = sp.run([*cli, 'run', *args, '--standalone', '--output', package], capture_output=True, env=env, timeout=10)
     assert mismatch.returncode and b'Incompatible rendering engine' in mismatch.stderr
+    release = ROOT/'runtime/rust/target/release/unikit-fabric'
+    assert hashlib.sha256((package/'unikit-fabric').read_bytes()).digest() == hashlib.sha256(release.read_bytes()).digest()
     check_worker(package, env)
+    check_patches(package, env)
+    check_invalid_slots(package, env)
     lib, xt = c.CDLL('libX11.so.6'), c.CDLL('libXtst.so.6')
     lib.XOpenDisplay.restype = lib.XGetImage.restype = c.c_void_p
     lib.XDefaultRootWindow.restype = lib.XGetPixel.restype = c.c_ulong
