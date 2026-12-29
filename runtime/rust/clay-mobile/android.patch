@@ -1,0 +1,425 @@
+diff --git a/base/src/BUILD.gn b/base/src/BUILD.gn
+--- a/base/src/BUILD.gn
++++ b/base/src/BUILD.gn
+@@ -160,7 +160,7 @@
+     "log/log_stream.cc",
+     "log/logging.cc",
+   ]
+-  if (is_android) {
++  if (is_android && !is_headless) {
+     sources += [ "log/logging_android.cc" ]
+   } else if (is_apple) {
+     sources += [ "log/logging_darwin.mm" ]
+@@ -169,7 +169,7 @@
+       "log/logging_harmony.cc",
+       "log/logging_harmony.h",
+     ]
+-  } else if (is_win || is_linux) {
++  } else if (is_win || is_linux || (is_android && is_headless)) {
+     sources += [
+       "log/logging_base.cc",
+       "log/logging_platform_default.cc",
+@@ -283,8 +283,8 @@
+       "platform/android/process_memory_info.cc",
+       "platform/android/scoped_java_ref.cc",
+     ]
+-    if (enable_unittests) {
+-      # Use NDK implementation of message loop instead of JNI as UT doesn't have a JVM.
++    if (enable_unittests || is_headless) {
++      # Use NDK implementation of message loop instead of JNI as headless/UT doesn't have a JVM.
+       # Also ref to https://github.com/flutter/engine/pull/29889/files and
+       # https://github.com/flutter/engine/pull/31750 for historical reasons.
+       sources += [ "fml/platform/android/message_loop_android_ndk.cc" ]
+diff --git a/build/config/android/config.gni b/build/config/android/config.gni
+--- a/build/config/android/config.gni
++++ b/build/config/android/config.gni
+@@ -228,7 +228,7 @@
+   android_tool_prefix = "$android_toolchain_root/bin/$android_target_triple-"
+ 
+   android_ndk_major_version = exec_script("//build/android/ndk_version.py", [
+-      rebase_path("${android_ndk_root}/source.properties", ".") ], "value")
++      rebase_path("${android_ndk_root}/source.properties", root_build_dir) ], "value")
+   if (android_ndk_major_version >= 27) {
+     android_tool_prefix = "$android_ndk_root/toolchains/llvm/prebuilt/${android_host_os}-${android_host_arch}/bin/llvm-"
+   }
+diff --git a/clay/fml/BUILD.gn b/clay/fml/BUILD.gn
+--- a/clay/fml/BUILD.gn
++++ b/clay/fml/BUILD.gn
+@@ -128,4 +128,7 @@
+ source_set("native_library_util") {
+   sources = fml_native_library_sources
+   public_configs = [ ":fml_config" ]
++  if (is_headless) {
++    defines = [ "ENABLE_HEADLESS" ]
++  }
+ }
+diff --git a/clay/fml/platform/posix/native_library_posix.cc b/clay/fml/platform/posix/native_library_posix.cc
+--- a/clay/fml/platform/posix/native_library_posix.cc
++++ b/clay/fml/platform/posix/native_library_posix.cc
+@@ -13,7 +13,7 @@
+ #include "build/build_config.h"
+ #include "clay/fml/native_library.h"
+ 
+-#if OS_IOS || OS_ANDROID
++#if (OS_IOS || OS_ANDROID) && !defined(ENABLE_HEADLESS) && !defined(ENABLE_WINDOWLESS)
+ #error This file is not for iOS & Android
+ #endif
+ 
+diff --git a/clay/shell/common/BUILD.gn b/clay/shell/common/BUILD.gn
+--- a/clay/shell/common/BUILD.gn
++++ b/clay/shell/common/BUILD.gn
+@@ -123,7 +123,8 @@
+     frameworks = [ "QuartzCore.framework" ]
+   }
+ 
+-  if (is_oliver_node_lynx || !(is_android || is_ios || is_win || is_mac)) {
++  if (is_oliver_node_lynx || (is_android && is_headless) ||
++      !(is_android || is_ios || is_win || is_mac)) {
+     sources += [
+       "services/compositor/platform_overlay_service_fallback.cc",
+       "services/compositor/presenter_service_fallback.cc",
+diff --git a/clay/shell/platform/embedder/embedder_surface_software.cc b/clay/shell/platform/embedder/embedder_surface_software.cc
+--- a/clay/shell/platform/embedder/embedder_surface_software.cc
++++ b/clay/shell/platform/embedder/embedder_surface_software.cc
+@@ -106,7 +106,7 @@
+           std::numeric_limits<int32_t>::max() / 4 ||
+       static_cast<double>(skity_size.y) > std::numeric_limits<int32_t>::max() ||
+       static_cast<double>(skity_size.x) * skity_size.y * 4 >
+-          std::numeric_limits<size_t>::max() ||
++          static_cast<double>(std::numeric_limits<size_t>::max()) ||
+       std::floor(skity_size.x) != skity_size.x ||
+       std::floor(skity_size.y) != skity_size.y) {
+     return nullptr;
+diff --git a/clay/shell/platform/headless/gl/clay_headless_renderer_host_gl.cc b/clay/shell/platform/headless/gl/clay_headless_renderer_host_gl.cc
+--- a/clay/shell/platform/headless/gl/clay_headless_renderer_host_gl.cc
++++ b/clay/shell/platform/headless/gl/clay_headless_renderer_host_gl.cc
+@@ -52,68 +52,166 @@
+ using GLclampf = float;
+ using GLchar = char;
+ 
+-// GL Enumeration Values
++// GL Enumeration Values (guard against system GLES2/GL headers already defining macros)
++#ifndef GL_FALSE
+ constexpr GLenum GL_FALSE = 0;
++#endif
++#ifndef GL_TRUE
+ constexpr GLenum GL_TRUE = 1;
+-
++#endif
++
++#ifndef GL_VERTEX_SHADER
+ constexpr GLenum GL_VERTEX_SHADER = 0x8B31;
++#endif
++#ifndef GL_FRAGMENT_SHADER
+ constexpr GLenum GL_FRAGMENT_SHADER = 0x8B30;
+-
++#endif
++
++#ifndef GL_COMPILE_STATUS
+ constexpr GLenum GL_COMPILE_STATUS = 0x8B81;
++#endif
++#ifndef GL_LINK_STATUS
+ constexpr GLenum GL_LINK_STATUS = 0x8B82;
+-
++#endif
++
++#ifndef GL_TEXTURE_2D
+ constexpr GLenum GL_TEXTURE_2D = 0x0DE1;
++#endif
++#ifndef GL_TEXTURE0
+ constexpr GLenum GL_TEXTURE0 = 0x84C0;
+-
++#endif
++
++#ifndef GL_TEXTURE_MIN_FILTER
+ constexpr GLenum GL_TEXTURE_MIN_FILTER = 0x2801;
++#endif
++#ifndef GL_TEXTURE_MAG_FILTER
+ constexpr GLenum GL_TEXTURE_MAG_FILTER = 0x2800;
++#endif
++#ifndef GL_TEXTURE_WRAP_S
+ constexpr GLenum GL_TEXTURE_WRAP_S = 0x2802;
++#endif
++#ifndef GL_TEXTURE_WRAP_T
+ constexpr GLenum GL_TEXTURE_WRAP_T = 0x2803;
+-
++#endif
++
++#ifndef GL_NEAREST
+ constexpr GLenum GL_NEAREST = 0x2600;
++#endif
++#ifndef GL_CLAMP_TO_EDGE
+ constexpr GLenum GL_CLAMP_TO_EDGE = 0x812F;
+-
++#endif
++
++#ifndef GL_RGBA
+ constexpr GLenum GL_RGBA = 0x1908;
++#endif
++#ifndef GL_UNSIGNED_BYTE
+ constexpr GLenum GL_UNSIGNED_BYTE = 0x1401;
+-
++#endif
++
++#ifndef GL_FLOAT
+ constexpr GLenum GL_FLOAT = 0x1406;
+-
++#endif
++
++#ifndef GL_TRIANGLES
+ constexpr GLenum GL_TRIANGLES = 0x0004;
+-
++#endif
++
++#ifndef GL_FRAMEBUFFER
+ constexpr GLenum GL_FRAMEBUFFER = 0x8D40;
++#endif
++#ifndef GL_DRAW_FRAMEBUFFER
+ constexpr GLenum GL_DRAW_FRAMEBUFFER = 0x8CA9;
++#endif
++#ifndef GL_STENCIL_ATTACHMENT
+ constexpr GLenum GL_STENCIL_ATTACHMENT = 0x8D20;
++#endif
++#ifndef GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE
+ constexpr GLenum GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE = 0x8CD0;
++#endif
++#ifndef GL_FRAMEBUFFER_COMPLETE
+ constexpr GLenum GL_FRAMEBUFFER_COMPLETE = 0x8CD5;
++#endif
++#ifndef GL_RENDERBUFFER
+ constexpr GLenum GL_RENDERBUFFER = 0x8D41;
++#endif
++#ifndef GL_TEXTURE
+ constexpr GLenum GL_TEXTURE = 0x1702;
++#endif
++#ifndef GL_ARRAY_BUFFER
+ constexpr GLenum GL_ARRAY_BUFFER = 0x8892;
++#endif
++#ifndef GL_STATIC_DRAW
+ constexpr GLenum GL_STATIC_DRAW = 0x88E4;
+-
++#endif
++
++#ifndef GL_CURRENT_PROGRAM
+ constexpr GLenum GL_CURRENT_PROGRAM = 0x8B8D;
++#endif
++#ifndef GL_ACTIVE_TEXTURE
+ constexpr GLenum GL_ACTIVE_TEXTURE = 0x84E0;
++#endif
++#ifndef GL_TEXTURE_BINDING_2D
+ constexpr GLenum GL_TEXTURE_BINDING_2D = 0x8069;
++#endif
++#ifndef GL_FRAMEBUFFER_BINDING
+ constexpr GLenum GL_FRAMEBUFFER_BINDING = 0x8CA6;
++#endif
++#ifndef GL_ARRAY_BUFFER_BINDING
+ constexpr GLenum GL_ARRAY_BUFFER_BINDING = 0x8894;
++#endif
++#ifndef GL_VERTEX_ARRAY_BINDING
+ constexpr GLenum GL_VERTEX_ARRAY_BINDING = 0x85B5;
++#endif
++#ifndef GL_VERTEX_ATTRIB_ARRAY_ENABLED
+ constexpr GLenum GL_VERTEX_ATTRIB_ARRAY_ENABLED = 0x8622;
++#endif
++#ifndef GL_VERTEX_ATTRIB_ARRAY_SIZE
+ constexpr GLenum GL_VERTEX_ATTRIB_ARRAY_SIZE = 0x8623;
++#endif
++#ifndef GL_VERTEX_ATTRIB_ARRAY_STRIDE
+ constexpr GLenum GL_VERTEX_ATTRIB_ARRAY_STRIDE = 0x8624;
++#endif
++#ifndef GL_VERTEX_ATTRIB_ARRAY_TYPE
+ constexpr GLenum GL_VERTEX_ATTRIB_ARRAY_TYPE = 0x8625;
++#endif
++#ifndef GL_VERTEX_ATTRIB_ARRAY_POINTER
+ constexpr GLenum GL_VERTEX_ATTRIB_ARRAY_POINTER = 0x8645;
++#endif
++#ifndef GL_VERTEX_ATTRIB_ARRAY_NORMALIZED
+ constexpr GLenum GL_VERTEX_ATTRIB_ARRAY_NORMALIZED = 0x886A;
++#endif
++#ifndef GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING
+ constexpr GLenum GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING = 0x889F;
++#endif
++#ifndef GL_UNPACK_ALIGNMENT
+ constexpr GLenum GL_UNPACK_ALIGNMENT = 0x0CF5;
++#endif
++#ifndef GL_VIEWPORT
+ constexpr GLenum GL_VIEWPORT = 0x0BA2;
++#endif
++#ifndef GL_COLOR_CLEAR_VALUE
+ constexpr GLenum GL_COLOR_CLEAR_VALUE = 0x0C22;
++#endif
++#ifndef GL_COLOR_WRITEMASK
+ constexpr GLenum GL_COLOR_WRITEMASK = 0x0C23;
++#endif
++#ifndef GL_BLEND
+ constexpr GLenum GL_BLEND = 0x0BE2;
++#endif
++#ifndef GL_DEPTH_TEST
+ constexpr GLenum GL_DEPTH_TEST = 0x0B71;
++#endif
++#ifndef GL_STENCIL_TEST
+ constexpr GLenum GL_STENCIL_TEST = 0x0B90;
++#endif
++#ifndef GL_SCISSOR_TEST
+ constexpr GLenum GL_SCISSOR_TEST = 0x0C11;
++#endif
+ 
+ // For glClear
++#ifndef GL_COLOR_BUFFER_BIT
+ constexpr GLenum GL_COLOR_BUFFER_BIT = 0x00004000;
++#endif
+ 
+ struct HostGLReadbackPixmap {
+   uint32_t width = 0;
+diff --git a/clay/ui/platform/build.gni b/clay/ui/platform/build.gni
+--- a/clay/ui/platform/build.gni
++++ b/clay/ui/platform/build.gni
+@@ -29,7 +29,7 @@
+   ui_platform_sources += [ "native_view_tags_empty.cc" ]
+ }
+ 
+-if (!is_android && !is_ios) {
++if ((!is_android || is_headless) && !is_ios) {
+   ui_platform_sources += [ "text_emoji_provider.cc" ]
+ }
+ 
+@@ -51,7 +51,7 @@
+       "common/native_view_service_common.h",
+       "common/resource_loader_common.cc",
+     ]
+-  } else {
++  } else if (!is_headless) {
+     ui_platform_fallback_sources += [
+       "../../shell/common/vsync_waiter_fallback.cc",
+       "../../shell/common/vsync_waiter_fallback.h",
+diff --git a/platform/android/clay_windowless/BUILD.gn b/platform/android/clay_windowless/BUILD.gn
+new file mode 100644
+--- /dev/null
++++ b/platform/android/clay_windowless/BUILD.gn
+@@ -0,0 +1,46 @@
++# Copyright 2026 The Lynx Authors. All rights reserved.
++# Licensed under the Apache License Version 2.0 that can be found in the
++# LICENSE file in the root directory of this source tree.
++
++import("../../../clay/common/config.gni")
++import("../../../core/Lynx.gni")
++
++assert(is_android)
++assert(is_headless)
++assert(enable_clay)
++
++shared_library("lynx_clay_windowless") {
++  output_name = "lynx_clay_windowless"
++
++  deps = [
++    "../../../base/src:base_static",
++    "../../../clay/fml",
++    "../../../clay/lynx_adaptor:lynx_adaptor",
++    "../../../clay/shell/platform/embedder:embedder",
++    "../../embedder:embedder",
++    "../../embedder/lynx_service",
++  ]
++
++  if (enable_napi_binding) {
++    deps += [
++      "../../../core/runtime/common/napi:napi_binding_quickjs",
++      "../../../third_party/napi:env",
++      "../../../third_party/napi:quickjs",
++      "../../../third_party/quickjs",
++    ]
++  }
++
++  libs = [
++    "android",
++    "dl",
++    "log",
++    "EGL",
++    "GLESv2",
++  ]
++
++  ldflags = [
++    "-static-libstdc++",
++    "-Wl,--gc-sections",
++    "-Wl,-z,max-page-size=16384",
++  ]
++}
+diff --git a/platform/embedder/core/BUILD.gn b/platform/embedder/core/BUILD.gn
+--- a/platform/embedder/core/BUILD.gn
++++ b/platform/embedder/core/BUILD.gn
+@@ -28,7 +28,7 @@
+   ]
+ 
+   if (!enable_unittests) {
+-    if (is_win || is_mac || is_linux) {
++    if (is_win || is_mac || is_linux || (is_android && is_headless)) {
+       sources += [ "../../../core/services/event_report/embedder/event_tracker_platform_embedder_impl.cc" ]
+     }
+   }
+diff --git a/platform/embedder/resource/BUILD.gn b/platform/embedder/resource/BUILD.gn
+--- a/platform/embedder/resource/BUILD.gn
++++ b/platform/embedder/resource/BUILD.gn
+@@ -12,7 +12,7 @@
+     "lynx_resource_loader_embedder.cc",
+     "lynx_resource_loader_embedder.h",
+   ]
+-  if (is_win || is_linux) {
++  if (is_win || is_linux || (is_android && is_headless)) {
+     sources += [ "js_source_loader_desktop.cc" ]
+   } else if (is_mac || is_ios) {
+     sources += [ "js_source_loader_desktop.mm" ]
+diff --git a/platform/embedder/resource/js_source_loader_desktop.cc b/platform/embedder/resource/js_source_loader_desktop.cc
+--- a/platform/embedder/resource/js_source_loader_desktop.cc
++++ b/platform/embedder/resource/js_source_loader_desktop.cc
+@@ -68,7 +68,7 @@
+     // todo: handle more js path format ,remove log
+     if (path.find(ASSETS_SCHEME) !=
+         std::string::npos) {  // platform related path
+-#if OS_LINUX
++#if OS_LINUX || OS_ANDROID
+       auto [result, assets_dir] = ::fml::paths::GetExecutableDirectoryPath();
+ #else
+       auto [result, assets_dir] = lynx::base::GetModuleDirectoryPath();
+@@ -104,7 +104,7 @@
+       }
+ 
+       // Use assets directory for local scheme
+-#if OS_LINUX
++#if OS_LINUX || OS_ANDROID
+       auto [result, assets_dir] = ::fml::paths::GetExecutableDirectoryPath();
+ #else
+       auto [result, assets_dir] = lynx::base::GetModuleDirectoryPath();
+diff --git a/service_api/BUILD.gn b/service_api/BUILD.gn
+--- a/service_api/BUILD.gn
++++ b/service_api/BUILD.gn
+@@ -26,7 +26,7 @@
+   }
+ } else {
+   group("lynx_service_api") {
+-    if (is_android) {
++    if (is_android && !is_headless) {
+       public_deps = [
+         "//${lynx_dir}/platform/android/service_api:lynx_service_api_native",
+       ]
+diff --git a/third_party/napi/BUILD.gn b/third_party/napi/BUILD.gn
+--- a/third_party/napi/BUILD.gn
++++ b/third_party/napi/BUILD.gn
+@@ -31,7 +31,7 @@
+   if (is_win) {
+     defines += [ "OS_WIN" ]
+   }
+-  if (is_win || is_mac) {
++  if (is_win || is_mac || (is_android && is_headless)) {
+     cflags += [ "-Wno-c99-designator" ]
+   }
+   include_dirs = [
+diff --git a/third_party/quickjs/BUILD.gn b/third_party/quickjs/BUILD.gn
+--- a/third_party/quickjs/BUILD.gn
++++ b/third_party/quickjs/BUILD.gn
+@@ -33,6 +33,7 @@
+     "-Wno-unknown-warning-option",
+     "-Wno-newline-eof",
+     "-Wno-sign-compare",
++    "-Wno-c99-designator",
+   ]
+   if (current_os == "linux" && !is_debug) {
+     cflags += [ "-O2" ]

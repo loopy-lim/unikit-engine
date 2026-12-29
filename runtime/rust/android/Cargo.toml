@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "unikit-android"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "unikit_android"
+crate-type = ["cdylib"]
+
+[features]
+default = ["dep:unikit-mobile"]
+clay = ["dep:unikit-clay-mobile"]
+
+[dependencies]
+jni = "0.21"
+unikit-mobile = { path = "../mobile", optional = true }
+unikit-clay-mobile = { path = "../clay-mobile", optional = true }
+
+[profile.release]
+codegen-units = 1
+strip = "symbols"

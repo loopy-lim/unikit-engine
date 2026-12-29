@@ -28,12 +28,15 @@ test('engine CLI keeps the desktop alias and checks platform before reading the 
     assert.equal(help.status, 0);
     assert.ok(help.stdout.startsWith(`${name} `));
     assert.match(help.stdout, /--platform macos\|linux/);
+    assert.match(help.stdout, /Clay: default in the source checkout on macOS arm64\/x64, Linux x64 and Windows x64/);
+    assert.match(help.stdout, /--engine legacy/);
   }
   const native = process.platform === 'darwin' ? 'macos' : 'linux';
   for (const [flags, pattern] of [
-    [['--platform', 'ios'], /Unsupported platform/],
-    [['--platform', 'windows'], /Unsupported platform/],
-    [['--platform', 'android'], /Unsupported platform/],
+    [['--platform', 'ios'], native === 'macos' ? /package.json/ : /requires macOS/],
+    [['--platform', 'windows'], process.platform === 'win32' ? /package.json/ : /requires a matching desktop host/],
+    [['--platform', 'android'], /package.json/],
+    [['--platform', 'unknown'], /Unsupported platform/],
     [['--platform', native === 'linux' ? 'macos' : 'linux'], /requires a .* host/],
     [['--platform', native, '--platform', native], /--platform macos\|linux/],
     [['--platform', native], /package.json/],
@@ -106,7 +109,7 @@ test('package requires one stable ID and destination and cannot grant launch per
   for (const args of [['package', ...id], ['package', ...output], ['build', ...id, ...output], ['run', ...output],
     ...[id, output, ['--allow-notifications'], ['--listen-urls', 'test'], ['--windows', '1'], ['--url', 'test://app'],
       ['--aot']].map(extra => ['package', ...id, ...output, ...extra])]) {
-    const result = spawnSync(cli, [...args, dir], { encoding: 'utf8' });
+    const result = spawnSync(cli, [...args, '--engine', 'legacy', dir], { encoding: 'utf8' });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /package: --id ID --output DIR/);
   }

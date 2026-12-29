@@ -1,0 +1,479 @@
+diff --git a/build/config/compiler/BUILD.gn b/build/config/compiler/BUILD.gn
+--- a/build/config/compiler/BUILD.gn
++++ b/build/config/compiler/BUILD.gn
+@@ -828,8 +828,10 @@
+   }
+ 
+   # FIXME: Remove for Lynx build
+-  if (!is_android && !use_xcode) {
++  if (!is_android) {
+     default_warning_flags += [
++      "-Wno-unknown-warning-option",
++      "-Wno-nontrivial-memcall",
+       "-Wno-unused-but-set-parameter",
+       "-Wno-unused-but-set-variable",
+       "-Wno-implicit-int-float-conversion",
+diff --git a/clay/common/BUILD.gn b/clay/common/BUILD.gn
+--- a/clay/common/BUILD.gn
++++ b/clay/common/BUILD.gn
+@@ -38,7 +38,8 @@
+ 
+   include_dirs = [ "//third_party/boringssl/src/include" ]
+ 
+-  if (is_win || is_linux || is_mac || (is_android && is_headless)) {
++  if (is_win || is_linux || is_mac || (is_android && is_headless) ||
++      (is_ios && desktop_enable_embedder_layer)) {
+     deps += [ "//third_party/boringssl" ]
+   } else if (is_android) {
+     deps += [ "//third_party/boringssl:boringssl_asm" ]
+diff --git a/clay/common/config.gni b/clay/common/config.gni
+--- a/clay/common/config.gni
++++ b/clay/common/config.gni
+@@ -180,8 +180,8 @@
+   feature_defines_list += [ "ENABLE_ACCESSIBILITY" ]
+ }
+ 
+-# On iOS the flag controls packaging, preserving the UIView service paths.
+-if (is_headless && !is_ios) {
++# On iOS the flag controls packaging alongside UIView unless standalone embedder mode is enabled.
++if (is_headless && (!is_ios || desktop_enable_embedder_layer)) {
+   feature_defines_list += [ "ENABLE_HEADLESS" ]
+ }
+ 
+diff --git a/clay/lynx_adaptor/BUILD.gn b/clay/lynx_adaptor/BUILD.gn
+--- a/clay/lynx_adaptor/BUILD.gn
++++ b/clay/lynx_adaptor/BUILD.gn
+@@ -133,7 +133,8 @@
+   }
+ 
+   if (is_win || is_mac || (is_linux && is_headless) ||
+-      (is_harmony && is_headless)) {
++      (is_harmony && is_headless) ||
++      (is_ios && desktop_enable_embedder_layer)) {
+     sources += [
+       "native_view_service_embedder.cc",
+       "native_view_service_embedder.h",
+diff --git a/clay/lynx_adaptor/value_converter.cc b/clay/lynx_adaptor/value_converter.cc
+--- a/clay/lynx_adaptor/value_converter.cc
++++ b/clay/lynx_adaptor/value_converter.cc
+@@ -148,7 +148,7 @@
+   return NumericArray(data, size);
+ }
+ 
+-#if OS_WIN || OS_MAC || OS_LINUX || OS_HARMONY
++#if OS_WIN || OS_MAC || OS_LINUX || OS_HARMONY || defined(ENABLE_HEADLESS)
+ namespace {
+ bool GetLynxValueString(lynx_api_env env, lynx_value val, std::string& str) {
+   size_t length = 0;
+diff --git a/clay/shell/common/BUILD.gn b/clay/shell/common/BUILD.gn
+--- a/clay/shell/common/BUILD.gn
++++ b/clay/shell/common/BUILD.gn
+@@ -106,7 +106,8 @@
+   }
+ 
+   # Use real vsync waiter on mobile platforms, use timer-based fallback on other platforms
+-  if (!((is_android && !is_headless) || is_harmony || is_ios || is_tvos)) {
++  if (!((is_android && !is_headless) || is_harmony ||
++        (is_ios && !desktop_enable_embedder_layer) || is_tvos)) {
+     sources += [
+       "vsync_waiter_fallback.cc",
+       "vsync_waiter_fallback.h",
+@@ -124,6 +125,7 @@
+   }
+ 
+   if (is_oliver_node_lynx || (is_android && is_headless) ||
++      (is_ios && desktop_enable_embedder_layer) ||
+       !(is_android || is_ios || is_win || is_mac)) {
+     sources += [
+       "services/compositor/platform_overlay_service_fallback.cc",
+diff --git a/clay/shell/common/vsync_waiter_fallback.cc b/clay/shell/common/vsync_waiter_fallback.cc
+--- a/clay/shell/common/vsync_waiter_fallback.cc
++++ b/clay/shell/common/vsync_waiter_fallback.cc
+@@ -46,7 +46,7 @@
+   return std::make_shared<FallbackVsyncWaiterService>();
+ }
+ 
+-#ifndef __APPLE__
++#if !defined(__APPLE__) || (defined(OS_IOS) && defined(ENABLE_HEADLESS))
+ std::shared_ptr<VsyncWaiterService> VsyncWaiterService::Create() {
+   FML_DLOG(WARNING)
+       << "This platform does not provide a Vsync waiter implementation. A "
+diff --git a/clay/ui/platform/build.gni b/clay/ui/platform/build.gni
+--- a/clay/ui/platform/build.gni
++++ b/clay/ui/platform/build.gni
+@@ -22,14 +22,14 @@
+ if (is_android && !is_headless) {
+   # Exactly one InternalPlatformViewTags() implementation should be linked.
+   ui_platform_sources += [ "native_view_tags_android.cc" ]
+-} else if (is_ios) {
++} else if (is_ios && !desktop_enable_embedder_layer) {
+   # Exactly one InternalPlatformViewTags() implementation should be linked.
+   ui_platform_sources += [ "native_view_tags.cc" ]
+ } else {
+   ui_platform_sources += [ "native_view_tags_empty.cc" ]
+ }
+ 
+-if ((!is_android || is_headless) && !is_ios) {
++if ((!is_android || is_headless) && (!is_ios || desktop_enable_embedder_layer)) {
+   ui_platform_sources += [ "text_emoji_provider.cc" ]
+ }
+ 
+@@ -58,8 +58,8 @@
+     ]
+   }
+ }
+-if ((is_win || is_mac || is_ios || (is_linux && is_headless)) &&
+-    !enable_unittests) {
++if ((is_win || is_mac || is_ios ||
++     (is_linux && is_headless)) && !enable_unittests) {
+   ui_platform_fallback_sources -= [
+     "common/native_view_service_common.cc",
+     "common/native_view_service_common.h",
+diff --git a/core/base/BUILD.gn b/core/base/BUILD.gn
+--- a/core/base/BUILD.gn
++++ b/core/base/BUILD.gn
+@@ -86,7 +86,7 @@
+   ]
+ } else if (is_apple) {
+   if (!enable_unittests && !is_oliver_node_lynx && !is_oliver_tasm &&
+-      (!is_mac || !desktop_enable_embedder_layer)) {
++      !desktop_enable_embedder_layer) {
+     import("../../clay/common/config.gni")
+ 
+     base_shared_sources += [
+diff --git a/core/renderer/BUILD.gn b/core/renderer/BUILD.gn
+--- a/core/renderer/BUILD.gn
++++ b/core/renderer/BUILD.gn
+@@ -23,6 +23,9 @@
+ 
+ lynx_core_source_set("tasm") {
+   include_dirs = [ "../../third_party" ]
++  if (is_headless) {
++    defines = [ "ENABLE_HEADLESS" ]
++  }
+ 
+   # TODO(zhengsenyao): break tasm to into three targets: tasm, tasm_config & vdom_radon
+   allow_circular_includes_from = [ "dom:dom_headers" ]
+diff --git a/core/renderer/build.gni b/core/renderer/build.gni
+--- a/core/renderer/build.gni
++++ b/core/renderer/build.gni
+@@ -50,7 +50,7 @@
+ }
+ 
+ if (is_apple && !enable_unittests && !is_oliver_ssr && !is_oliver_node_lynx &&
+-    (!is_mac || !desktop_enable_embedder_layer)) {
++    !desktop_enable_embedder_layer) {
+   lynx_tasm_shared_sources += [
+     "../base/darwin/config_darwin.h",
+     "../base/darwin/config_darwin.mm",
+diff --git a/core/renderer/data/build.gni b/core/renderer/data/build.gni
+--- a/core/renderer/data/build.gni
++++ b/core/renderer/data/build.gni
+@@ -28,7 +28,7 @@
+     "harmony/template_data_harmony.cc",
+     "harmony/template_data_harmony.h",
+   ]
+-} else if (is_ios) {
++} else if (is_ios && !desktop_enable_embedder_layer) {
+   lynx_data_platform_sources += [
+     "ios/platform_data_darwin.h",
+     "ios/platform_data_darwin.mm",
+diff --git a/core/renderer/tasm/i18n/i18n.cc b/core/renderer/tasm/i18n/i18n.cc
+--- a/core/renderer/tasm/i18n/i18n.cc
++++ b/core/renderer/tasm/i18n/i18n.cc
+@@ -92,10 +92,10 @@
+ 
+ void I18n::Bind(intptr_t ptr) {
+   TRACE_EVENT(LYNX_TRACE_CATEGORY, I18N_BIND);
+-#if OS_ANDROID
++#if OS_ANDROID && !defined(ENABLE_HEADLESS)
+   I18nBinderAndroid binder;
+   binder.Bind(ptr);
+-#elif OS_IOS
++#elif OS_IOS && !defined(ENABLE_HEADLESS)
+   I18nBinderDarwin binder;
+   binder.Bind(ptr);
+ #endif
+diff --git a/core/renderer/ui_wrapper/common/BUILD.gn b/core/renderer/ui_wrapper/common/BUILD.gn
+--- a/core/renderer/ui_wrapper/common/BUILD.gn
++++ b/core/renderer/ui_wrapper/common/BUILD.gn
+@@ -28,7 +28,7 @@
+       "harmony/prop_bundle_harmony.cc",
+       "harmony/prop_bundle_harmony.h",
+     ]
+-  } else if (is_ios) {
++  } else if (is_ios && !desktop_enable_embedder_layer) {
+     ui_wrapper_common_shared_sources += [
+       "ios/platform_extra_bundle_darwin.h",
+       "ios/platform_extra_bundle_darwin.mm",
+diff --git a/core/renderer/ui_wrapper/layout/BUILD.gn b/core/renderer/ui_wrapper/layout/BUILD.gn
+--- a/core/renderer/ui_wrapper/layout/BUILD.gn
++++ b/core/renderer/ui_wrapper/layout/BUILD.gn
+@@ -41,7 +41,7 @@
+       "harmony/text_measurer_harmony.cc",
+       "harmony/text_measurer_harmony.h",
+     ]
+-  } else if (is_ios) {
++  } else if (is_ios && !desktop_enable_embedder_layer) {
+     ui_wrapper_layout_shared_sources += [
+       "ios/layout_context_darwin.h",
+       "ios/layout_context_darwin.mm",
+diff --git a/core/renderer/ui_wrapper/painting/BUILD.gn b/core/renderer/ui_wrapper/painting/BUILD.gn
+--- a/core/renderer/ui_wrapper/painting/BUILD.gn
++++ b/core/renderer/ui_wrapper/painting/BUILD.gn
+@@ -72,7 +72,7 @@
+       "harmony/ui_delegate_harmony.cc",
+       "harmony/ui_delegate_harmony.h",
+     ]
+-  } else if (is_ios) {
++  } else if (is_ios && !desktop_enable_embedder_layer) {
+     ui_wrapper_painting_shared_sources += [
+       "ios/native_painting_context_darwin.h",
+       "ios/native_painting_context_darwin.mm",
+diff --git a/core/renderer/utils/BUILD.gn b/core/renderer/utils/BUILD.gn
+--- a/core/renderer/utils/BUILD.gn
++++ b/core/renderer/utils/BUILD.gn
+@@ -10,7 +10,7 @@
+ need_default_lynx_trail_hub_impl =
+     !use_clay_lynx_trail_hub_impl &&
+     (is_oliver_ssr || enable_unittests || is_linux || is_win ||
+-     is_oliver_node_lynx || (is_mac && desktop_enable_embedder_layer) ||
++     is_oliver_node_lynx || ((is_mac || is_ios) && desktop_enable_embedder_layer) ||
+      (is_android && is_headless))
+ 
+ # TODO(zhoupeng): move LynxTraiHub to an independent source set after decoupled from LynxEnv
+diff --git a/core/renderer/utils/build.gni b/core/renderer/utils/build.gni
+--- a/core/renderer/utils/build.gni
++++ b/core/renderer/utils/build.gni
+@@ -47,7 +47,7 @@
+     "harmony/lynx_trail_hub_impl_harmony.h",
+     "harmony/sys_env_harmony.cc",
+   ]
+-} else if (is_ios) {
++} else if (is_ios && !desktop_enable_embedder_layer) {
+   lynx_renderer_utils_platform_sources += [
+     "darwin/event_converter_darwin.h",
+     "darwin/event_converter_darwin.mm",
+diff --git a/core/resource/BUILD.gn b/core/resource/BUILD.gn
+--- a/core/resource/BUILD.gn
++++ b/core/resource/BUILD.gn
+@@ -44,7 +44,7 @@
+     ]
+     deps += [ "../build" ]
+   } else if (is_apple && !enable_unittests && !is_oliver_node_lynx &&
+-             (!is_mac || !desktop_enable_embedder_layer)) {
++             !desktop_enable_embedder_layer) {
+     sources += [
+       "lynx_resource_loader_darwin.h",
+       "lynx_resource_loader_darwin.mm",
+diff --git a/core/runtime/js/BUILD.gn b/core/runtime/js/BUILD.gn
+--- a/core/runtime/js/BUILD.gn
++++ b/core/runtime/js/BUILD.gn
+@@ -58,7 +58,7 @@
+ if (!enable_unittests) {
+   if (is_apple && !is_oliver_node_lynx) {
+     js_sources += jsc_sources
+-    if (!is_mac || !desktop_enable_embedder_layer) {
++    if (!desktop_enable_embedder_layer) {
+       js_sources += [
+                       "../lepus/bindings/ios/lynx_lepus_module_darwin.h",
+                       "../lepus/bindings/ios/lynx_lepus_module_darwin.mm",
+diff --git a/core/runtime/lepus/BUILD.gn b/core/runtime/lepus/BUILD.gn
+--- a/core/runtime/lepus/BUILD.gn
++++ b/core/runtime/lepus/BUILD.gn
+@@ -23,7 +23,7 @@
+     deps += [ "ir/llvh" ]
+   }
+ 
+-  if (is_mac || is_linux) {
++  if (is_mac || is_linux || (is_ios && desktop_enable_embedder_layer)) {
+     deps += [ "../../../third_party/quickjs" ]
+   } else if (is_ios) {
+     deps += [ "../../../third_party/quickjs:quickjs_regexp" ]
+diff --git a/core/services/event_report/BUILD.gn b/core/services/event_report/BUILD.gn
+--- a/core/services/event_report/BUILD.gn
++++ b/core/services/event_report/BUILD.gn
+@@ -19,7 +19,7 @@
+     event_report_shared_sources += [ "android/event_tracker_platform_impl.cc" ]
+   } else if (is_harmony) {
+     event_report_shared_sources += [ "harmony/event_tracker_platform_impl.cc" ]
+-  } else if (is_ios) {
++  } else if (is_ios && !desktop_enable_embedder_layer) {
+     event_report_shared_sources += [ "darwin/event_tracker_platform_impl.mm" ]
+   }
+ }
+diff --git a/core/services/fsp_tracing/fsp_config.h b/core/services/fsp_tracing/fsp_config.h
+--- a/core/services/fsp_tracing/fsp_config.h
++++ b/core/services/fsp_tracing/fsp_config.h
+@@ -13,8 +13,8 @@
+ #include <unordered_map>
+ #include <variant>
+ 
+-#include "lynx/base/include/closure.h"
+-#include "lynx/base/include/geometry/rect.h"
++#include "base/include/closure.h"
++#include "base/include/geometry/rect.h"
+ 
+ namespace lynx {
+ namespace tasm {
+diff --git a/core/services/fsp_tracing/fsp_tracer.h b/core/services/fsp_tracing/fsp_tracer.h
+--- a/core/services/fsp_tracing/fsp_tracer.h
++++ b/core/services/fsp_tracing/fsp_tracer.h
+@@ -10,8 +10,8 @@
+ #include <utility>
+ 
+ #include "core/services/fsp_tracing/fsp_config.h"
+-#include "lynx/base/include/closure.h"
+-#include "lynx/base/include/geometry/rect.h"
++#include "base/include/closure.h"
++#include "base/include/geometry/rect.h"
+ 
+ namespace lynx {
+ namespace tasm {
+diff --git a/core/services/performance/BUILD.gn b/core/services/performance/BUILD.gn
+--- a/core/services/performance/BUILD.gn
++++ b/core/services/performance/BUILD.gn
+@@ -43,7 +43,7 @@
+ 
+ if (!is_oliver_ssr && !is_oliver_node_lynx && !enable_unittests &&
+     !is_encoder_ut) {
+-  if (is_apple && (!is_mac || !desktop_enable_embedder_layer)) {
++  if (is_apple && !desktop_enable_embedder_layer) {
+     performance_shared_sources += [
+       "darwin/performance_controller_darwin.h",
+       "darwin/performance_controller_darwin.mm",
+diff --git a/core/shell/BUILD.gn b/core/shell/BUILD.gn
+--- a/core/shell/BUILD.gn
++++ b/core/shell/BUILD.gn
+@@ -127,7 +127,7 @@
+     "harmony/tasm_platform_invoker_harmony.cc",
+     "harmony/tasm_platform_invoker_harmony.h",
+   ]
+-} else if (is_ios) {
++} else if (is_ios && !desktop_enable_embedder_layer) {
+   shell_shared_sources += [
+     "ios/data_utils.h",
+     "ios/data_utils.mm",
+diff --git a/core/value_wrapper/BUILD.gn b/core/value_wrapper/BUILD.gn
+--- a/core/value_wrapper/BUILD.gn
++++ b/core/value_wrapper/BUILD.gn
+@@ -35,7 +35,7 @@
+     "harmony/value_impl_napi.h",
+   ]
+ } else if (is_apple && !enable_unittests && !is_oliver_node_lynx &&
+-           (!is_mac || !desktop_enable_embedder_layer)) {
++           !desktop_enable_embedder_layer) {
+   value_wrapper_platform_sources += [
+     "darwin/value_impl_darwin.h",
+     "darwin/value_impl_darwin.mm",
+diff --git a/platform/darwin/BUILD.gn b/platform/darwin/BUILD.gn
+--- a/platform/darwin/BUILD.gn
++++ b/platform/darwin/BUILD.gn
+@@ -99,6 +99,13 @@
+     include_dirs = []
+   }
+   include_dirs += darwin_include_dirs
++  if (is_ios && desktop_enable_embedder_layer) {
++    include_dirs += [
++      "../../third_party/napi/include",
++      "../../third_party/quickjs/src/src/gc",
++      "../../third_party/quickjs/src/src/interpreter/quickjs/include",
++    ]
++  }
+ }
+ 
+ config("darwin_flag_config") {
+diff --git a/platform/darwin/ios/clay_windowless/BUILD.gn b/platform/darwin/ios/clay_windowless/BUILD.gn
+new file mode 100644
+--- /dev/null
++++ b/platform/darwin/ios/clay_windowless/BUILD.gn
+@@ -0,0 +1,52 @@
++# Copyright 2026 The Lynx Authors. All rights reserved.
++# Licensed under the Apache License Version 2.0 that can be found in the
++# LICENSE file in the root directory of this source tree.
++
++import("../../../../clay/common/config.gni")
++import("../../../../core/Lynx.gni")
++
++assert(is_ios)
++assert(is_headless)
++assert(enable_clay)
++
++shared_library("lynx_clay_windowless") {
++  output_name = "LynxClayWindowless"
++
++  deps = [
++    "../../../../base/src:base_static",
++    "../../../../clay/fml",
++    "../../../../clay/lynx_adaptor:lynx_adaptor",
++    "../../../../clay/shell/platform/embedder:embedder",
++    "../../../embedder:embedder",
++    "../../../embedder/lynx_service",
++  ]
++
++  if (enable_napi_binding) {
++    deps += [
++      "../../../../core/runtime/common/napi:napi_binding_quickjs",
++      "../../../../core/runtime/common/napi:napi_binding_jsc",
++      "../../../../third_party/napi:env",
++      "../../../../third_party/napi:quickjs",
++      "../../../../third_party/quickjs",
++    ]
++  }
++
++  frameworks = [
++    "CoreFoundation.framework",
++    "CoreGraphics.framework",
++    "CoreText.framework",
++    "CoreVideo.framework",
++    "Foundation.framework",
++    "ImageIO.framework",
++    "IOSurface.framework",
++    "JavaScriptCore.framework",
++    "Metal.framework",
++    "OpenGLES.framework",
++    "QuartzCore.framework",
++    "UIKit.framework",
++  ]
++
++  ldflags = [
++    "-Wl,-install_name,@rpath/libLynxClayWindowless.dylib",
++  ]
++}
+diff --git a/platform/embedder/core/BUILD.gn b/platform/embedder/core/BUILD.gn
+--- a/platform/embedder/core/BUILD.gn
++++ b/platform/embedder/core/BUILD.gn
+@@ -28,7 +28,8 @@
+   ]
+ 
+   if (!enable_unittests) {
+-    if (is_win || is_mac || is_linux || (is_android && is_headless)) {
++    if (is_win || is_mac || is_linux || (is_android && is_headless) ||
++        (is_ios && desktop_enable_embedder_layer)) {
+       sources += [ "../../../core/services/event_report/embedder/event_tracker_platform_embedder_impl.cc" ]
+     }
+   }
+diff --git a/service_api/BUILD.gn b/service_api/BUILD.gn
+--- a/service_api/BUILD.gn
++++ b/service_api/BUILD.gn
+@@ -8,7 +8,7 @@
+ import("service_api.gni")
+ 
+ # Consumers select this entry; registry ownership stays in the platform package.
+-if (is_ios) {
++if (is_ios && !desktop_enable_embedder_layer) {
+   import("//${lynx_dir}/build_overrides/darwin.gni")
+   subspec_target("lynx_service_api") {
+     output_name = "ServiceAPI"
+diff --git a/third_party/napi/BUILD.gn b/third_party/napi/BUILD.gn
+--- a/third_party/napi/BUILD.gn
++++ b/third_party/napi/BUILD.gn
+@@ -31,7 +31,7 @@
+   if (is_win) {
+     defines += [ "OS_WIN" ]
+   }
+-  if (is_win || is_mac || (is_android && is_headless)) {
++  if (is_win || is_mac || is_android || is_ios) {
+     cflags += [ "-Wno-c99-designator" ]
+   }
+   include_dirs = [

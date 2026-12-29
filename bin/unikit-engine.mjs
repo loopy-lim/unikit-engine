@@ -8,21 +8,28 @@ import { dev } from '../src/dev.mjs';
 import { build, link, run } from '../src/runtime.mjs';
 import { listenScheme } from '../src/linking.mjs';
 import { packageApp, validPackageId } from '../src/package.mjs';
+import { resolveRoute } from '../src/engine-defaults.mjs';
 
 const mac = process.platform === 'darwin';
 const platform = mac ? 'macos' : process.platform === 'win32' ? 'windows' : process.platform;
 const name = basename(process.argv[1], '.mjs') === 'unikit-desktop' ? 'unikit-desktop' : 'unikit-engine';
-const usage = `${name} ${mac ? '<doctor|build|run|dev|package|patch>' : '<doctor|build|run|dev|link|package>'} [project] [--platform macos|linux] ` +
+const legacy = mac ? 'patch, --target, --update-key, --update, --module, --aot' : 'link, --target, --url, --listen-urls, --allow-notifications, --windows, --inspect, --aot, UNIKIT_DESKTOP_HOST';
+const usage = `${name} ${mac ? '<doctor|build|run|dev|package|patch>' : '<doctor|build|run|dev|link|package>'} [project] [--platform macos|linux|windows|ios|android] [--engine clay|rust|legacy] ` +
   (mac ? '[--entry FILE] [--app NAME] [build|run|package|patch: --output DIR] [patch: --version N --sign-key PRIVATE_PEM] [doctor|dev|build|package: --engine bun|jsc|hermes|hermes-rustra] [dev|build|package: --module PACKAGE] [build|package: --aot --id ID --update-key PUBLIC_PEM] [run: --update HTTPS_URL_OR_FILE]' : '[package: --id ID --output DIR [--target linux-x64|linux-arm64]] [--entry FILE] [--app NAME] [dev|run: --url URL] [dev|run: --listen-urls SCHEME] [dev|run: --allow-notifications] [dev|run: --windows 1..4] [link: --url URL|-] [dev: --aot | --inspect]');
 
 const help = `${name} [project]    Run a React Native app here or at ./path/to/app
 ${name} build        Build the app
 ${name} run          Open the last build
-${name} package      ${mac ? 'Create a DMG' : 'Create an app folder with --id ID --output DIR'}
+${name} package      ${mac ? 'Create a DMG (--engine legacy) or a Clay app folder' : 'Create an app folder with --id ID --output DIR'}
 ${name} doctor       Check the project and runtime
 
 Defaults: dev, current folder, current OS. No UniKit config file.
-Overrides: --platform macos|linux, --entry FILE, --app NAME
+Overrides: --platform macos|linux|windows|ios|android, --entry FILE, --app NAME
+Clay: default in the source checkout on macOS arm64/x64, Linux x64 and Windows x64 (npm run clay:build)
+Android ARM64: Clay on supported macOS and Linux build hosts (npm run clay:android)
+Rust: --engine rust; default for iOS Simulator and Windows arm64
+Legacy: --engine legacy keeps the previous engine: Hermes/Rustra on macOS, the C++ host on Linux, Rust on Windows. The npm package, Linux ARM64 and these flags stay legacy: ${legacy}
+Rust package: --id ID --output DIR|APP.app|APP.apk
 Use ${name} dev --help for all options.`;
 
 function checkedURL(raw, initial = false) {
@@ -70,6 +77,13 @@ async function main() {
             : values['sign-key'] !== undefined || values.version !== undefined) throw new Error(usage);
   if (values.platform && values.platform.length !== 1) throw new Error(usage);
   const requested = values.platform?.[0] ?? platform;
+  const route = resolveRoute({ engine: values.engine, command, values, requested, host: platform });
+  if (route !== 'legacy') {
+    values.engine = route;
+    const {rustCommand} = await import('../src/rust-package.mjs');
+    return rustCommand(command, directory, values, requested, platform);
+  }
+  if (values.engine === 'legacy') values.engine = undefined;
   if (!['macos', 'linux'].includes(requested)) throw new Error('Unsupported platform: choose macos or linux');
   if (requested !== platform) throw new Error(`--platform ${requested} requires a ${requested} host`);
   const packaging = command === 'package';

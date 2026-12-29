@@ -1,1 +1,4 @@
 * text=auto eol=lf
+runtime/rust/clay/*.patch whitespace=-blank-at-eol
+runtime/rust/clay-mobile/*.patch whitespace=-blank-at-eol
+runtime/rust/clay/LYNX-LICENSE whitespace=-blank-at-eof

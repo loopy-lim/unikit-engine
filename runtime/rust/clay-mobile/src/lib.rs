@@ -1,0 +1,261 @@
+#![cfg(any(target_os = "android", target_os = "ios"))]
+
+#[path = "../../clay/src/images.rs"]
+mod images;
+#[path = "../../mobile/src/network.rs"]
+mod network;
+#[path = "../../clay/src/sdk.rs"]
+mod sdk;
+#[path = "../../mobile/src/storage.rs"]
+mod storage;
+
+use serde_json::{Value, json};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, mpsc};
+use std::time::Instant;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const LIMIT: usize = 8 * 1024 * 1024;
+
+enum Event {
+    Task(Instant, sdk::Task),
+    Failure(String),
+    Output(Value),
+    Keyboard(bool),
+    Frame,
+}
+
+static TX: Mutex<Option<mpsc::Sender<Event>>> = Mutex::new(None);
+
+fn dispatch(event: Event) {
+    if let Ok(slot) = TX.lock()
+        && let Some(tx) = slot.as_ref()
+    {
+        let _ = tx.send(event);
+    }
+}
+
+struct Surface;
+
+impl Surface {
+    fn acquire() -> Result<(Self, mpsc::Receiver<Event>)> {
+        let mut slot = TX.lock().map_err(|_| "Clay channel unavailable")?;
+        if slot.is_some() {
+            return Err("Only one active Clay surface per process".into());
+        }
+        let (tx, events) = mpsc::channel();
+        *slot = Some(tx);
+        Ok((Self, events))
+    }
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = TX.lock() {
+            slot.take();
+            sdk::take_frame();
+        }
+    }
+}
+
+pub struct Mobile {
+    view: sdk::View,
+    _surface: Surface,
+    events: mpsc::Receiver<Event>,
+    tasks: BinaryHeap<Reverse<(Instant, sdk::Task)>>,
+    pixels: Vec<u32>,
+    size: [usize; 2],
+    revision: u64,
+    pointer: bool,
+    focused: Option<i64>,
+    secure: HashSet<i64>,
+    images: images::Assets,
+    assets: Option<PathBuf>,
+    storage: PathBuf,
+    network: Option<unikit_network::ClientSession>,
+}
+
+impl Mobile {
+    pub fn open(
+        width: u32,
+        height: u32,
+        assets: Option<PathBuf>,
+        storage: PathBuf,
+        library: &Path,
+        icu: &str,
+    ) -> Result<Self> {
+        let (surface, events) = Surface::acquire()?;
+        let view = sdk::View::open(width as f32, height as f32, 1., library, icu)?;
+        Ok(Self {
+            view,
+            _surface: surface,
+            events,
+            tasks: BinaryHeap::new(),
+            pixels: Vec::new(),
+            size: [width as usize, height as usize],
+            revision: 0,
+            pointer: false,
+            focused: None,
+            secure: HashSet::new(),
+            images: images::Assets::mobile(assets.clone()),
+            assets,
+            storage,
+            network: None,
+        })
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32) {
+        self.size = [width as usize, height as usize];
+        self.pixels.clear();
+        self.view.resize(width as f32, height as f32, 1.);
+    }
+
+    pub fn pixels(&self) -> &[u32] {
+        &self.pixels
+    }
+
+    fn pump(&mut self) -> Result<String> {
+        let mut events = Vec::new();
+        let mut paint = false;
+        let previous_focus = self.focused;
+        for _ in 0..512 {
+            if let Some(&Reverse((when, task))) = self.tasks.peek()
+                && when <= Instant::now()
+            {
+                self.tasks.pop();
+                self.view.run(task);
+                continue;
+            }
+            let Ok(event) = self.events.try_recv() else {
+                break;
+            };
+            match event {
+                Event::Task(when, task) => self.tasks.push(Reverse((when, task))),
+                Event::Failure(reason) => return Err(reason.into()),
+                Event::Frame => {
+                    if let Some(frame) = sdk::take_frame()
+                        && [frame.width, frame.height] == self.size
+                    {
+                        self.pixels = frame.pixels;
+                        for pixel in &mut self.pixels {
+                            *pixel |= 0xff000000;
+                        }
+                        paint = true;
+                    }
+                }
+                Event::Output(mut message) => {
+                    if message["type"] == "input" {
+                        let tag = message["tag"].as_i64().ok_or("Missing input tag")?;
+                        match message["name"].as_str() {
+                            Some("topFocus") => self.focused = Some(tag),
+                            Some("topBlur") if self.focused == Some(tag) => self.focused = None,
+                            _ => (),
+                        }
+                        message = json!({"type":"input","inputs":[message]});
+                    }
+                    events.push(message);
+                }
+                Event::Keyboard(show) => {
+                    if !show {
+                        self.focused = None;
+                    }
+                }
+            }
+        }
+        if !paint && events.is_empty() && previous_focus == self.focused {
+            return Ok(String::new());
+        }
+        Ok(json!({"type":"clay","events":events,"paint":paint,"keyboard":self.focused.unwrap_or(0),"secure":self.focused.is_some_and(|tag| self.secure.contains(&tag))}).to_string())
+    }
+
+    pub fn handle(&mut self, message: &str) -> std::result::Result<String, String> {
+        self.apply(message).map_err(|e| e.to_string())
+    }
+
+    fn apply(&mut self, message: &str) -> Result<String> {
+        if message.len() > LIMIT {
+            return Err("Mobile message exceeds 8 MiB".into());
+        }
+        let mut m: Value = serde_json::from_str(message)?;
+        match m["type"].as_str() {
+            Some("tick") => return self.pump(),
+            Some("network") => return Ok(self.network_message(&m)),
+            Some("storage") => return Ok(storage::reply(Some(&self.storage), &m)),
+            Some("commit") => {
+                if m["revision"].as_u64() != Some(self.revision + 1) {
+                    return Err("Bad Clay revision".into());
+                }
+                self.images.prepare(&mut m)?;
+                self.secure.clear();
+                let mut stack: Vec<_> = m["tree"]
+                    .as_array()
+                    .ok_or("Expected tree")?
+                    .iter()
+                    .collect();
+                while let Some(node) = stack.pop() {
+                    if node["attrs"]["type"] == "password" {
+                        self.secure
+                            .insert(node["tag"].as_i64().ok_or("Missing tag")?);
+                    }
+                    stack.extend(node["children"].as_array().ok_or("Missing children")?);
+                }
+                self.view.update(&m)?;
+                self.revision += 1;
+            }
+            Some("imageSize") => {
+                if let (Some(uri), Some(data)) = (m["uri"].as_str(), m["data"].as_str()) {
+                    self.images.store(uri, data);
+                }
+                let (width, height) = self.images.size(&m["uri"]);
+                return Ok(
+                    json!({"type":"imageSize","id":m["id"],"width":width,"height":height})
+                        .to_string(),
+                );
+            }
+            Some("forgetImage") => self
+                .images
+                .forget(m["uri"].as_str().ok_or("Missing image URI")?),
+            _ if self.revision == 0 => (),
+            Some("scrollTo" | "inputCommand") => self.view.update(&m)?,
+            Some("click" | "wheel") => {
+                let click = m["type"] == "click";
+                let point = if click {
+                    [
+                        m["x"].as_f64().ok_or("Missing x")?,
+                        m["y"].as_f64().ok_or("Missing y")?,
+                    ]
+                } else {
+                    serde_json::from_value(m["point"].take())?
+                };
+                self.view
+                    .pointer(if self.pointer { 6 } else { 4 }, point, false, [0.; 2]);
+                self.pointer = true;
+                if click {
+                    self.view.pointer(2, point, true, [0.; 2]);
+                    self.view.pointer(1, point, false, [0.; 2]);
+                } else {
+                    self.view
+                        .pointer(6, point, false, serde_json::from_value(m["delta"].take())?);
+                }
+            }
+            Some("editor") => {
+                if self.focused.is_some() && m["tag"].as_i64() == self.focused {
+                    let value = m["value"].as_str().ok_or("Missing editor value")?;
+                    match m["op"].as_str() {
+                        Some("key") if value == "Enter" => {
+                            self.view.update(&json!({"type":"shortcut","op":"enter"}))?
+                        }
+                        Some("key") => self.view.key(value, "")?,
+                        Some("commit") => self.view.key("", value)?,
+                        Some("compose") => (),
+                        _ => return Err("Invalid editor command".into()),
+                    }
+                }
+            }
+            _ => return Err("Unknown Clay mobile event".into()),
+        }
+        Ok(String::new())
+    }
+}

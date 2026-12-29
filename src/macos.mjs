@@ -8,7 +8,8 @@ import {fileURLToPath} from 'node:url';
 import {relocateMacHost, signMac} from './mac-runtime.mjs';
 import {digest, json} from './project.mjs';
 import {signHermesUpdate, updateKey, updates} from './updates.mjs';
-import {launchWindows, metroConfig, stageAssets} from './runtime.mjs';
+import {launchWindows} from './runtime.mjs';
+import {bundlePortableApp as bundleMacApp} from './portable-bundle.mjs';
 
 const init = fileURLToPath(new URL('../runtime/portable/init.js', import.meta.url));
 const prebuilt = fileURLToPath(new URL('../prebuilt/', import.meta.url));
@@ -38,14 +39,7 @@ export function macHost(engine = macEngine) {
   }
 }
 
-export async function bundleMacApp(p, dir) {
-  const {metro, config} = await metroConfig(p);
-  config.resolver.useWatchman = false;
-  const out = join(dir, 'app.bundle.js');
-  const {assets} = await metro.runBuild(config, {entry: p.entry, platform: 'ios', dev: false, minify: false, assets: true, out});
-  stageAssets(dir, assets);
-  return out;
-}
+export {bundleMacApp};
 
 export function compileHermes(dir, source) {
   const compiler = metadata ? join(prebuilt, 'hermesc') : join(portable, '../../.build/portable-js/node_modules/hermes-compiler/hermesc/osx-bin/hermesc');

@@ -1,0 +1,46 @@
+# Copyright 2026 The Lynx Authors. All rights reserved.
+# Licensed under the Apache License Version 2.0 that can be found in the
+# LICENSE file in the root directory of this source tree.
+
+import("../../../clay/common/config.gni")
+import("../../../core/Lynx.gni")
+
+assert(is_android)
+assert(is_headless)
+assert(enable_clay)
+
+shared_library("lynx_clay_windowless") {
+  output_name = "lynx_clay_windowless"
+
+  deps = [
+    "../../../base/src:base_static",
+    "../../../clay/fml",
+    "../../../clay/lynx_adaptor:lynx_adaptor",
+    "../../../clay/shell/platform/embedder:embedder",
+    "../../embedder:embedder",
+    "../../embedder/lynx_service",
+  ]
+
+  if (enable_napi_binding) {
+    deps += [
+      "../../../core/runtime/common/napi:napi_binding_quickjs",
+      "../../../third_party/napi:env",
+      "../../../third_party/napi:quickjs",
+      "../../../third_party/quickjs",
+    ]
+  }
+
+  libs = [
+    "android",
+    "dl",
+    "log",
+    "EGL",
+    "GLESv2",
+  ]
+
+  ldflags = [
+    "-static-libstdc++",
+    "-Wl,--gc-sections",
+    "-Wl,-z,max-page-size=16384",
+  ]
+}

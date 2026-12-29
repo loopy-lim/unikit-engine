@@ -1,0 +1,312 @@
+import {execFileSync, spawn} from 'node:child_process';
+import {accessSync, constants, mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {constants as osConstants, release, tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createInterface} from 'node:readline';
+import {fileURLToPath} from 'node:url';
+import {createContext, runInContext} from 'node:vm';
+import {getHeapStatistics} from 'node:v8';
+import {createPerformance} from './rust-performance.mjs';
+import {createFabric} from './rust-fabric.mjs';
+import {createNetwork} from './rust-network.mjs';
+import {createImages} from './rust-images.mjs';
+import {clipboard} from './rust-clipboard.mjs';
+import {openStorage} from './rust-storage.mjs';
+
+const init = new URL('../runtime/portable/init.js', import.meta.url);
+const systems = {darwin: 'macOS', linux: 'Linux', win32: 'Windows'};
+const osVersion = process.platform === 'darwin'
+  ? execFileSync('/usr/bin/sw_vers', ['-productVersion'], {encoding: 'utf8'}).trim() : release();
+
+const executable = name => name + (process.platform === 'win32' ? '.exe' : '');
+const debug = fileURLToPath(new URL('../runtime/rust/target/debug/', import.meta.url));
+export function rustHost(name = 'unikit-desktop', dir = debug) {
+  const host = join(dir, executable(name));
+  try {
+    accessSync(host, constants.X_OK);
+    return host;
+  } catch {
+    if (name === 'unikit-clay') throw new Error('Missing Clay host: run npm run clay:build in the UniKit source checkout');
+    throw new Error('Missing Rust desktop host: run npm run rust:build in the UniKit source checkout');
+  }
+}
+
+export function createSurface(app, code, send, onError = error => { throw error; }, options = {}) {
+  let revision = 0, pending, alarm, started = false, closed = false;
+  let inFlight = false, waiting, displayed, frame;
+  const decoded = [];
+  function flush() {
+    if (inFlight || !pending || closed) return;
+    inFlight = true;
+    const tree = pending;
+    pending = undefined;
+    frame = fabric.capture();
+    waiting = images.prepare(tree);
+    send({type: 'commit', revision: ++revision, tree: options.mapTree ? options.mapTree(tree) : tree});
+  }
+  const fabric = createFabric(tree => {
+    pending = tree;
+    flush();
+  }, (tag, offset, animated) => {
+    if (!closed) send({type: 'scrollTo', revision, tag, offset, animated});
+  }, (tag, command, args) => {
+    if (!closed) send({type: 'inputCommand', tag, command, args});
+  });
+  function invoke(callback) {
+    try { callback(); } catch (error) { onError(error); }
+  }
+  const nativeModuleProxy = {
+    NativeMicrotasksCxx: {queueMicrotask: task => queueMicrotask(() => invoke(task))},
+    NativeReactNativeFeatureFlagsCxx: {},
+    NativeDOMCxx: fabric.dom,
+    Clipboard: options.clipboard ?? clipboard(),
+  };
+  const imageQueries = new Map();
+  let nextImage = 0;
+  const now = () => performance.now();
+  let storage;
+  function store() {
+    if (closed && !storage) throw new Error('Storage is closed');
+    return storage ??= openStorage(options.data);
+  }
+  if (options.data) {
+    Object.defineProperties(nativeModuleProxy, {
+      SettingsManager: {get: () => store().settings},
+      I18nManager: {get: () => store().i18n},
+    });
+  }
+  const network = createNetwork(options.network ?? join(debug, executable('unikit-network')), options.assets, onError);
+  const images = createImages(options.imageRoot, network.download, uri => new Promise(resolve => {
+    if (closed || uri.length > 4096 || imageQueries.size >= 32) return resolve(null);
+    const id = ++nextImage;
+    imageQueries.set(id, resolve);
+    send({type: 'imageSize', id, uri});
+  }), fabric.redraw, onError);
+  const context = createContext({
+    ...network.globals,
+    ...fabric.globals,
+    __openStorage: options.data ? () => store().module : undefined,
+    console: {...console},
+    nativeModuleProxy,
+    nativeFabricUIManager: fabric.manager,
+    nativePerformanceNow: now,
+    TextEncoder, TextDecoder, atob, btoa,
+    __unikitTextInput: true,
+    __unikitOSVersion: osVersion,
+    __unikitScheduleFrame(delay) {
+      clearTimeout(alarm);
+      if (closed || !Number.isFinite(delay)) return;
+      alarm = setTimeout(() => invoke(() => context.__frame(now())), delay <= 0 ? 16 : Math.min(delay, 0x7fffffff));
+    },
+  });
+  runInContext(readFileSync(init, 'utf8'), context, {filename: 'init.js'});
+  nativeModuleProxy.ImageLoader = images.loader;
+  nativeModuleProxy.NativePerformanceCxx = createPerformance(now, nativeModuleProxy.NativeMicrotasksCxx.queueMicrotask, () => {
+    const stats = getHeapStatistics();
+    return {usedJSHeapSize: stats.used_heap_size, totalJSHeapSize: stats.total_heap_size, jsHeapSizeLimit: stats.heap_size_limit};
+  });
+  const platform = nativeModuleProxy.PlatformConstants.getConstants();
+  nativeModuleProxy.PlatformConstants.getConstants = () => ({...platform, systemName: systems[process.platform]});
+  function receive(event) {
+    if (closed) return;
+    switch (event.type) {
+      case 'appearance':
+        context.__appearance(event.dark);
+        break;
+      case 'size':
+        if (typeof event.dark === 'boolean') context.__appearance(event.dark);
+        context.__windowSize(event.width, event.height, event.scale);
+        if (started) fabric.redraw();
+        else {
+          started = true;
+          runInContext(code, context, {filename: 'app.bundle.js'});
+          context.RN$AppRegistry.runApplication(app, {rootTag: 1, initialProps: {}}, 1);
+        }
+        break;
+      case 'focus':
+        context.__appState(event.active ? 'active' : 'inactive');
+        break;
+      case 'layout':
+        if (event.revision !== revision || !inFlight) throw new Error('Unexpected Rust layout');
+        displayed = revision;
+        fabric.layout(event.boxes, decoded.splice(0).concat(event.images ?? []).filter(([tag]) => !waiting.has(tag)), event.scrolls, frame, !!pending);
+        inFlight = false;
+        flush();
+        break;
+      case 'imageReady':
+        if (event.revision === displayed) fabric.imageReady(event.image);
+        else if (inFlight && event.revision === revision) decoded.push(event.image);
+        break;
+      case 'imageSize': {
+        const resolve = imageQueries.get(event.id);
+        imageQueries.delete(event.id);
+        resolve?.(event.width && event.height ? [event.width, event.height] : null);
+        break;
+      }
+      case 'scroll':
+        if (event.revision === displayed) fabric.scroll(event.scrolls);
+        break;
+      case 'clipboard': {
+        const {op, serial, text} = event;
+        const transfer = async () => {
+          if (op === 'paste') {
+            const value = await nativeModuleProxy.Clipboard.getString();
+            if (typeof value !== 'string' || Buffer.byteLength(value) > 1024 * 1024) throw new Error('Invalid clipboard data');
+            return value;
+          }
+          if (op !== 'copy' && op !== 'cut') throw new Error('Invalid clipboard operation');
+          await nativeModuleProxy.Clipboard.setString(text);
+        };
+        const reply = (ok, value) => {
+          if (!closed && op !== 'copy') send({type: 'clipboardResult', serial, ok, text: value});
+        };
+        transfer().then(value => reply(true, value), () => reply(false)).catch(onError);
+        break;
+      }
+      case 'input':
+        fabric.input(event.tag, event.name, event.payload);
+        break;
+      case 'click':
+        if (event.revision === displayed) fabric.click(event.tag);
+        break;
+      default: throw new Error('Unknown Rust window event');
+    }
+  }
+  let closing;
+  async function shutdown() {
+    closed = true;
+    clearTimeout(alarm);
+    const errors = [];
+    const attempt = step => { try { return step(); } catch (error) { errors.push(error); } };
+    attempt(() => images.close());
+    for (const resolve of imageQueries.values()) resolve(null);
+    imageQueries.clear();
+    attempt(() => { if (started) context.RN$stopSurface?.(1); });
+    const worker = attempt(() => network.close());
+    attempt(() => storage?.close());
+    try { await worker; } catch (error) { errors.push(error); }
+    if (errors.length) {
+      const [first, ...rest] = errors;
+      if (rest.length && first && Object.isExtensible(first)) first.cleanup ??= rest;
+      throw first;
+    }
+  }
+  function close() {
+    return closing ??= shutdown();
+  }
+  return {receive, close};
+}
+
+export async function runRust(p) {
+  const {bundlePortableApp} = await import('./portable-bundle.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'unikit-rust-'));
+  const cancel = signal => {
+    rmSync(dir, {recursive: true, force: true});
+    process.off('SIGINT', cancel);
+    process.off('SIGTERM', cancel);
+    process.exit(128 + osConstants.signals[signal]);
+  };
+  process.on('SIGINT', cancel);
+  process.on('SIGTERM', cancel);
+  try {
+    try {
+      await bundlePortableApp(p, dir);
+    } finally {
+      process.off('SIGINT', cancel);
+      process.off('SIGTERM', cancel);
+    }
+    await launchRust(p, dir);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+}
+
+const grace = 3000;
+
+export async function launchRust(p, dir, binaries = debug) {
+  const imageRoot = mkdtempSync(join(tmpdir(), 'unikit-images-'));
+  let child;
+  try {
+    const clay = p.engine === 'clay';
+    const host = rustHost(clay ? 'unikit-clay' : 'unikit-desktop', binaries);
+    const sdk = clay && (await import('./clay-sdk.mjs')).claySDK(binaries);
+    const mapTree = clay && (await import('./clay-tree.mjs')).clayTree;
+    const network = rustHost('unikit-network', binaries);
+    const code = readFileSync(join(dir, 'app.bundle.js'), 'utf8');
+    let lines, failure, signaled;
+    const detach = () => { lines?.close(); child?.stdin.end(); };
+    function fail(error) {
+      failure ??= error || new Error('Rust application failed', {cause: error});
+      detach();
+    }
+    const cleanup = error => {
+      if (!failure) failure = error || new Error('Rust cleanup failed', {cause: error});
+      else if (Object.isExtensible(failure)) {
+        const errors = failure.cleanup ??= [];
+        if (Array.isArray(errors) && Object.isExtensible(errors)) errors.push(error);
+      }
+    };
+    const surface = createSurface(p.app, code, message => {
+      const line = JSON.stringify(message) + '\n';
+      if (Buffer.byteLength(line) > 8 * 1024 * 1024) throw new Error('Rust frame exceeds 8 MiB');
+      child.stdin.write(line);
+    }, fail, {data: p.data, assets: join(dir, 'assets'), network, imageRoot, mapTree});
+    child = spawn(host, [p.app, join(dir, 'assets')], {cwd: p.root, stdio: ['pipe', 'pipe', 'inherit'],
+      env: {...process.env, UNIKIT_IMAGE_CACHE: imageRoot,
+        ...(clay && {UNIKIT_CLAY_LIBRARY: sdk.library, UNIKIT_CLAY_ICU: sdk.icu})}});
+    lines = createInterface({input: child.stdout});
+    const exit = new Promise(resolve => {
+      child.on('error', error => { fail(error); if (!child.pid) resolve([]); });
+      child.once('exit', (status, signal) => resolve([status, signal]));
+    });
+    const within = (promise, ms) => {
+      let timer;
+      return Promise.race([promise, new Promise(resolve => { timer = setTimeout(resolve, ms); })])
+        .finally(() => clearTimeout(timer));
+    };
+    const onSignal = signal => {
+      if (signaled) child.kill('SIGKILL');
+      signaled ??= signal;
+      detach();
+    };
+    child.stdin.on('error', error => { if (error.code !== 'EPIPE') fail(error); });
+    lines.on('error', fail);
+    process.on('SIGINT', onSignal);
+    process.on('SIGTERM', onSignal);
+    try {
+      try {
+        for await (const line of lines) {
+          if (failure || signaled) break;
+          surface.receive(JSON.parse(line));
+        }
+      } catch (error) {
+        fail(error);
+      } finally {
+        detach();
+        try { await surface.close(); } catch (error) { cleanup(error); }
+      }
+      let result = await within(exit, grace);
+      for (const signal of ['SIGTERM', 'SIGKILL']) {
+        if (result) break;
+        child.kill(signal);
+        result = await within(exit, grace);
+      }
+      if (!result) cleanup(new Error('Rust host failed to exit after SIGKILL'));
+      if (failure) throw failure;
+      if (signaled) {
+        process.exitCode = 128 + osConstants.signals[signaled];
+        return;
+      }
+      const [status, signal] = result;
+      if (status !== 0) throw new Error(`Rust host exited: ${signal ?? status}`);
+    } finally {
+      process.off('SIGINT', onSignal);
+      process.off('SIGTERM', onSignal);
+    }
+  } finally {
+    const removeCache = () => rmSync(imageRoot, {recursive: true, force: true});
+    if (child?.pid && child.exitCode === null && child.signalCode === null) {
+      child.once('exit', removeCache);
+    } else removeCache();
+  }
+}

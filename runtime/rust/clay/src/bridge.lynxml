@@ -1,0 +1,225 @@
+<!doctype lynx>
+<lynx engine-version="4.2">
+<script thread="main">
+(function () {
+  globalThis.processData = function (data) { return data; };
+  var page, pageId, bridge, revision, nodes = {}, scrolls = {};
+  var focused, transfer, serial = 0;
+  function send(event) { bridge.invoke('send', JSON.stringify(event)); }
+  function position(tag, info) {
+    return [tag, [info.scrollLeft || 0, info.scrollTop || 0], [info.scrollWidth || 0, info.scrollHeight || 0]];
+  }
+  function editor(item, node) {
+    var el = item.el, tag = node.tag;
+    item.count = 0;
+    item.text = node.attrs.value || '';
+    function emit(name, payload) {
+      if (nodes[tag] === item) send({type: 'input', tag: tag, name: name, payload: payload});
+    }
+    function status() { return {text: item.text, eventCount: item.count}; }
+    item.start = item.end = item.text.length;
+    item.enter = function () {
+      emit('topKeyPress', {key: 'Enter', eventCount: item.count});
+      if (item.submit === 'newline') return invoke(item, 'addText', {text: '\n'});
+      emit('topSubmitEditing', status());
+      if (item.submit !== 'submit') invoke(item, 'blur', {});
+    };
+    __AddEventListener(el, 'focus', function () {
+      if (nodes[tag] !== item) return;
+      focused = item;
+      emit('topFocus', status());
+    }, {});
+    __AddEventListener(el, 'blur', function () {
+      if (focused === item) focused = transfer = undefined;
+      emit('topEndEditing', status());
+      emit('topBlur', status());
+    }, {});
+    __AddEventListener(el, 'confirm', function () { emit('topSubmitEditing', status()); }, {});
+    __AddEventListener(el, 'input', function (e) {
+      if (item.text === e.detail.value) return;
+      item.text = e.detail.value;
+      item.start = e.detail.selectionStart;
+      item.end = e.detail.selectionEnd;
+      item.count++;
+      emit('topChange', status());
+    }, {});
+    __AddEventListener(el, 'selectionchange', function (e) {
+      item.start = e.detail.start;
+      item.end = e.detail.end;
+      emit('topSelectionChange', {selection: {start: item.start, end: item.end}});
+    }, {});
+  }
+  function invoke(item, name, params) {
+    __InvokeUIMethod(item.el, name, params, function () {});
+  }
+  function shortcut(data) {
+    var item = focused;
+    if (!item || item.attrs.disabled || nodes[item.tag] !== item) return;
+    if (data.op === 'enter') return item.enter();
+    if (data.op === 'all') return invoke(item, 'setSelectionRange', {selectionStart: 0, selectionEnd: item.text.length});
+    var start = Math.min(item.start, item.end), end = Math.max(item.start, item.end);
+    if (data.type === 'clipboardResult') {
+      var request = transfer;
+      if (!request || request.serial !== data.serial) return;
+      transfer = undefined;
+      if (!data.ok || request.item !== item || request.count !== item.count || request.text !== item.text ||
+          request.start !== start || request.end !== end) return;
+      if (request.op === 'paste') {
+        if (data.text) invoke(item, 'addText', {text: item.kind === 'input' ? data.text.replace(/[\r\n]+/g, ' ') : data.text});
+      } else if (item.attrs.type !== 'password') {
+        invoke(item, 'setValue', {value: item.text.slice(0, start) + item.text.slice(end), index: start});
+      }
+      return;
+    }
+    if (data.op !== 'paste' && (item.attrs.type === 'password' || !(start < end))) return;
+    serial++;
+    transfer = {item: item, text: item.text, op: data.op, count: item.count, start: start, end: end, serial: serial};
+    send({type: 'clipboard', op: data.op, serial: serial, text: data.op === 'paste' ? '' : item.text.slice(start, end)});
+    if (data.op === 'copy') transfer = undefined;
+  }
+  function command(data) {
+    var item = nodes[data.tag], args = data.args;
+    if (!item || item.count === undefined) return;
+    if (data.command === 'focus' || data.command === 'blur') invoke(item, data.command, {});
+    if (data.command !== 'setTextAndSelection' || args[0] < item.count) return;
+    if (typeof args[1] === 'string' && args[1] !== item.text) {
+      item.text = args[1];
+      invoke(item, 'setValue', {value: args[1], index: args[2]});
+    }
+    if (args[2] >= 0 && args[3] >= 0) invoke(item, 'setSelectionRange', {selectionStart: args[2], selectionEnd: args[3]});
+  }
+  function create(node) {
+    var kind = node.kind, tag = node.tag;
+    var el = kind === 'raw-text' ? __CreateRawText(node.attrs.text) : __CreateElement(kind, pageId);
+    var item = {el: el, kind: kind, children: [], attrs: {}};
+    if (kind === 'raw-text') return item;
+    __SetAttribute(el, 'flatten', false);
+    if (kind === 'input' || kind === 'textarea') editor(item, node);
+    if (kind === 'image') {
+      function finish(width, height) {
+        if (nodes[tag] !== item || item.image) return;
+        item.image = [tag, width, height];
+        send({type: 'imageReady', revision: revision, image: item.image});
+      }
+      if (!node.attrs.src) item.image = [tag, 0, 0];
+      __AddEventListener(el, 'load', function (e) { finish(e.detail.width, e.detail.height); }, {});
+      __AddEventListener(el, 'error', function () { finish(0, 0); }, {});
+    }
+    if (node.click) __AddEventListener(el, 'tap', function () {
+      if (nodes[tag] === item) send({type: 'click', revision: revision, tag: tag});
+    }, {bind_type: 4});
+    if (kind === 'scroll-view') __AddEventListener(el, 'scroll', function (e) {
+      if (nodes[tag] !== item) return;
+      scrolls[tag] = position(tag, e.detail);
+      send({type: 'scroll', revision: revision, scrolls: Object.values(scrolls)});
+    }, {});
+    return item;
+  }
+  function reconcile(parent, children, next, nested) {
+    var old = parent.children, order = [], i, child;
+    var keep = {};
+    for (i = 0; i < children.length; ++i) keep[children[i].tag] = children[i];
+    var remaining = [];
+    for (i = 0; i < old.length; ++i) {
+      child = old[i];
+      var replacement = keep[child.tag];
+      if (replacement && replacement.kind === child.kind && replacement.click === child.click &&
+          (child.kind !== 'image' || child.attrs.src === replacement.attrs.src)) remaining.push(child);
+      else __RemoveElement(parent.el, child.el);
+    }
+    for (i = 0; i < children.length; ++i) {
+      var node = children[i];
+      var existing = nodes[node.tag];
+      var index = existing && existing.parent === parent ? remaining.indexOf(existing, i) : -1;
+      child = index < 0 ? create(node) : existing;
+      child.parent = parent;
+      child.tag = node.tag;
+      child.click = node.click;
+      child.submit = node.submit;
+      child.inline = nested;
+      order.push(child);
+      next[node.tag] = child;
+      if (child.style !== node.style && node.kind !== 'raw-text') __SetInlineStyles(child.el, node.style);
+      child.style = node.style;
+      var key;
+      for (key in child.attrs) if (!(key in node.attrs)) __SetAttribute(child.el, key, null);
+      for (key in node.attrs) if (node.attrs[key] !== child.attrs[key]) {
+        if (key === 'value' && index >= 0) {
+          if (child.text === node.attrs[key] || node.eventCount < child.count) continue;
+          child.text = node.attrs[key];
+        }
+        __SetAttribute(child.el, key, node.attrs[key]);
+      }
+      child.attrs = node.attrs;
+      if (index !== i) {
+        if (index >= 0) {
+          __RemoveElement(parent.el, child.el);
+          remaining.splice(index, 1);
+        }
+        if (remaining[i]) __InsertElementBefore(parent.el, child.el, remaining[i].el);
+        else __AppendElement(parent.el, child.el);
+        remaining.splice(i, 0, child);
+      }
+      reconcile(child, node.children, next, nested || node.kind === 'text');
+    }
+    parent.children = order;
+  }
+  function measure(data) {
+    var boxes = [], images = [], pending = 1;
+    function done() {
+      if (--pending === 0) send({type: 'layout', revision: data.revision, boxes: boxes,
+        scrolls: Object.values(scrolls), images: images});
+    }
+    Object.keys(nodes).forEach(function (id) {
+      var item = nodes[id];
+      if (item.image) images.push(item.image);
+      if (item.kind === 'raw-text' || item.inline) return;
+      pending++;
+      __InvokeUIMethod(item.el, 'boundingClientRect', {}, function (result) {
+        var box = result.data;
+        if (!result.code && box) boxes.push([item.tag, box.left, box.top, box.width, box.height]);
+        done();
+      });
+      if (item.kind === 'scroll-view') {
+        pending++;
+        __InvokeUIMethod(item.el, 'getScrollInfo', {}, function (result) {
+          if (!result.code && result.data) scrolls[id] = position(item.tag, result.data);
+          done();
+        });
+      }
+    });
+    done();
+  }
+  function render(event) {
+    var data = event.data[0];
+    if (!page) {
+      bridge = lynx.module('UniKit');
+      page = {el: __CreatePage('0', 0), children: []};
+      pageId = __GetElementUniqueID(page.el);
+      __SetInlineStyles(page.el, 'display:flex;flex-direction:column;width:100%;height:100%;background-color:white;');
+    }
+    if (data.type === 'inputCommand') return command(data);
+    if (data.type === 'shortcut' || data.type === 'clipboardResult') return shortcut(data);
+    if (data.type === 'scrollTo') {
+      var item = nodes[data.tag];
+      if (item && item.kind === 'scroll-view') {
+        var axis = item.attrs['scroll-x'] ? 0 : 1;
+        __InvokeUIMethod(item.el, 'scrollTo', {offset: data.offset ? data.offset[axis] : 16777216, smooth: !!data.animated}, function () {});
+      }
+      return;
+    }
+    if (data.type !== 'commit') return;
+    revision = data.revision;
+    var next = {};
+    reconcile(page, data.tree, next, false);
+    nodes = next;
+    if (focused && nodes[focused.tag] !== focused) focused = transfer = undefined;
+    scrolls = {};
+    __FlushElementTree();
+    measure(data);
+  }
+  lynx.getEngine().addEventListener('__RenderPage', render);
+  lynx.getEngine().addEventListener('__UpdatePage', render);
+})();
+</script>
+</lynx>

@@ -1,0 +1,11 @@
+[package]
+name = "unikit-desktop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+unikit-renderer = { path = "../renderer" }
+serde_json = "1"
+winit = "0.30.13"
+softbuffer = "0.4.8"
