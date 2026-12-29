@@ -15,9 +15,9 @@
 | 환경 | 처음 한 번 | 앱 폴더에서 실행 |
 | --- | --- | --- |
 | macOS 26 이상 · Apple Silicon | [로컬 패키지 설치](#macos에서-앱-실행) | `npx unikit-engine` |
-| Linux x86_64 | [소스에서 호스트 빌드](#linux에서-앱-실행) | `/path/to/unikit-engine/bin/unikit-engine.mjs dev` |
+| Linux x86_64 | [빌드 도구 준비](docs/clay.md#실행) | `/path/to/unikit-engine/bin/unikit dev` |
 
-별도 설정 파일이나 초기화 명령 없이 현재 OS, 앱 이름과 진입점을 찾습니다. 처음에는 `dev` 대신 `doctor`로 경로와 버전을 확인하세요. 플랫폼 전용 네이티브 모듈은 별도 구현이 필요할 수 있습니다.
+별도 설정 파일이나 초기화 명령 없이 현재 OS, 앱 이름과 진입점을 찾습니다. `doctor`는 설치 상태만 읽으므로 첫 실행 전에는 호스트나 SDK가 없다고 표시할 수 있습니다. 데스크톱에 구현이 없는 플랫폼 전용 모듈은 별도 연결이 필요할 수 있습니다. 모바일 Clay는 앱 자체의 React Native 프로젝트와 네이티브 모듈을 사용합니다.
 
 [UniKit Starter의 저장소 CLI](https://github.com/loopy-lim/unikit/tree/main/starter)를 사용한다면 `unikit engine`도 같은 동작을 합니다. `unikit dev desktop`은 Vite 앱을 Tauri 웹뷰로 여는 별도 명령입니다.
 
@@ -29,26 +29,35 @@
 | Linux ARM64 | 네이티브 ABI 검사, 실험용 빌드 경로와 교차 패키징. 앱 검사는 QEMU에서 수행 |
 | macOS | [C++ Fabric·Skia·Metal 호스트](docs/macos.md)로 로컬 npm 설치, `.app` 빌드와 DMG 설치 확인. 번들·HTTPS 이미지와 한글 두벌식 입력 지원 |
 | Windows | x64·ARM64 네이티브 ABI 검사, x64 Win32 카운터 예제. 실험용 Rust 호스트는 x64 교차 빌드 확인 |
-| iOS | Apple Silicon 시뮬레이터용 `.app`과 UIKit·JavaScriptCore 호스트. RN 번들과 Rust 프레임은 별도 하네스에서 검증. 홈 화면에서 실행은 미확인 |
-| Android | ARM64 디버그 APK. 에뮬레이터에서 Clay 카운터 탭·입력·스크롤·저장값 복원 확인. 원본 RouteWishlist의 검색·장바구니는 기존 Rust 렌더러에서 확인 |
+| iOS | Xcode와 CocoaPods로 기존 RN 프로젝트의 Simulator 앱을 빌드합니다. Apple Silicon과 Intel Mac 모두 소스 체크아웃에서 Clay가 기본입니다. |
+| Android | 앱의 Gradle 프로젝트로 빌드한 ARM64 APK. x86_64 에뮬레이터의 ARM 번역 모드에서 RN·Hermes, Clay 화면, 탭·스크롤·테마 설정 복원을 확인했습니다. |
 
 [macOS 사용법](docs/macos.md) · [Linux 사용법](docs/linux.md) · [런타임 빌드와 구조](runtime/README.md) · [Mac 예제](test/macos/README.md) · [Windows 예제](test/windows/README.md) · [ABI 검사](test/abi/README.md)
 
 ## 기존 RN 앱을 Clay로 실행하기
 
-소스 체크아웃에서 macOS ARM64·x64, Linux x64, Windows x64의 기본 엔진은 Clay입니다. 앱 소스, Metro 설정, 앱 의존성은 바꾸지 않습니다. 저장소 루트에서 Lynx 4.3.0과 종료 순서 수정 패치를 빌드한 뒤 앱을 실행하세요. 첫 빌드에는 [네이티브 빌드 도구와 그래픽 세션](docs/clay.md#실행)이 필요합니다.
+소스 체크아웃에서 macOS ARM64·x64, Linux x64, Windows x64의 기본 엔진은 Clay입니다. 앱 소스, Metro 설정, 앱 의존성은 바꾸지 않습니다. [네이티브 빌드 도구](docs/clay.md#실행)를 준비하고 아래처럼 엔진의 `bin`을 현재 셸의 PATH에 추가하세요. 첫 실행 때 엔진이 호스트와 패치된 Lynx 4.3.0 SDK를 빌드합니다. 앱에 UniKit을 설치할 필요는 없습니다.
 
 ```sh
-npm run clay:build
-node bin/unikit-engine.mjs dev /path/to/app
+export PATH="/path/to/unikit-engine/bin:$PATH"
+cd /path/to/app
+unikit dev
+unikit build --platform linux
+unikit run --platform linux
 ```
 
-macOS ARM64와 Linux x64 컨테이너에서 RN 앱 실행·입력·패키지 재실행을 확인했습니다. Windows x64는 교차 빌드까지 확인했습니다. Android ARM64는 별도 소스 빌드가 필요하고, iOS는 기존 Rust 호스트를 사용합니다. [Clay 빌드·패키징과 제약](docs/clay.md)
+데스크톱은 빌드할 OS에서 실행하세요. `unikit doctor`의 `nativePackages`는 앱이 선언한 네이티브 패키지와 연결 가능한 어댑터를 보여 줍니다. `adapter: null`은 플랫폼 구현이 연결되지 않았다는 뜻입니다.
+
+macOS ARM64와 Linux x64 컨테이너에서 RN 앱 실행·입력·패키지 재실행을 확인했습니다. Windows x64는 교차 빌드까지 확인했습니다. Android는 ARM64 APK를 생성합니다. iOS는 Simulator용이며 iPhone 실기기용이 아닙니다. `dev`와 `run`에는 부팅한 전용 시뮬레이터의 `SIMULATOR_UDID`를 지정하세요. [Clay 빌드·패키징과 제약](docs/clay.md)
+
+모바일에서는 앱의 `android/` 또는 `ios/` 프로젝트가 필요합니다. 임시 사본에서 빌드하며 앱의 RN 런타임, Fabric, autolinking, TurboModule을 유지합니다. Android는 Fabric이 배치한 뷰와 텍스트를 Lynx + Clay로 그립니다. 입력과 스크롤은 기존 RN 경로를 사용하고, 편집기·이미지 같은 네이티브 위젯은 별도 합성합니다. [구조와 제한](docs/clay.md#모바일-rn-프로젝트-통합)을 확인하세요.
 
 ```sh
-npm run clay:android
-node bin/unikit-engine.mjs package /path/to/app --platform android --id dev.example.notes --output ./Notes.apk
+unikit build --platform android --output ./Notes.apk
+ANDROID_SERIAL=emulator-5554 unikit run --platform android --output ./Notes.apk
 ```
+
+기존 독립 Clay 호스트는 모바일 명령에 `--standalone`을 붙인 경우에만 사용합니다. 네이티브 프로젝트가 없거나 빌드가 실패해도 자동 전환하지 않습니다.
 
 ## RN + Rust 엔진 미리 사용하기
 
@@ -65,7 +74,7 @@ node bin/unikit-engine.mjs dev /path/to/app --engine rust
 
 `unikit-engine`은 `unikit-engine dev`와 같습니다. 다른 앱은 `unikit-engine ./MyApp`처럼 경로를 지정하세요. `doctor`는 실행 환경을 확인하고, `build`는 앱을 빌드하며, `run`은 마지막 빌드를 엽니다.
 
-앱 이름은 `app.json`의 `name`을 사용합니다. 파일이 없으면 `package.json`의 `name`을 사용합니다. 진입점은 `package.json`의 `main` 또는 `index`입니다. 실제 등록명이나 진입점이 다르면 `--app NAME` 또는 `--entry FILE`로 지정하세요. `--platform ios`는 Rust 호스트를 선택합니다. Android는 지원되는 macOS·Linux 소스 빌드에서 Clay를 기본 선택합니다.
+앱 이름은 `app.json`의 `name`을 사용합니다. 파일이 없으면 `package.json`의 `name`을 사용합니다. 데스크톱과 모바일 독립 호스트는 `package.json`의 `main` 또는 `index`를 사용합니다. 모바일 RN 경로는 기존 Gradle·Xcode 프로젝트의 진입점 설정을 따릅니다. 진입점을 바꾸려면 `--entry FILE`을 지정하세요. `--app NAME`은 데스크톱과 모바일 독립 호스트용입니다. 모바일 RN 경로는 앱 자체의 등록명을 유지합니다. 소스 체크아웃에서는 macOS의 iOS Simulator와 지원되는 macOS·Linux 호스트의 Android 빌드에 Clay를 기본으로 사용합니다. 자체 Rust 렌더러를 쓰려면 `--engine rust`를 지정하세요.
 
 기존 `unikit-desktop` 명령과 `bun run desktop`은 호환용으로 남겨 두었습니다. Linux 캐시·저장소 경로와 서명 네임스페이스, `UNIKIT_DESKTOP_*` 환경 변수는 그대로 사용합니다.
 

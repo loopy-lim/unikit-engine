@@ -29,9 +29,9 @@ node bin/unikit-engine.mjs run /path/to/app --platform android --engine rust --i
 
 - `build`를 출력 경로 없이 실행하면 프로젝트별 캐시에 저장한다. `run`은 Metro 번들링을 반복하지 않는다. `--output`을 지정한 빌드는 `run`에도 같은 경로와 모바일 앱 ID를 전달한다. 새 출력 경로를 사용해야 한다.
 - 데스크톱 `package`는 현재 OS·CPU용 Node 실행 파일과 라이선스, Rust 창·네트워크 실행 파일, 번들·에셋을 복사한다. Node 공식 배포본이 필요하다. Unix에서는 `./Notes/start`, Windows에서는 `Notes\\start.cmd`를 실행한다. 설치 관리자·서명·공증·의존성 라이선스 전수 검토·OTA를 포함하지 않는 로컬 검사 폴더다.
-- `ios`는 Apple Silicon·Xcode·`aarch64-apple-ios-sim` 대상이 필요하다. 부팅된 시뮬레이터가 여러 개면 `SIMULATOR_UDID`를 지정한다. Swift UIKit과 JavaScriptCore를 쓴다. iPhone 실기기용 서명이나 App Store 배포는 지원하지 않는다.
+- `ios`는 Xcode와 Apple Silicon의 `aarch64-apple-ios-sim` 또는 Intel Mac의 `x86_64-apple-ios` 대상이 필요하다. `dev`와 `run`에는 부팅한 전용 시뮬레이터의 `SIMULATOR_UDID`를 지정한다. Swift UIKit과 JavaScriptCore를 쓴다. iPhone 실기기용 서명이나 App Store 배포는 지원하지 않는다.
 - `android`는 JDK, Android SDK 35와 빌드 도구, NDK 29, `aarch64-linux-android`, `adb`가 필요하다. `ANDROID_SERIAL`로 에뮬레이터를 선택한다. [Android 호스트](../runtime/rust/android/README.md)는 네이티브 View에 Rust 픽셀을 표시하고 WebView Worker에서 JS만 실행한다. CLI의 디버그 APK는 Rust 네트워크에 `INTERNET` 권한을 사용한다. WebView의 네트워크 로드와 탐색은 계속 차단한다. 오프라인 호스트 픽스처는 이 권한도 요청하지 않는다.
-- iOS는 Rust가 기본이다. 지원되는 macOS·Linux 소스 체크아웃에서 Android는 Clay가 기본이므로 Rust 앱을 빌드하거나 실행하려면 `--engine rust`를 지정한다. `dev`는 임시 빌드를 설치하고 실행한다. 양쪽 모두 현재 iOS용 Metro 번들을 사용하므로 Android 전용 파일 선택·네이티브 모듈을 보장하지 않는다.
+- macOS의 iOS Simulator와 지원되는 macOS·Linux 소스 체크아웃의 Android는 Clay가 기본이다. 자체 Rust 렌더러를 쓰려면 빌드와 실행에 `--engine rust`를 지정한다. `dev`는 임시 빌드를 설치하고 실행한다. Android는 `ANDROID_SERIAL`로 전용 ARM64 기기를 지정해야 한다. 이 문서의 독립 실행 호스트에서는 앱 전용 네이티브 모듈에 별도 구현이 필요하다. [기본 모바일 Clay 경로](clay.md#모바일-rn-프로젝트-통합)는 기존 RN 앱의 네이티브 모듈을 사용한다. 독립 Clay 호스트와 비교할 때만 `--engine clay --standalone`을 쓴다.
 
 ## 어디를 수정할까?
 
@@ -95,6 +95,7 @@ npm run test:rust:network -- --https
 mkdir -p .build
 node test/rust/mobile.mjs android .build/Counter.apk --install
 node test/rust/mobile.mjs ios .build/Counter.app --install
+export SIMULATOR_UDID='전용으로-부팅한-시뮬레이터-UDID'
 test/rust/ios/host.sh
 node test/macos/network.mjs --ios --https
 ANDROID_SERIAL=emulator-5554 node test/macos/network.mjs --android --https
@@ -108,7 +109,7 @@ ANDROID_SERIAL=emulator-5554 node test/macos/network.mjs --android --https
 mkdir -p .build
 npm run test:rust -- .build/counter-tree.json
 rustup target add aarch64-apple-ios-sim aarch64-linux-android
-test/rust/ios/smoke.sh .build/counter-tree.json
+SIMULATOR_UDID='전용으로-부팅한-시뮬레이터-UDID' test/rust/ios/smoke.sh .build/counter-tree.json
 test/rust/android/smoke.sh emulator-5554 .build/counter-tree.json
 ```
 

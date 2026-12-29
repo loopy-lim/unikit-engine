@@ -10,6 +10,7 @@ import {join, resolve} from 'node:path';
 import {supportDirectory} from '../../src/updates.mjs';
 
 const ios = process.argv.includes('--ios');
+if (ios && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(process.env.SIMULATOR_UDID ?? '')) throw new Error('Specify one iOS simulator through SIMULATOR_UDID');
 const android = process.argv.includes('--android');
 if (android && (ios || !/^emulator-\d+$/.test(process.env.ANDROID_SERIAL))) throw new Error('Specify one Android emulator through ANDROID_SERIAL');
 const rust = ios || android || process.argv.includes('--rust');
@@ -95,16 +96,16 @@ try {
   const app = join(root, 'Network.app');
   const runner = join(root, 'ios-network');
   if (ios) {
-    exec(process.execPath, [cli, 'package', root, '--platform', 'ios', '--id', 'dev.unikit.network', '--output', app]);
+    exec(process.execPath, [cli, 'package', root, '--platform', 'ios', '--engine', 'rust', '--id', 'dev.unikit.network', '--output', app]);
     const target = process.env.UNIKIT_IOS_TARGET_DIR ?? resolve('.build/ios-host/cargo-target');
     exec('xcrun', ['--sdk', 'iphonesimulator', 'swiftc', '-parse-as-library', '-target', 'arm64-apple-ios17.0-simulator',
       '-import-objc-header', resolve('runtime/rust/ios/bridge.h'), resolve('runtime/rust/ios/Sources/HostBridge.swift'),
       resolve('test/rust/ios/network.swift'), join(target, 'aarch64-apple-ios-sim/debug/libunikit_ios_host.a'),
-      '-framework', 'UIKit', '-framework', 'JavaScriptCore', '-o', runner]);
+      '-framework', 'UIKit', '-framework', 'AudioToolbox', '-framework', 'JavaScriptCore', '-o', runner]);
   }
   if (android) {
     const apk = join(root, 'Network.apk');
-    execFileSync(process.execPath, [cli, 'package', root, '--platform', 'android', '--engine', androidEngine, '--id', androidId, '--output', apk],
+    execFileSync(process.execPath, [cli, 'package', root, '--platform', 'android', '--engine', androidEngine, ...(androidEngine === 'clay' ? ['--standalone'] : []), '--id', androidId, '--output', apk],
       {env: {...process.env, UNIKIT_ANDROID_TEST_PORT: port}, timeout: 180000});
     exec('adb', ['install', '-r', apk]);
   }
@@ -120,7 +121,7 @@ try {
       pid = exec('adb', ['shell', 'pidof', androidId]).toString().trim();
       assert.match(pid, /^\d+$/);
     }
-    const args = ios ? ['simctl', 'spawn', process.env.SIMULATOR_UDID || 'booted', runner, app]
+    const args = ios ? ['simctl', 'spawn', process.env.SIMULATOR_UDID, runner, app]
       : android ? ['logcat', '--pid=' + pid, '-s', 'UnikitJS:*', 'UnikitHost:E']
       : rust ? [resolve('test/rust/network.mjs'), root] : [];
     const prefix = ios ? 'SIMCTL_CHILD_' : '';

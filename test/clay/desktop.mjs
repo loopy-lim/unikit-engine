@@ -10,8 +10,10 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {clayTree as mapTree} from '../../src/clay-tree.mjs';
 import {claySDK, CLAY_DIR} from '../../src/clay-sdk.mjs';
 import {createSurface, rustHost} from '../../src/rust.mjs';
+import {checkAnimations} from './animated.mjs';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'unikit-clay-')));
+const isolated = realpathSync(mkdtempSync(join(tmpdir(), 'unikit-relocated-')));
 const output = join(root, 'built');
 const cli = (...args) => execFileSync(process.execPath, ['bin/unikit-engine.mjs', args[0], root, '--app', 'Counter', ...args.slice(1)], {encoding: 'utf8', timeout: 120000});
 
@@ -87,7 +89,7 @@ async function run(dir, binaries, port) {
         assert.ok(event.boxes.some(([, x, y, w, h]) => x === 20 && y === 20 && w === 220 && h === 80));
         sample();
       } else if (stage === 1 && tree.includes('Count 1 width 800') && tree.includes('Offset 120')) {
-        assert.ok(tree.includes('</script> 한글 😄'));
+        assert.ok(tree.includes('</script> 한글 😄 mouse:30:55:true:released'), tree.slice(-600));
         sample();
       } else if (stage === 4 && tree.includes('Count 1 width 560')) {
         const [, x, y] = event.boxes.find(([, , , w, h]) => w === 240 && h === 44);
@@ -134,7 +136,11 @@ try {
     assert.match(result.stderr, pattern);
   };
   reject(['run', '--engine', 'rust', '--output', output], /Incompatible rendering engine/);
-  reject(['doctor', '--engine', 'clay', '--platform', 'ios'], /no mobile embedder SDK/);
+  if (process.platform !== 'darwin') {
+    reject(['doctor', '--engine', 'clay', '--platform', 'ios'], /requires macOS/);
+  } else if (process.arch !== 'arm64') {
+    reject(['doctor', '--engine', 'clay', '--platform', 'ios', '--standalone'], /requires an Apple Silicon Mac/);
+  }
   if (!existsSync('.build/clay-mobile-sdk/android-arm64')) {
     reject(['doctor', '--engine', 'clay', '--platform', 'android'], /Missing Android Clay SDK/);
   }
@@ -158,12 +164,37 @@ try {
   console.log('Clay: RN layout, press, state change, scroll, local and remote images, frame colors, resize, controlled input, UTF-16 delete, clipboard shortcuts, submit and shutdown passed');
   writeFileSync(join(root, 'index.js'), `
     import React from 'react';
-    import {AppRegistry, Image, View} from 'react-native';
-    let measured = false;
+    import {Animated, AppRegistry, Easing} from 'react-native';
+    function Counter() {
+      const value = React.useRef(new Animated.Value(0)).current;
+      React.useEffect(() => {
+        Animated.timing(value, {toValue: 1, duration: 600, easing: Easing.linear, useNativeDriver: true}).start();
+      }, [value]);
+      const translateX = value.interpolate({inputRange: [0, 1], outputRange: [0, 40]});
+      return <Animated.View style={{width: 90, height: 50, backgroundColor: 'black', opacity: value, transform: [{translateX}]}} />;
+    }
+    AppRegistry.registerComponent('Counter', () => Counter);
+  `);
+  const animation = join(root, 'animation');
+  cli('build', '--output', animation);
+  await checkAnimations(animation);
+  writeFileSync(join(root, 'index.js'), `
+    import React from 'react';
+    import {AppRegistry, Image, TurboModuleRegistry, View} from 'react-native';
+    const storage = TurboModuleRegistry.getEnforcing('RNCAsyncStorage');
+    let measured = false, saved = false, inserted = false, visible = false, resized = false;
     const loaded = new Set();
     function ready() {
-      if (!measured || loaded.size !== 70) return;
-      console.log('CLAY_GRID_OK');
+      if (!measured || !inserted || !visible || !resized || loaded.size !== 70 || saved) return;
+      saved = true;
+      storage.multiGet(['station'], (error, entries) => {
+        if (error) throw new Error('storage read failed');
+        const previous = entries[0][1];
+        storage.multiSet([['station', '서울🚆']], error => {
+          if (error) throw new Error('storage write failed');
+          console.log('CLAY_GRID_OK:' + previous);
+        });
+      });
       if (${process.platform === 'win32'}) setTimeout(() => { throw new Error('CLAY_MEASURE_OK'); }, 20);
     }
     function check({nativeEvent: {layout}}) {
@@ -171,12 +202,38 @@ try {
       measured = true;
       ready();
     }
-    AppRegistry.registerComponent('Counter', () => () => <View style={{width: 172, height: 81, flexDirection: 'row', flexWrap: 'wrap'}} onLayout={check}>
-      {Array.from({length: 70}, (_, i) => <Image key={i} source={require('./sample.png')} style={{width: 10, height: 10}}
-        onLoad={() => { loaded.add(i); ready(); }} onError={() => { throw new Error('image failed: ' + i); }} />)}
-    </View>);
+    function Grid() {
+      const ref = React.useRef(null);
+      const [show, setShow] = React.useState(false);
+      React.useLayoutEffect(() => {
+        const target = ref.current;
+        const resize = new ResizeObserver(([entry]) => {
+          resized = entry.target === target && entry.contentRect.width === 172 && entry.borderBoxSize[0].blockSize === 81;
+          ready();
+        });
+        const intersection = new IntersectionObserver(([entry]) => {
+          visible = entry.target === target && entry.isIntersecting && entry.intersectionRatio === 1;
+          ready();
+        });
+        const mutations = new MutationObserver(records => {
+          inserted = records.some(r => r.target === target && r.addedNodes.length === 70);
+          ready();
+        });
+        resize.observe(target);
+        intersection.observe(target);
+        mutations.observe(target, {childList: true});
+        setShow(true);
+        return () => { resize.disconnect(); intersection.disconnect(); mutations.disconnect(); };
+      }, []);
+      return <View ref={ref} style={{width: 172, height: 81, flexDirection: 'row', flexWrap: 'wrap'}} onLayout={check}>
+        {show && Array.from({length: 70}, (_, i) => <Image key={i} source={require('./sample.png')} style={{width: 10, height: 10}}
+          onLoad={() => { loaded.add(i); ready(); }} onError={() => { throw new Error('image failed: ' + i); }} />)}
+      </View>;
+    }
+    AppRegistry.registerComponent('Counter', () => Grid);
   `);
-  const packaged = join(root, 'Clay App'), moved = join(root, 'Moved App');
+  const packaged = join(root, 'Clay App'), moved = join(isolated, 'Moved App');
+  const env = {...process.env, XDG_DATA_HOME: join(isolated, 'data')};
   cli('package', '--id', 'dev.unikit.claytest', '--output', packaged);
   renameSync(packaged, moved);
   writeFileSync(join(root, 'index.js'), 'throw new Error("unexpected rebundle");');
@@ -187,20 +244,20 @@ try {
   assert.equal(existsSync(join(moved, process.platform === 'win32' ? 'unikit-desktop.exe' : 'unikit-desktop')), false);
   assert.ok(existsSync(join(moved, 'LYNX-LICENSE')) && existsSync(join(moved, 'LYNX-NOTICE')));
   if (process.platform === 'win32') {
-    const portable = spawnSync(join(moved, 'node.exe'), [join(moved, 'src/rust-start.mjs')], {encoding: 'utf8', timeout: 30000, cwd: tmpdir()});
+    const portable = spawnSync(join(moved, 'node.exe'), [join(moved, 'src/rust-start.mjs')], {encoding: 'utf8', timeout: 30000, cwd: tmpdir(), env});
     assert.equal(portable.status, 1, portable.stderr);
     assert.match(portable.stderr, /CLAY_MEASURE_OK/);
   } else {
-    for (const [file, args, signal, expected] of [
-      [join(moved, 'start'), [], 'SIGTERM', 143],
-      [process.execPath, [join(process.cwd(), 'bin/unikit-engine.mjs'), 'run', root, '--app', 'Counter', '--output', moved], 'SIGINT', 130],
+    for (const [file, args, signal, expected, previous] of [
+      [join(moved, 'start'), [], 'SIGTERM', 143, null],
+      [process.execPath, [join(process.cwd(), 'bin/unikit-engine.mjs'), 'run', root, '--app', 'Counter', '--output', moved], 'SIGINT', 130, '서울🚆'],
     ]) {
-      const child = spawn(file, args, {cwd: tmpdir(), timeout: 30000});
+      const child = spawn(file, args, {cwd: tmpdir(), timeout: 30000, env});
       const closed = once(child, 'close');
       let log = '', ready = false;
       for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', text => {
         log += text;
-        if (!ready && log.includes('CLAY_GRID_OK')) {
+        if (!ready && log.includes(`CLAY_GRID_OK:${previous}`)) {
           ready = true;
           child.kill(signal);
         }
@@ -211,7 +268,8 @@ try {
       if (installed.source) assert.doesNotMatch(log, /destroyed thread host|Maybe leaked|unknown task/i);
     }
   }
-  console.log('Clay: moved package measured a React Native view and loaded 70 images without Metro or the Rust renderer');
+  console.log('Clay: moved package observed resize, intersection and child insertion, loaded 70 images and restored storage');
 } finally {
+  rmSync(isolated, {recursive: true, force: true});
   rmSync(root, {recursive: true, force: true});
 }

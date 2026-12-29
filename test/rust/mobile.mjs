@@ -16,6 +16,7 @@ try {
   const id = process.argv.includes('--id') ? process.argv[process.argv.indexOf('--id') + 1] : clay ? 'dev.unikit.claycounter' : 'dev.unikit.mobilecounter';
   const flags = [root, '--platform', target, '--output', resolve(output), '--id', id];
   flags.push('--engine', clay ? 'clay' : 'rust');
+  if (clay) flags.push('--standalone');
   for (const command of process.argv.includes('--install') ? ['package', 'run'] : ['package']) {
     execFileSync(process.execPath, ['bin/unikit-engine.mjs', command, ...flags], {stdio: 'inherit'});
   }

@@ -18,7 +18,8 @@ export function resolveRoute({ engine, command, values, requested, host, arch = 
   if (engine === 'legacy') return ['windows', 'ios', 'android'].includes(requested) ? 'rust' : 'legacy';
   if (engine !== undefined) return 'legacy';
   if (requested === 'android') return checkout && host !== 'windows' && clayHosts.has(`${systems[host]}-${arch}`) ? 'clay' : 'rust';
-  if (requested === 'ios' || (requested === 'windows' && host !== 'windows')) return 'rust';
+  if (requested === 'ios') return checkout && host === 'macos' && clayHosts.has(`darwin-${arch}`) ? 'clay' : 'rust';
+  if (requested === 'windows' && host !== 'windows') return 'rust';
   if (requested === 'windows') return arch === 'x64' && checkout ? 'clay' : 'rust';
   if (requested !== host || !clayHosts.has(`${systems[host]}-${arch}`) || !checkout) return 'legacy';
   if (legacyCommands.has(command) || legacyFlags.some(flag => values[flag] !== undefined)) return 'legacy';

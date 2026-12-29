@@ -2,13 +2,25 @@
 
 UniKit Engine은 개발 중인 실험판이다. Linux와 macOS 호스트의 지원 범위가 다르다. 카운터 예제, ABI 검사, 앱 실행을 서로 다른 검증 단계로 구분한다.
 
-## Clay 직접 실행 경로
+## 앱의 React Native 런타임을 유지하는 모바일 Clay 경로
+
+Android는 RN 0.89.1의 표준 Gradle 프로젝트와 UzRatesApp 소스·의존성을 조합한 테스트 앱에서 확인했다. 원본 UzRatesApp의 불완전한 `android/`를 그대로 빌드했다는 뜻은 아니다. 빌드한 ARM64 APK를 API 35 x86_64 전용 에뮬레이터에서 `libndk_translation`으로 실행했다. RN과 Hermes, Fabric, Screens·Safe Area의 codegen, 실제 AsyncStorage를 사용했다. 설정 탭의 다크 모드 변경과 스크롤, 프로세스 종료 후 복원을 확인했다. 원격 환율 데이터 로드는 확인하지 못했다.
+
+`test/clay/fabric-android.mjs`는 별도 테스트 진입점에서 Hermes·bridgeless·Fabric 확인 후 Clay 화면의 픽셀, 탭과 네이티브 애니메이션의 50%·100% 투명도 픽셀, 스크롤과 영역 잘림, Android `TextInput` 위를 덮는 불투명한 사각형과 입력 필드의 픽셀, `123` 입력, AsyncStorage 저장과 새 프로세스 복원을 검사했다. SDK·ICU 일치, 16 KiB 정렬, JNI 심볼 5개도 확인했다. ARM64 실기기, 임의의 네이티브 위젯 합성과 모든 RN 레이아웃·입력 동작을 검증한 것은 아니다. [구조와 제한](docs/clay.md#모바일-rn-프로젝트-통합)
+
+iOS는 Xcode 26에서 RN 0.89.1 템플릿을 사용했다. CocoaPods가 AsyncStorage·Screens·Safe Area를 자동 연결하고, 앱의 codegen과 Hermes 번들 생성을 거쳐 ARM64와 x86_64 Simulator 실행 파일을 빌드했다. 새 소스 빌드의 ARM64 Clay 라이브러리 ABI 40개와 앱에 포함한 뒤의 `codesign --verify --deep --strict` 검사를 통과했다. ARM64 앱은 실행하지 않았다. Intel에서는 x86_64 ABI 40개와 `lifecycle`을 통과했다. iOS 26의 iPhone 17 시뮬레이터에서 실제 RN 앱의 1206×2622 Clay 프레임과 화면 픽셀을 확인했다. XCTest로 탭, 네이티브 애니메이션의 50%·100% 투명도, 스크롤과 영역 잘림, `TextInput`과 그 위에 겹친 사각형의 픽셀, `123` 입력, AsyncStorage 저장과 프로세스 재실행 후 복원을 검사했다. 별도 `test/clay/fabric-ios-tree.sh`는 UIKit 테스트 뷰로 한글·혼합 텍스트, 스크롤 좌표, 배율·투명도, 비밀번호 비노출을 검사했다. 실제 iPhone용 산출물이 아니다.
+
+별도의 iOS 템플릿에 UzRatesApp 소스와 의존성을 넣고 네이티브 등록명을 맞췄다. `--engine`·`--entry`·`--id` 없이 `package`와 `run`으로 실행해 설정에서 다크 모드를 선택하고 Converter 탭으로 전환한 뒤 재실행해 테마가 유지됨을 확인했다. `Retry`의 마지막 글자가 잘리던 문제를 수정하고 화면에서 확인했다. 원격 환율은 불러오지 못했다. 두 iOS 테스트 프로젝트 모두 설치된 의존성을 포함한 파일 해시가 빌드 전후 일치했다.
+
+## Clay 독립 실행 경로
+
+소스 체크아웃의 `bin/unikit`은 기존 RN 0.89.1 앱과 설치된 의존성을 사용한다. `doctor`가 보고하는 패키지 탐색과 플랫폼 구현은 구분한다. `npm run audit:clay -- --strict`에서 데스크톱 TurboModule 56개 중 29개가 등록됐고 4개는 시그니처가 불완전하다. 이 수치는 모바일 RN 통합 경로에 적용하지 않는다. `PushNotificationIOS`와 `Vibration`은 로드하지 못한다. 전체 호환 상태가 아니다.
 
 소스 체크아웃에서 macOS ARM64·x64, Linux x64, Windows x64는 [Clay](docs/clay.md)가 기본이다. `npm run clay:build`는 Lynx 4.3.0에 종료 순서 패치를 적용해 SDK를 빌드한다. macOS ARM64에서 빈 창·커밋 대기·편집 중 종료 검사를 각각 5회 반복해 `destroyed thread host` 경고가 사라진 것을 확인했다. macOS ARM64와 Linux x64 컨테이너(Xvfb, 에뮬레이션)에서 RN 앱의 클릭, 상태 변경, 스크롤, PNG 픽셀, 크기 변경, 입력 메시지와 패키지 이동 후 실행을 검증했다. macOS에서는 원본 RouteWishlist 앱에 `Nike`를 입력해 상품이 3개에서 1개로 줄고 장바구니 수량이 1로 바뀌는 것을 확인했다.
 
-Linux x64 컨테이너에서도 패치 SDK로 종료 검사와 패키지 실행을 통과했다. [Linux 개발 인계](docs/linux-handoff.md)에 네이티브 환경에서 확인할 절차를 정리했다.
+Linux x64에서도 [빈 작업 디렉터리에서 패치 SDK를 네이티브 빌드](docs/linux-handoff.md)했다. Xvfb에서 종료 검사를 5회 반복했다. Fcitx5 두벌식 조합과 Fontconfig의 한글 표시, 이모지·결합 문자 삭제를 확인했다. RiderApp `5c45395`의 `dev`와 이동한 패키지에서 목적지 편집과 Activity 탭 전환을 확인했다. 호스트와 SDK가 없는 경로에서 `unikit build --platform linux`로 자동 빌드하고, 관리 중인 SDK의 Fontconfig 파일을 손상시킨 뒤 자동 복구도 확인했다. RiderApp의 네이티브 애니메이션 완료 콜백, 별도 앱의 이동·투명도 중간 픽셀과 SVG 원·사각형·경로·선형 그라데이션을 확인했다. 별도 RN 픽스처에서는 이미지 70개, 재실행 후 저장값 복원과 SIGTERM·SIGINT 종료 코드 143·130을 확인했다.
 
-Android ARM64는 별도 Lynx 소스 타깃을 사용한다. API 36 에뮬레이터에서 RN 카운터 APK의 탭·키보드·제어 입력·마지막 행 이동·재실행 후 저장값과 HTTPS·WebSocket을 확인했다. Android와 iOS Simulator ARM64에서 각각 ABI 심볼 39개와 네이티브 표면 재생성·종료 검사를 통과했다. [iOS 실험](docs/clay.md#ios-simulator-실험-인계)은 네이티브 프로브까지이며 RN 앱 실행은 아니다. Windows x64는 교차 빌드까지만 확인했다. Linux ARM64에는 공식 Clay SDK가 없다. 아래 기존 엔진의 테스트 결과는 Clay 지원 범위에 포함하지 않는다.
+모바일 독립 호스트는 `--standalone`으로 선택한다. Android ARM64는 별도 Lynx 소스 타깃을 사용한다. API 36 에뮬레이터에서 RN 카운터 APK의 탭·키보드·제어 입력·마지막 행 이동·재실행 후 저장값과 HTTPS·WebSocket을 확인했다. 이전 Android와 iOS Simulator ARM64 빌드에서 각각 ABI 심볼 39개와 네이티브 표면 재생성·종료 검사를 통과했다. 문자 삭제에 쓰는 `napi_create_uint32_weak` 추가 후 Linux에서 Android SDK 심볼 40개와 Counter·RiderApp APK의 ARM64 JNI 심볼 5개, 16 KiB LOAD 정렬을 확인했다. 최신 독립 Android APK 실행과 ARM64 iOS `lifecycle` 재검사는 남아 있다. [iOS 실험](docs/clay.md#ios-simulator-실험-인계)의 네이티브 프로브는 RN 앱 실행과 구분한다. Windows x64는 교차 빌드까지만 확인했다. Linux ARM64에는 공식 Clay SDK가 없다. 아래 기존 엔진의 테스트 결과는 Clay 지원 범위에 포함하지 않는다.
 
 ## Linux
 
@@ -44,7 +56,7 @@ Android ARM64는 별도 Lynx 소스 타깃을 사용한다. API 36 에뮬레이�
 - Android API 36 ARM64 에뮬레이터에서 디버그 APK를 설치했다. RN 카운터 탭·드래그, `scrollToEnd` 애니메이션으로 마지막 행까지 이동, 시스템 테마 전환, 화면 키보드 터치와 프로세스 재시작 후 저장값 복원을 확인했다. 원본 RouteWishlist에 `Nike`를 입력해 상품이 3개에서 1개로 줄고, 장바구니에 추가한 뒤 배지가 1로 바뀌는 것을 확인했다. SVG 아이콘은 누락된다. 네이티브 View에 Rust 픽셀을 표시한다. JS 실행용 WebView Worker의 외부 연결은 차단하지만 APK는 Rust 네트워크용 `INTERNET` 권한을 요청한다.
 - iOS 26.4 시뮬레이터용 `.app`을 빌드하고 설치했다. 시스템 앱 부팅 대기로 SpringBoard를 통한 실행은 확인하지 못했다. `test/rust/ios/host.sh`로 시뮬레이터에서 JavaScriptCore·RN·Rust를 함께 실행해 테마 변경, 탭·스크롤·한글 조합과 이모지 입력·삭제·제출 주입, `scrollToEnd` 중간·마지막 프레임, 회전 크기 변경, 저장소 재마운트 결과를 확인했다. UIKit 창의 실제 터치나 iPhone 실기기 검증은 아니다.
 - `test/macos/network.mjs`의 `--android --https`와 `--ios --https`에서 RN의 fetch·XHR·Blob·FileReader·FormData·쿠키·요청 취소·WebSocket 및 원격 이미지의 크기·로드·요청 공유를 확인했다. Android는 설치된 APK, iOS는 시뮬레이터의 JavaScriptCore 하네스다. 외부 HTTPS와 테스트용 루프백 HTTP·WS를 구분한다.
-- macOS Rust 경로에서 `npm run audit:rust`로 RN 0.89.1 기본 명세의 고유 이름 56개 중 24개를 조회했다. 32개는 미등록이다. 등록된 모듈 중 `LinkingManager`는 URL·설정 열기, `NativeDOMCxx`는 포인터 캡처 관련 필수 메서드가 빠져 있다. `ExceptionsManager`와 `NativeReactNativeFeatureFlagsCxx`에는 선택 메서드가 빠져 있다. 플랫폼 전용·개발용·선택 명세를 포함한 수치다. 공개 속성 99개 중 `Vibration`과 `PushNotificationIOS`는 접근 시 예외가 난다. `DevMenu`·`DevSettings`는 RN 프로덕션 번들의 비활성 동작만 확인했다. 32개 실행 시나리오에서 종료 표식까지 도달한 것이 모든 기능의 동작을 뜻하지는 않는다.
+- Linux의 독립 Rust 경로에서 `npm run audit:rust`로 RN 0.89.1 기본 명세의 고유 이름 56개 중 27개를 조회했다. 29개는 미등록이다. `ExceptionsManager`와 `NativeReactNativeFeatureFlagsCxx`에는 선택 메서드가 빠져 있다. 플랫폼 전용·개발용·선택 명세를 포함한 수치다. 공개 속성 99개 중 `Vibration`과 `PushNotificationIOS`는 접근 시 예외가 난다. `DevMenu`·`DevSettings`는 RN 프로덕션 번들의 비활성 동작만 확인했다. 32개 실행 시나리오에서 종료 표식까지 도달한 것이 모든 기능의 동작을 뜻하지는 않는다.
 - 기존 macOS 엔진도 `src/rn/`의 공통 UI를 번들에 포함한다. 비치명적인 `console.error`가 앱을 종료시키지 않도록 수정했다. 실험용 Rust 호스트와 기존 엔진의 지원 범위는 다르다.
 
 ## macOS 및 Windows 검사

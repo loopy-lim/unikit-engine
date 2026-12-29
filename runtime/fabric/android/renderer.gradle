@@ -1,0 +1,16 @@
+def rn = extensions.getByName('react')
+rn.debuggableVariants.set(rn.debuggableVariants.get().findAll { !it.equalsIgnoreCase('unikit') })
+android {
+    if (providers.gradleProperty('unikitId').isPresent()) {
+        defaultConfig.applicationId = providers.gradleProperty('unikitId').get()
+    }
+    buildTypes.create('unikit') {
+        initWith buildTypes.debug
+        debuggable false
+        matchingFallbacks = ['release']
+        manifestPlaceholders.putIfAbsent('usesCleartextTraffic', 'false')
+        signingConfig signingConfigs.debug
+    }
+    packaging.jniLibs.useLegacyPackaging = true
+    packaging.jniLibs.keepDebugSymbols.add('**/liblynx_clay_windowless.so')
+}

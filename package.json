@@ -6,6 +6,7 @@
   "private": true,
   "type": "module",
   "bin": {
+    "unikit": "bin/unikit",
     "unikit-engine": "bin/unikit-engine.mjs",
     "unikit-desktop": "bin/unikit-desktop.mjs"
   },
@@ -22,8 +23,10 @@
     "clay:source": "npm run clay:host && node src/clay-source.mjs",
     "clay:prebuilt": "npm run clay:host && node src/clay-sdk.mjs --force",
     "test:clay": "npm run clay:build && npm run test:clay:installed",
-    "test:clay:installed": "node --test test/clay-*.test.mjs && node test/clay/editor.mjs && node test/clay/scroll.mjs && node test/clay/desktop.mjs",
+    "test:clay:installed": "node --test test/clay-*.test.mjs && node test/clay/editor.mjs && node test/clay/scroll.mjs && node test/clay/desktop.mjs && node test/clay/mobile-services.mjs",
+    "test:clay:access": "python3 test/clay/access.py",
     "audit:rust": "node test/rust/registry.mjs",
+    "audit:clay": "node test/rust/registry.mjs --clay",
     "test:rust:network": "node test/macos/network.mjs --rust",
     "test:rust": "npm run rust:build && cargo test --locked --manifest-path runtime/rust/Cargo.toml && node test/rust/desktop.mjs",
     "runtime:test": "bash runtime/test.sh",

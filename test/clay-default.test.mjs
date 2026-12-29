@@ -49,7 +49,7 @@ test('the Clay default covers exactly the pinned SDK platforms', () => {
   assert.deepEqual([...clayHosts].sort(), Object.keys(CLAY_PLATFORMS).sort());
 });
 
-test('without --engine, the source checkout selects Clay on supported desktop and Android build hosts', () => {
+test('without --engine, the source checkout selects Clay on supported desktop and mobile build hosts', () => {
   const route = change => resolveRoute({ engine: undefined, command: 'dev', values: {}, requested: 'macos', host: 'macos', arch: 'arm64', env: {}, checkout: true, ...change });
   for (const [change, expected] of [
     [{}, 'clay'], [{ arch: 'x64' }, 'clay'],
@@ -61,7 +61,8 @@ test('without --engine, the source checkout selects Clay on supported desktop an
     [{ requested: 'windows', host: 'windows', arch: 'arm64' }, 'rust'],
     [{ requested: 'windows', host: 'windows', arch: 'x64', checkout: false }, 'rust'],
     [{ requested: 'windows' }, 'rust'],
-    [{ requested: 'ios' }, 'rust'], [{ requested: 'android' }, 'clay'],
+    [{ requested: 'ios' }, 'clay'], [{ requested: 'ios', arch: 'x64' }, 'clay'],
+    [{ requested: 'ios', checkout: false }, 'rust'], [{ requested: 'android' }, 'clay'],
     [{ requested: 'android', checkout: false }, 'rust'], [{ requested: 'android', host: 'windows', arch: 'x64' }, 'rust'],
     [{ requested: 'android', host: 'linux', arch: 'x64' }, 'clay'], [{ requested: 'android', host: 'linux', arch: 'arm64' }, 'rust'],
     [{ requested: 'linux' }, 'legacy'], [{ requested: 'unknown' }, 'legacy'],
@@ -94,7 +95,9 @@ test('the source checkout routes plain commands to Clay and never falls back whe
   for (const [args, error] of [
     [['doctor', app], missingClay], [['doctor', '--platform', native, app], missingClay], [['run', app], 'unikit-engine: No Clay build: run build first or pass --output\n'],
     [['doctor', app, '--engine', 'rust'], 'unikit-engine: Missing Rust desktop host: run npm run rust:build in the UniKit source checkout\n'],
-    [['doctor', app, '--platform', 'ios'], system === 'darwin' ? 'unikit-engine: Missing mobile build tools\n' : 'unikit-engine: iOS Simulator requires macOS\n'],
+    [['doctor', app, '--platform', 'ios'], system === 'darwin'
+      ? `unikit-engine: Missing iOS Clay SDK: ${join(dir, `.build/clay-mobile-sdk/ios-sim-${process.arch}`)}: run node src/clay-ios.mjs on macOS, or set UNIKIT_IOS_CLAY_OUT to a native out directory\n`
+      : 'unikit-engine: iOS Simulator requires macOS\n'],
     [['doctor', app, '--platform', 'ios', '--engine', 'legacy'], system === 'darwin' ? 'unikit-engine: Missing mobile build tools\n' : 'unikit-engine: iOS Simulator requires macOS\n'],
     [['doctor', app, '--platform', 'android'], system === 'win32' ? 'unikit-engine: Missing mobile build tools\n' : 'unikit-engine: Missing Android Clay SDK: run npm run clay:android\n'],
     [['doctor', app, '--platform', 'android', '--engine', 'rust'], 'unikit-engine: Missing mobile build tools\n'],
@@ -108,6 +111,18 @@ test('the source checkout routes plain commands to Clay and never falls back whe
     assert.match(result.stderr, /^unikit-engine: Cannot find module 'metro'\n/, `${args[0]} reaches the Metro bundle before any host`);
   }
   assert.ok(!existsSync(join(app, 'out')));
+});
+
+test('macOS: dev and run require a dedicated simulator before preparing the SDK or building', {skip: system !== 'darwin'}, t => {
+  const app = fixture(t);
+  mkdirSync(join(app, 'ios'));
+  writeFileSync(join(app, 'ios/Podfile'), '');
+  const {run} = checkout(t);
+  for (const [command, udid] of [['dev', ''], ['dev', 'booted'], ['run', '-'.repeat(36)]]) {
+    const result = run([command, app, '--platform', 'ios'], {env: {SIMULATOR_UDID: udid}});
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /^unikit-engine: Set SIMULATOR_UDID/);
+  }
 });
 
 test('macOS: --engine legacy, the macOS engines and legacy-only commands keep the previous path', { skip: system !== 'darwin' }, t => {

@@ -65,14 +65,15 @@ export function checkElf(host, arch, { allowWrapper = false, library = false } =
   }
 }
 
-export function resolveEntry(root, main, override) {
+export function resolveEntry(root, main, override, platform = 'ios') {
   const requested = override ?? (typeof main === 'string' && main.trim() ? main : 'index');
   if (!requested.trim()) throw new Error('Missing entry: use --entry FILE');
   const base = resolve(root, requested);
   const candidates = [base];
+  const suffixes = ['ios', 'android'].includes(platform) ? [`.${platform}`, '.native', ''] : [`.${platform}`, '.native', '', '.ios'];
   for (const stem of [base, join(base, 'index')]) {
     for (const extension of ['js', 'jsx', 'ts', 'tsx', 'mjs', 'cjs']) {
-      for (const platform of ['.ios', '.native', '']) candidates.push(`${stem}${platform}.${extension}`);
+      for (const suffix of suffixes) candidates.push(`${stem}${suffix}.${extension}`);
     }
   }
   const file = candidates.find(path => statSync(path, { throwIfNoEntry: false })?.isFile());
@@ -99,14 +100,17 @@ export function project(directory, options = {}, env = process.env) {
   }
   const pkg = json(manifest);
   const config = join(root, 'app.json');
-  const app = options.app ?? (statSync(config, { throwIfNoEntry: false }) ? json(config).name : pkg.name);
+  const app = options.app ?? (statSync(config, { throwIfNoEntry: false }) ? json(config).name : undefined) ?? pkg.name;
   if (typeof app !== 'string' || !app.trim() || app.includes('\0')) throw new Error('Missing AppRegistry name: use --app NAME');
-  const entry = resolveEntry(root, pkg.main, options.entry);
+  const nativeEntry = options.nativeBuild && options.entry === undefined;
+  const entry = nativeEntry ? null : resolveEntry(root, pkg.main, options.entry, options.platform?.[0]);
   const require = createRequire(manifest);
-  const metro = metroRequire(require);
-  require.resolve('react-native/setup-env');
+  const metro = options.nativeBuild ? null : metroRequire(require);
+  if (!options.nativeBuild) require.resolve('react-native/setup-env');
   const versions = {};
-  for (const [name, expected] of Object.entries({ react: '19.3.0', 'react-native': '0.89.1', metro: '0.88.2', '@react-native/metro-config': '0.89.1' })) {
+  const pins = options.nativeBuild ? {'react-native': '0.89.1'} :
+    { react: '19.3.0', 'react-native': '0.89.1', metro: '0.88.2', '@react-native/metro-config': '0.89.1' };
+  for (const [name, expected] of Object.entries(pins)) {
     const resolver = name === 'metro' ? metro : require;
     const installed = json(resolver.resolve(`${name}/package.json`)).version;
     if (installed !== expected) throw new Error(`${name}: expected ${expected}, found ${installed}`);
