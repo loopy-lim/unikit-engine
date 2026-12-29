@@ -20,7 +20,9 @@ unikit package --id dev.example.notes --output ./Notes
 
 `dev`, `build`, `package`는 엔진 저장소에서 Rust 호스트를 준비하고, SDK가 없거나 관리 중인 파일의 해시가 다르면 소스에서 다시 빌드한다. 이전 설치본은 새 SDK 검증이 끝날 때까지 보존한다. 매니페스트가 없는 디렉터리는 덮어쓰지 않는다. Linux에서 디스플레이가 없으면 SDK 종료 검사에 `xvfb-run`을 사용한다. 앱 창을 열려면 디스플레이가 필요하다. `doctor`는 설치하지 않는다.
 
-데스크톱과 모바일 `--standalone`에서 `doctor`의 `nativePackages`는 직접 선언한 의존성을 상위 `node_modules`까지 탐색한다. `adapter`는 엔진 내장 연결 이름이며 해당 패키지 전체 API가 동작한다는 뜻은 아니다. 현재 AsyncStorage, Safe Area의 초기 창 크기와 0 인셋, 데스크톱 Clipboard의 문자열, Clay SVG의 일부 도형과 그라데이션, `react-native-screens`의 비활성 탭 숨김을 지원한다. Linux에서 UzRatesApp의 Converter → Settings → Rates 전환 후 첫 화면과 동일한 픽셀을 확인했다. 환율 데이터 로드와 네이티브 스택 전환 전체를 검증한 것은 아니다. 임의의 Pod·Gradle 모듈을 컴파일하지 않는다. 앱 이름이 다르고 `--app`을 지정하지 않았다면 `LogBox` 외 등록 키가 하나일 때만 그 키로 실행한다.
+Linux x64에서는 기본 호스트와 `--standalone`이 서로 다른 번들과 캐시를 사용한다. `doctor`가 `runtime: hermes-fabric`과 `bridge: rustra`를 보고하면 새 경로다. 직접 준비하려면 `npm run clay:hermes`로 호스트를, `npm run clay:build`로 SDK와 비교용 호스트를 빌드한다. 기본 호스트는 Bun(빌드 도구), Rust, Clang++, CMake, Ninja, bsdtar, patch, pkg-config, ICU, PangoCairo 1.50 이상, SQLite, fmt, double-conversion 개발 파일이 필요하다. `runtime/bootstrap.sh --hermes-only`는 기존 Linux 엔진 캐시를 사용하지만 Bun 런타임을 컴파일하지 않는다.
+
+독립 호스트(macOS·Windows의 Clay 경로, Linux·모바일 `--standalone`)에서 `doctor`의 `nativePackages`는 직접 선언한 의존성을 상위 `node_modules`까지 탐색한다. `adapter`는 엔진 내장 연결 이름이며 해당 패키지 전체 API가 동작한다는 뜻은 아니다. 현재 AsyncStorage, Safe Area의 초기 창 크기와 0 인셋, 데스크톱 Clipboard의 문자열, Clay SVG의 일부 도형과 그라데이션, `react-native-screens`의 비활성 탭 숨김을 지원한다. Linux에서 UzRatesApp의 Converter → Settings → Rates 전환 후 첫 화면과 동일한 픽셀을 확인했다. 환율 데이터 로드와 네이티브 스택 전환 전체를 검증한 것은 아니다. 임의의 Pod·Gradle 모듈을 컴파일하지 않는다. 앱 이름이 다르고 `--app`을 지정하지 않았다면 `LogBox` 외 등록 키가 하나일 때만 그 키로 실행한다.
 
 수동 빌드 명령 `npm run clay:build`는 `unikit-clay`, `unikit-network`와 호스트용 SDK를 빌드한다. 첫 빌드에는 Git, curl, Python(venv·pip 포함, 검증 버전 3.12), 플랫폼 개발 도구(macOS는 Xcode, Windows는 Visual Studio C++와 PowerShell 7), 네트워크와 그래픽 세션이 필요하다. Linux의 화면 없는 환경에서는 `xvfb-run -a npm run clay:build`를 사용한다. SDK와 도구는 앱이 아니라 엔진의 전용 작업 디렉터리 `.build/clay-build-src`에 받는다. 신뢰하는 경로만 사용한다.
 
@@ -31,13 +33,15 @@ unikit package --id dev.example.notes --output ./Notes
 - 작업 경로·동시 작업 수·Python을 지정하거나 캐시된 SDK를 다시 빌드하려면 `npm run clay:source -- --rebuild --work-dir /path/to/empty-work --jobs 6 --python python3.12`를 쓴다. `--rebuild`는 해당 작업 경로의 Ninja 증분 빌드를 사용한다.
 - 비교용 `npm run clay:prebuilt`는 설치된 SDK를 공식 릴리스로 **교체**한다. `src/clay-sdk.mjs`에 고정한 ZIP 크기와 SHA-256을 검증하지만 종료 패치는 없다. `npm run test:clay:installed`는 현재 설치된 SDK를 바꾸지 않는다. `npm run clay:build`로 패치 빌드에 복귀한다.
 
-`build`는 Metro 번들과 에셋을 엔진별 캐시에 저장한다. `run`은 같은 엔진으로 빌드한 결과만 연다. `package`는 SDK, 라이선스, Rust 바이너리, 공식 Node 배포판과 JS 브리지를 포함한 폴더를 만든다. 같은 OS와 아키텍처에서 `Notes/start` 또는 `Notes\start.cmd`를 실행한다. Linux에서는 창 시스템과 글꼴 외에 `libepoxy.so.0`, `libexpat.so.1`, 패치 SDK의 경우 `libfontconfig.so.1`이 필요하다. 한글 표시는 `fonts-noto-cjk` 같은 시스템 글꼴이 필요하다. 서명된 설치 프로그램은 아니다.
+`build`는 Metro 번들과 에셋을 엔진별 캐시에 저장한다. `run`은 같은 엔진으로 빌드한 결과만 연다. Linux x64 기본 `package`는 `unikit-fabric`, `unikit-hermes`, 번들, SDK, 라이선스와 `start`를 포함한다. Node.js를 동봉하거나 앱 JS 실행에 사용하지 않는다. 실행 환경에는 빌드한 시스템과 호환되는 Pango, ICU, SQLite, fmt, double-conversion 공유 라이브러리 등이 필요하다. 독립 호스트의 `package`는 SDK, 라이선스, Rust 바이너리, 공식 Node 배포판과 JS 브리지를 포함한 폴더를 만든다. 같은 OS와 아키텍처에서 `Notes/start` 또는 `Notes\start.cmd`를 실행한다. Linux에서는 창 시스템과 글꼴 외에 `libepoxy.so.0`, `libexpat.so.1`, 패치 SDK의 경우 `libfontconfig.so.1`이 필요하다. 한글 표시는 `fonts-noto-cjk` 같은 시스템 글꼴이 필요하다. 서명된 설치 프로그램은 아니다.
 
 ## 모바일 RN 프로젝트 통합
 
 모바일에서 `--engine clay`는 앱의 RN 런타임, Fabric, TurboModule, autolinking, codegen을 그대로 사용한다. `src/fabric-mobile.mjs`가 설치된 의존성까지 임시 폴더에 복사해 그 안에서만 빌드한다. 앱 자체의 빌드 스크립트와 모듈을 실행하므로 신뢰하는 프로젝트에서만 사용한다. 앱 밖을 가리키는 심볼릭 링크, 커스텀 진입 Activity 등은 지원하지 않는다. 앱의 네이티브 프로젝트가 없으면 실패한다. 앱을 통째로 대체하는 비교용 호스트는 명시적으로 `--standalone`을 지정해야 한다.
 
-Android의 `runtime/fabric/android/ClayRoot.java`는 RN의 `ReactRootView`를 그대로 유지하고 Fabric `UIManagerListener`와 그리기 직전의 마운트 상태를 읽는다. `MountedTree.java`는 RN이 계산한 좌표·크기와 텍스트·색·변환을 Lynx 노드로 변환한다. 화면 캡처를 보내지 않는다. 별도 스레드에서 Rust JNI → Lynx Embedder → Clay가 그린 픽셀을 표시한다. `renderer` 빌드에서는 독립 호스트용 네트워크와 저장소를 연결하지 않는다. RN이 이벤트, 접근성, Yoga 레이아웃, 스크롤과 네이티브 애니메이션을 계속 처리한다. 모든 RN 네이티브 뷰 생성을 없애는 방식은 아니다.
+앱의 JS 엔진 설정은 바꾸지 않는다. Hermes를 쓰는 앱에서는 Hermes가 JS를 실행하고 RN과 Fabric이 이벤트·접근성·Yoga 레이아웃·스크롤·애니메이션을 담당한다. Android와 iOS의 `renderer` 빌드는 이미 배치된 `view`·`text`·`raw-text` 트리(`commit`)와 프레임 처리 요청(`tick`)만 받는다. `runtime/rust/clay/src/fabric.lynxml`은 그리기 명령을 반영하고 커밋 번호를 돌려준다. 입력·키보드·스크롤 명령, 독립 애니메이션과 이미지 로더, 네트워크·저장소는 이 브리지에 포함하지 않는다. `TextInput`과 이미지는 앱의 네이티브 뷰를 사용한다.
+
+Android의 `runtime/fabric/android/ClayRoot.java`는 RN의 `ReactRootView`를 그대로 유지하고 Fabric `UIManagerListener`와 그리기 직전의 마운트 상태를 읽는다. `MountedTree.java`는 RN이 계산한 좌표·크기와 텍스트·색·변환을 Lynx 노드로 변환한다. 화면 캡처를 보내지 않는다. 별도 스레드에서 Rust JNI → Lynx Embedder → Clay가 그린 픽셀을 표시한다. 모든 RN 네이티브 뷰 생성을 없애는 방식은 아니다.
 
 현재 Android는 표준 `android/app` 모듈과 `ReactActivity`를 사용하는 단일 화면 루트가 대상이다. `TextInput`, 이미지 등 네이티브 위젯은 Clay 프레임 위에 합성한다. 뒤에서 그리는 불투명한 직사각형이 위젯을 덮는 부분은 잘라 낸다. 반투명·둥근 영역을 포함하는 임의의 교차 순서, 복합 텍스트 스타일, 커스텀 그리기, 모달·다중 표면과 모든 변환을 지원하지 않는다. `build`와 `package --output PATH`는 기본적으로 앱의 원래 ID를 유지한다. 별도 ID가 필요하면 `--id`를 지정한다. APK는 테스트 서명이며 배포용이 아니다. `doctor`의 `nativeProject`와 `autolinking`은 경로와 빌드 방식을 나타내며 개별 라이브러리의 호환성 검증 결과는 아니다.
 
@@ -65,7 +69,7 @@ Hermes와 AsyncStorage가 설치된 표준 앱 및 잠금 해제된 전용 에�
 
 이 경로에서만 `src/mobile.mjs`가 WebView Worker의 RN Fabric 커밋을 Clay 트리로 변환한다. 화면은 WebView가 아니라 Rust가 받은 Clay 픽셀을 `UnikitView`가 표시한다. `unikit-clay-mobile`은 데스크톱과 FFI·LynxML·이미지 검증 코드를 공유한다. 네트워크·저장소는 기존 Rust 서비스를 사용한다. 프로세스당 동시에 한 표면만 허용한다. 같은 스레드에서 기존 표면을 해제한 뒤 새 표면을 만들 수 있으며 논리 픽셀로 렌더링한다. Android의 `setComposingText`와 `commitText`는 편집 중인 태그에 전달한다. `deleteSurroundingText`는 선택 범위 양쪽의 UTF-16 길이를 한 번에 전달한다. 이 동작은 Linux Clay 편집기에 같은 메시지를 주입해 검사했다. 최신 APK의 IME 조합·삭제, 여러 Activity, 실기기·스토어 서명은 검증하지 않았다.
 
-`ANDROID_SERIAL=emulator-5554 node test/clay/android-shutdown.mjs`는 한 프로세스에서 빈 표면, 커밋 대기, 클릭과 재렌더링 후 종료를 각각 3회 검사한다. `ANDROID_SERIAL=emulator-5554 node test/clay/android.mjs`는 전용 ARM64 1080×2400, 420 dpi 에뮬레이터에서 고유 ID로 APK를 설치한다. 카운터 색상, `Train` 입력, 마지막 행, 프로세스 재시작 후 저장값을 스크린샷으로 확인하고 테스트 앱만 제거한다. 네트워크는 `ANDROID_SERIAL=emulator-5554 node test/macos/network.mjs --android --clay --https`로 별도 검사한다.
+`ANDROID_SERIAL=emulator-5554 node test/clay/android-shutdown.mjs`는 ARM64 에뮬레이터에서 렌더러 전용 빌드와 독립 호스트 빌드를 각각 실행한다. 두 빌드 모두 같은 프로세스에서 빈 표면, 커밋 대기, 픽셀 변경 뒤 종료를 3회 반복한다. 렌더러는 입력 명령을 거부하고 독립 호스트는 클릭을 처리해야 한다. `ANDROID_SERIAL=emulator-5554 node test/clay/android.mjs`는 전용 ARM64 1080×2400, 420 dpi 에뮬레이터에서 고유 ID로 APK를 설치한다. 카운터 색상, `Train` 입력, 마지막 행, 프로세스 재시작 후 저장값을 스크린샷으로 확인하고 테스트 앱만 제거한다. 네트워크는 `ANDROID_SERIAL=emulator-5554 node test/macos/network.mjs --android --clay --https`로 별도 검사한다.
 
 ## iOS Simulator 실험 인계
 
@@ -86,9 +90,62 @@ node test/clay/fabric-ios.mjs /path/to/app --ui
 
 SDK 자동 준비는 Android APK나 NDK를 거치지 않는다. `.build/clay-ios-src`의 고정 모바일 소스에 Android windowless·종료 순서·iOS 패치를 차례로 적용한다. 기존 빌드 출력은 `UNIKIT_IOS_CLAY_OUT`으로 지정한다. Mach-O 아키텍처와 Simulator 플랫폼, 심볼과 C++ 링크를 검증하고 `.build/clay-mobile-sdk/ios-sim-{arm64,x64}`에 설치한다. 앱에는 `Frameworks/libLynxClayWindowless.dylib`와 `clay/icudtl.dat`를 넣고 라이브러리와 앱 순서로 임시 서명한다.
 
-`--lifecycle`은 네이티브 표면의 생성·커밋·픽셀·클릭·종료를 검사한다. `fabric-ios-tree.sh`는 UIKit 테스트 뷰로 텍스트와 좌표, 네이티브 입력 영역을 검사한다. 둘 다 RN 앱 실행 검사는 아니다. `fabric-ios.mjs`는 Hermes·AsyncStorage가 설치된 표준 RN 프로젝트 사본에서 서명, 설치, Clay 프레임 로그와 준비 화면의 픽셀을 검사한다. `--ui`는 CocoaPods의 `xcodeproj` Ruby gem으로 임시 XCTest 타깃을 만들어 탭·애니메이션·스크롤·입력 필드와 겹친 사각형·저장 복원을 검사한다. iOS 26 Intel 시뮬레이터의 실행 결과와 ARM64 빌드 검증은 [검증 범위](../STATUS.md)에 구분해 기록했다.
+`--lifecycle`은 네이티브 표면의 생성·커밋·픽셀 변경·종료와 렌더러의 입력 명령 거부를 검사한다. `fabric-ios-tree.sh`는 UIKit 테스트 뷰로 텍스트와 좌표, 네이티브 입력 영역을 검사한다. 둘 다 RN 앱 실행 검사는 아니다. `fabric-ios.mjs`는 Hermes·AsyncStorage가 설치된 표준 RN 프로젝트 사본에서 서명, 설치, Clay 프레임 로그와 준비 화면의 픽셀을 검사한다. `--ui`는 CocoaPods의 `xcodeproj` Ruby gem으로 임시 XCTest 타깃을 만들어 탭·애니메이션·스크롤·입력 필드와 겹친 사각형·저장 복원을 검사한다. iOS 26 Intel 시뮬레이터의 실행 결과와 ARM64 빌드 검증은 [검증 범위](../STATUS.md)에 구분해 기록했다.
 
 ## 데스크톱 렌더링 경로
+
+### Linux x64 기본 경로
+
+1. `src/portable-bundle.mjs`가 원래 앱 진입점을 Hermes용 Metro 번들로 만든다. `runtime/portable/clay.cpp`가 Hermes에서 번들을 실행하고 Rustra의 JSI 바인딩과 RN TurboModule을 설치한다.
+2. `runtime/rust/fabric/`의 Rust 창이 OS 이벤트를 논리 좌표로 변환해 호스트에 보낸다. 호스트가 대상과 스크롤 오프셋을 계산하고 RN 이벤트를 전달한다. RN은 React 상태 변경과 네이티브 애니메이션을 처리한다. Rust 코어는 네트워크와 문자소 경계 계산을 맡는다.
+3. `runtime/portable/host.cpp`가 Fabric 커밋을 적용한다. Yoga가 Pango 텍스트 측정값을 사용해 배치하고 `clay-tree.cpp`가 장면을 절대 좌표의 뷰·텍스트로 변환한다. Rust 창은 대기 중인 최신 장면만 유지한다. `fabric.lynxml`은 데스크톱에서 입력이나 레이아웃을 회신하지 않는다. Clay의 소프트웨어 픽셀을 `softbuffer`로 표시한다.
+
+모바일 프로젝트에서 `unikit doctor`로 버전과 `nativePackages`를 확인한 뒤 `unikit dev`를 실행한다. 기존 `AppRegistry` 진입점을 사용하며 APK나 IPA를 실행하지 않는다. Linux는 Metro의 `ios` 분기를 사용하므로 `.ios.*` 파일과 그 파일의 네이티브 의존성도 확인해야 한다. `partial`은 일부 API에 대한 어댑터가 있다는 뜻이다. `version-mismatch`는 네이티브 코어와 다른 버전이고, `no-adapter`는 구현이 연결되지 않은 패키지다. 선언된 의존성 목록만으로 앱 전체의 실행 가능성을 판정할 수 없다.
+
+- RN 0.89.1, Reanimated 4.8.1, Worklets 0.14.1을 사용한다. 앱이 기존에 사용하는 `react-native-worklets/plugin` Babel 변환을 유지한다. 호스트가 Worklets의 UI 런타임과 Reanimated의 Fabric 업데이트를 연결한다. UI 런타임은 앱 JS와 같은 호스트 스레드에서 실행한다. Metro가 고정 버전과 다른 Reanimated, Worklets, Gesture Handler, Screens 또는 SVG를 가져오면 번들을 만들지 않는다.
+- `react-native-gesture-handler@3.5.1`의 단일 마우스 포인터로 탭·팬·롱프레스와 수동 활성화를 지원한다. 먼저 활성화한 팬은 기본 스크롤을 취소하고, 스크롤이 먼저 시작하면 대기 중인 제스처를 취소한다. `@react-navigation/native@7.5.3`, `native-stack@7.21.2`, `react-native-screens@4.31.0`에서는 `headerShown: false`, `animation: 'none'`으로 `navigate`와 `goBack`을 검사했다. 시스템 헤더, 전환 효과, 멀티터치 호환을 뜻하지 않는다.
+- Rust는 번들 `assets` 아래의 PNG·JPEG를 검사해 인라인 데이터로 전달한다. `react-native-svg@15.16.2`의 그룹·사각형·원·타원·선·경로는 Fabric 속성에서 SVG를 생성한다. 외부 참조, 그라데이션, 원격 이미지 및 복잡한 변환과 잘림 조합은 지원 범위 밖이다. Metro의 TTF·OTF와 `assets/fonts`는 두 프로세스의 Fontconfig에 등록한다. 텍스트는 파일명에서 확장자를 뺀 별칭이나 글꼴 패밀리로 선택한다.
+- `npm run test:clay:compat`는 Xvfb·XTest, Bun과 Liberation Mono가 필요하다. 실제 앱에서 제스처, 애니메이션 취소와 완료, 스크롤 경쟁, 화면 복귀 후 상태, SVG 잘림과 글꼴 픽셀을 검사한다.
+- 네이티브 클립보드는 텍스트만 지원한다. `TextInput`에서 Shift 선택, Ctrl+A/C/X/V와 IME 조합 표시를 지원한다. 접근성과 마우스 드래그 선택은 아직 이전하지 않았다.
+- `npm run test:clay:hermes`는 Xvfb와 XTest가 필요하다. `XVFB`로 실행 파일을 지정한다. `-- --ime`을 붙이면 격리된 D-Bus 세션에서 Fcitx5와 한글 입력기로 조합·확정을 검사한다. `--standalone` 패키지는 `run --standalone`으로만 연다.
+
+#### Rustra로 기존 RN 모듈 연결하기: 클립보드
+
+Linux의 텍스트 클립보드는 내장 어댑터 예시다. 앱은 기존 `Clipboard` 또는 `@react-native-clipboard/clipboard` API를 그대로 사용한다. 앱에서 Rustra를 직접 호출하거나 새 진입점을 만들 필요는 없다.
+
+1. `runtime/portable/core/src/clipboard.rs`에서 요청과 결과 타입을 정의하고 `#[command]`로 `clipboard_read`와 `clipboard_write`를 선언한다. `register_commands`가 두 명령을 같은 `PackageBuilder`에 등록한다.
+2. `runtime/portable/core/src/lib.rs`는 Linux에서만 해당 명령을 포함한다. `npm run clay:hermes`가 이 패키지의 스키마로 JSI 코덱을 생성한다.
+3. `runtime/portable/init.js`는 앱이 호출하는 `getString()`과 `setString(text)`을 Rustra의 `clipboardRead`와 `clipboardWrite`에 연결한다. 키보드 단축키는 앱 JS를 거치지 않고 같은 Rust 구현을 호출한다. 변경 구독은 지원하지 않으며 호출하면 오류를 반환한다.
+4. `test/clay/hermes-app.js`와 `test/clay/hermes.py`에서 실제 RN 패키지, Rustra 명령, X11 입력이 같은 클립보드 값을 사용하는지 확인한다.
+
+클립보드는 내장 등록이다. 외부 패키지는 [Rustra 플러그인 개발 가이드](rustra-plugins.md)에 따라 `--rustra-plugin 패키지명`으로 선택한다. 설치만으로는 빌드하지 않는다. `npm run test:clay:plugins`는 실제 RN 패키지와 예제 플러그인을 별도 호스트로 빌드해 Hermes에서 호출한다.
+
+### macOS·Windows의 RN 마운트 브리지 (개발 중)
+
+기존 앱과 설치된 `node_modules`를 그대로 두고, 빌드에 사용할 마운트 소스 사본만 `.build/mount-*/`에 만든다. 앱 루트의 `node_modules`에서 아래 조합을 확인한다. Windows 배포본은 RN `^0.85.0`을 허용하지만 실험은 `0.85.3`에 고정했다. RN `0.89.1` 앱을 자동으로 변환하지 않는다.
+
+| 플랫폼 | 실험 조합 | 관찰 지점 |
+| --- | --- | --- |
+| macOS | `react-native-macos@0.83.2` + RN `0.83.10` | `RCTMountingManager.mm`의 마운트 완료 콜백 |
+| Windows | `react-native-windows@0.85.4` + RN `0.85.3` | `FabricUIManagerModule.cpp`의 마운트 완료 콜백 |
+
+```sh
+npm run clay:desktop-mount -- macos /path/to/mac-app
+npm run clay:desktop-mount -- windows /path/to/windows-app
+cargo build --locked --manifest-path runtime/rust/Cargo.toml -p unikit-fabric-desktop
+```
+
+이 명령은 앱을 빌드하거나 실행하지 않는다. 네이티브 빌드에 연결할 때는 출력된 `files`의 각 `original` 대신 해당 `replacement`만 컴파일하고 원본 디렉터리를 헤더 검색 경로에 넣는다. Windows는 `FabricUIManagerModule.cpp`와 `ReactNativeIsland.cpp` 두 파일을 모두 교체 대상으로 지정한다. macOS는 `React-RCTFabric` 소스 타깃, Windows는 `Shared/Shared.vcxitems`를 사용하는 RNW 소스 타깃이 필요하다. 미리 빌드한 프레임워크·NuGet 바이너리에는 적용되지 않는다. 해당 아키텍처의 `libunikit_fabric_desktop.a` 또는 `unikit_fabric_desktop.lib`를 링크해야 한다. [네이티브 빌드 훅](desktop-fabric.md)은 이 교체와 링크를 위한 CocoaPods·MSBuild 설정, UI 타이머와 오프스크린 픽셀 콜백을 생성한다. Xcode와 MSBuild에서 실제 앱을 링크하는 검사는 남아 있다.
+
+`runtime/fabric/desktop/UniKitMount.h`는 RN의 기존 트랜잭션을 다시 소비하지 않고 변경된 뷰 정보만 Rust로 보낸다. `unikit_desktop_snapshot`은 마운트 관리자와 surface ID로 지정한 장면을 콜백에 UTF-8 `commit`으로 전달한다. 바이트는 콜백 안에서만 유효하다. `View`의 위치·크기·배경색·투명도와 `Paragraph`의 일반 텍스트·첫 서식만 처리한다. 나머지 네이티브 컴포넌트와 하위 트리는 그리지 않는다. 실제 스크롤 위치와 애니메이션 중간값 반영, 네이티브 위젯 합성, 창에 픽셀 표시와 중복 그리기 방지는 아직 구현하지 않았다.
+
+Linux x64에서 SDK와 `npm run clay:hermes` 빌드를 준비한 뒤 `npm run test:clay:desktop-mount`로 공통 부분을 검사한다. RN C++ 테스트 트랜잭션의 뷰 추가·갱신·삭제를 Rust로 전달하고 Xvfb에서 Clay의 실제 픽셀을 읽는다. 이 검사는 macOS·Windows 앱의 Hermes 실행이나 입력을 검증하지 않는다.
+
+`python3 test/clay/windows-color.py /path/to/windows-app`은 Linux에서 RN의 `Color.cpp`와 RNW의 `HostPlatformColor.h`를 함께 컴파일해 색상 채널 변환을 검사한다. WinRT 색상 타입과 시스템 색상 조회는 테스트 대역이다. Windows 오류 종료로 `stopSurface()`를 건너뛸 때는 `ReactNativeIsland::UninitRootView()`가 해당 장면만 분리한다. `FabricUIManager` 소멸자는 그 관리자에 남은 모든 장면을 정리한다. `python3 -B test/clay/windows-island.py /path/to/windows-app`은 Linux에서 생성된 `UninitRootView()`와 실제 Rust 라이브러리를 연결해 오류 분리, 다른 화면 유지, 재부착, 정상 종료를 검사한다. WinRT 컨텍스트와 관리자는 테스트 대역이다.
+
+### 독립 호스트
+
+macOS·Windows의 소스 체크아웃 Clay 경로와 Linux x64 `--standalone`은 앱 JS를 Node.js의 V8에서 실행한다. `bridge.lynxml`과 Clay가 레이아웃과 입력도 일부 처리한다.
 
 1. `src/rust.mjs`에서 기존 iOS용 Metro 번들을 Node에서 실행한다. React Native의 ReactFabric JS 렌더러가 `src/rust-fabric.mjs`에 트리를 커밋한다. React 핸들은 이 프로세스 안에 남는다.
 2. `src/clay-tree.mjs`가 RN 속성을 허용된 Lynx 노드와 스타일로 바꾼다. 앱 데이터는 JSON으로만 전달한다. 앱의 문자열을 스크립트로 삽입하지 않는다.
@@ -98,7 +155,7 @@ SDK 자동 준비는 Android APK나 NDK를 거치지 않는다. `.build/clay-ios
 
 `cargo tree --locked --manifest-path runtime/rust/Cargo.toml -p unikit-clay -p unikit-network`에서 두 바이너리 모두 `unikit-renderer`, Taffy, tiny-skia, cosmic-text에 의존하지 않는 것을 확인할 수 있다. 공통 `unikit-assets`가 번들 경로와 원격 이미지 토큰을 검증한다. 원격 이미지는 기존 RN 네트워크 정책을 거쳐 받고 PNG·JPEG 데이터만 Clay에 전달한다. 한 커밋의 이미지 예산은 압축 데이터 32 MiB와 디코딩 후 16,777,216픽셀이다. 이미지가 준비되면 전체 화면을 다시 커밋하지 않고 해당 태그의 로드 결과만 RN에 보낸다.
 
-## 검증과 한계
+## 독립 호스트 검증과 한계
 
 `npm run test:clay`에는 Bun과 그래픽 세션이 필요하다. Linux에서는 `xvfb-run -a npm run test:clay`로 실행할 수 있다. `test/clay/desktop.mjs`는 실제 RN 번들, Clay 출력 픽셀, `Pressable` 상태 변경, `ScrollView.scrollTo`, 로컬·원격 PNG 로드, 크기 변경, 제어형 `TextInput`의 한글·이모지 입력과 삭제, 전체 선택·복사·잘라내기·붙여넣기와 제출을 검사한다. 앱 바깥으로 이동한 패키지에서는 RN 뷰 측정과 이미지 70개 로드, POSIX에서는 `start`와 CLI `run`의 SIGTERM·SIGINT 종료 코드(143·130)와 저장값 복원도 확인한다. `test/clay/scroll.mjs`는 휠, 끝으로 이동, 자식 재정렬, 애니메이션 중간 위치, 빈 트리·재마운트, 세로 스크롤 안의 가로 휠 이동과 부모 `scrollTo`를 검사한다. `test/clay/editor.mjs`는 비밀번호 복사·잘라내기 차단, 초점 이동 뒤 늦게 도착한 붙여넣기 무시, 여러 줄 입력의 줄바꿈, 제출 뒤 포커스 유지도 검사한다. 포인터와 키는 호스트에 주입하고 클립보드는 테스트 대역을 쓴다.
 

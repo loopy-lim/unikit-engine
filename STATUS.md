@@ -12,11 +12,29 @@ iOS는 Xcode 26에서 RN 0.89.1 템플릿을 사용했다. CocoaPods가 AsyncSto
 
 별도의 iOS 템플릿에 UzRatesApp 소스와 의존성을 넣고 네이티브 등록명을 맞췄다. `--engine`·`--entry`·`--id` 없이 `package`와 `run`으로 실행해 설정에서 다크 모드를 선택하고 Converter 탭으로 전환한 뒤 재실행해 테마가 유지됨을 확인했다. `Retry`의 마지막 글자가 잘리던 문제를 수정하고 화면에서 확인했다. 원격 환율은 불러오지 못했다. 두 iOS 테스트 프로젝트 모두 설치된 의존성을 포함한 파일 해시가 빌드 전후 일치했다.
 
+## Linux x64 기본 경로: RN + Hermes + Fabric + Yoga → Clay
+
+`npm run test:clay:hermes`로 RN 0.89.1의 AppRegistry 자동 선택, Hermes와 Fabric 초기화, Rustra `runtimeInfo`, Yoga의 창 크기별 배치, Rust 네트워크의 루프백 XHR·`fetch` 응답을 확인했다. Xvfb에서 이동한 패키지의 `start`와 CLI `run`을 실행해 클릭, RN 네이티브 투명도 애니메이션, 번들 PNG와 `Image.getSize`, 휠과 영역 잘림, 즉시 `scrollTo`, 애니메이션 `scrollToEnd`, 재실행 후 저장값 복원을 검사했다.
+
+- Reanimated 4.8.1과 Worklets 0.14.1: `withTiming`으로 이동하는 뷰의 중간·마지막 픽셀, UI Worklet에서 `scheduleOnRN`으로 보낸 완료 콜백, 스크롤 핸들러, 애니메이션 도중 창 종료를 확인했다. 별도 UI 스레드에서의 독립 실행과 레이아웃 애니메이션은 검증하지 않았다.
+- `npm run test:clay:compat`: Gesture Handler 3.5.1에서 탭·롱프레스·팬, `withTiming` 중단과 `withSpring` 완료, 수동 활성화와 스크롤 경쟁을 확인했다. React Navigation의 native-stack 7.21.2와 Screens 4.31.0에서 헤더·전환 효과를 끄고 화면 이동과 복귀 후 상태 유지를 확인했다. SVG 15.16.2의 원·경로·사각형·뷰박스·잘림과 번들 TTF 별칭을 픽셀로 검사했다.
+- [외부 Rustra 플러그인](docs/rustra-plugins.md): `--rustra-plugin`으로 선택한 패키지로 별도 Linux 호스트를 빌드했다. `react-native-get-random-values@1.11.0` 호출, Rust 난수 응답과 Hermes 앱의 Fabric 커밋을 확인했다. 플러그인 옵션이 다른 `run`은 거부한다.
+- 이미지: 위쪽이 빨강, 아래쪽이 파랑인 PNG의 위쪽 절반을 가렸을 때 파랑만 남고 부모 영역 밖은 배경색을 유지하는지 확인했다. `@2x` JPEG는 `resizeMode="center"`에서 배율을 반영한 중앙 픽셀과 바깥 배경색을 검사했다.
+- 입력: 앱이 지정한 UTF-16 커서 위치에 문자가 들어가고 `onKeyPress`가 `onChangeText`보다 먼저 한 번 호출되는지 확인했다. Backspace와 Enter도 검사했다. X11에서 RN `Clipboard`와 `@react-native-clipboard/clipboard@1.17.2`의 텍스트 읽기·쓰기, Rustra를 통한 한글·이모지 왕복, Shift 선택과 복사·잘라내기·붙여넣기를 확인했다. 복합 이모지 삭제와 비밀번호 마스킹은 호스트 메시지로 검사했다. `npm run test:clay:hermes -- --ime`로 격리된 Fcitx5에서 두벌식 조합 표시, 확정 전 변경 이벤트 억제와 `한글` 확정을 확인했다.
+
+UzRatesApp 테스트 프로젝트의 기존 진입점으로 Converter·Settings 탭을 열고 다크 모드를 선택한 뒤 재실행해 복원을 확인했다. 원격 환율은 로드하지 못했다. 같은 환경의 `curl`에서도 CBU API 연결 시간이 초과됐다. 외부 HTTPS 동작은 미확인이다. 원격 이미지, 외부 SVG 리소스, 접근성, 클립보드 변경 구독은 지원하지 않는다. macOS·Windows의 소스 체크아웃 Clay 경로는 아래 독립 호스트다. 이전 Linux 독립 호스트는 `--standalone`으로 선택한다.
+
+## macOS·Windows: 플랫폼 RN 마운트 브리지 실험
+
+[마운트 소스 준비 명령](docs/clay.md#macoswindows의-rn-마운트-브리지-개발-중)으로 `react-native-macos@0.83.2`와 `react-native-windows@0.85.4`의 소스 사본에 관찰 코드를 넣었다. 원본과 설치된 의존성은 바꾸지 않는다. [CocoaPods·MSBuild 훅](docs/desktop-fabric.md)으로 소스 교체와 라이브러리 링크를 준비할 수 있다. 오프스크린 프레임 콜백을 포함한 Rust 정적 라이브러리는 macOS x64와 Windows x64로 교차 빌드했다. macOS ARM64는 이전 마운트 전용 버전만 확인했다.
+
+Linux에서 두 조합의 ReactCommon C++ 헤더로 공통 어댑터를 컴파일했다. 픽셀 검사는 별도로 Linux의 RN 0.89.1 테스트 트랜잭션과 Clay SDK를 사용해 뷰 추가·색상 변경·삭제를 확인했다. 프로세스 내 렌더러의 픽셀 콜백, 분리·재부착과 다른 스레드에서의 해제도 Linux에서 검사했다. 현재 한 번에 한 surface만 오프스크린으로 렌더링한다. Intel macOS VM에서 실제 RN macOS 마운트 소스의 Xcode 컴파일과 Rust 부분 링크, AppKit 타이머의 첫 픽셀과 재부착을 확인했다. 화면이 없는 세션에서 후속 색상 갱신은 실패했다. **두 플랫폼의 네이티브 앱 빌드, Hermes 실행, 창 합성 및 입력은 미검증**이다. 일반 `unikit dev`는 아직 아래 독립 호스트를 사용한다.
+
 ## Clay 독립 실행 경로
 
 소스 체크아웃의 `bin/unikit`은 기존 RN 0.89.1 앱과 설치된 의존성을 사용한다. `doctor`가 보고하는 패키지 탐색과 플랫폼 구현은 구분한다. `npm run audit:clay -- --strict`에서 데스크톱 TurboModule 56개 중 29개가 등록됐고 4개는 시그니처가 불완전하다. 이 수치는 모바일 RN 통합 경로에 적용하지 않는다. `PushNotificationIOS`와 `Vibration`은 로드하지 못한다. 전체 호환 상태가 아니다.
 
-소스 체크아웃에서 macOS ARM64·x64, Linux x64, Windows x64는 [Clay](docs/clay.md)가 기본이다. `npm run clay:build`는 Lynx 4.3.0에 종료 순서 패치를 적용해 SDK를 빌드한다. macOS ARM64에서 빈 창·커밋 대기·편집 중 종료 검사를 각각 5회 반복해 `destroyed thread host` 경고가 사라진 것을 확인했다. macOS ARM64와 Linux x64 컨테이너(Xvfb, 에뮬레이션)에서 RN 앱의 클릭, 상태 변경, 스크롤, PNG 픽셀, 크기 변경, 입력 메시지와 패키지 이동 후 실행을 검증했다. macOS에서는 원본 RouteWishlist 앱에 `Nike`를 입력해 상품이 3개에서 1개로 줄고 장바구니 수량이 1로 바뀌는 것을 확인했다.
+아래 데스크톱 결과는 macOS ARM64·x64, Windows x64와 Linux x64 `--standalone`의 [Clay 독립 호스트](docs/clay.md)에 한정한다. `npm run clay:build`는 Lynx 4.3.0에 종료 순서 패치를 적용해 SDK를 빌드한다. macOS ARM64에서 빈 창·커밋 대기·편집 중 종료 검사를 각각 5회 반복해 `destroyed thread host` 경고가 사라진 것을 확인했다. macOS ARM64와 Linux x64 컨테이너(Xvfb, 에뮬레이션)에서 RN 앱의 클릭, 상태 변경, 스크롤, PNG 픽셀, 크기 변경, 입력 메시지와 패키지 이동 후 실행을 검증했다. macOS에서는 원본 RouteWishlist 앱에 `Nike`를 입력해 상품이 3개에서 1개로 줄고 장바구니 수량이 1로 바뀌는 것을 확인했다.
 
 Linux x64에서도 [빈 작업 디렉터리에서 패치 SDK를 네이티브 빌드](docs/linux-handoff.md)했다. Xvfb에서 종료 검사를 5회 반복했다. Fcitx5 두벌식 조합과 Fontconfig의 한글 표시, 이모지·결합 문자 삭제를 확인했다. RiderApp `5c45395`의 `dev`와 이동한 패키지에서 목적지 편집과 Activity 탭 전환을 확인했다. 호스트와 SDK가 없는 경로에서 `unikit build --platform linux`로 자동 빌드하고, 관리 중인 SDK의 Fontconfig 파일을 손상시킨 뒤 자동 복구도 확인했다. RiderApp의 네이티브 애니메이션 완료 콜백, 별도 앱의 이동·투명도 중간 픽셀과 SVG 원·사각형·경로·선형 그라데이션을 확인했다. 별도 RN 픽스처에서는 이미지 70개, 재실행 후 저장값 복원과 SIGTERM·SIGINT 종료 코드 143·130을 확인했다.
 

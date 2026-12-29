@@ -1,8 +1,8 @@
 <p align="center">
-  <a href="https://unikit.ll3.kr/engine"><img src=".github/engine.svg" alt="UniKit Engine — React Native 데스크톱 런타임" width="100%" /></a>
+  <a href="https://unikit.ll3.kr/engine"><img src=".github/engine.svg" alt="UniKit Engine — 데스크톱과 모바일을 위한 React Native 엔진" width="100%" /></a>
 </p>
 
-기존 React Native 앱을 macOS와 Linux에서 웹뷰 없이 실행합니다.
+UniKit Engine은 기존 React Native 앱을 macOS와 Linux에서 웹뷰 없이 실행합니다. Android와 iOS Simulator에서는 앱의 React Native 런타임을 유지하고, Fabric이 배치한 뷰와 텍스트만 Clay로 그립니다.
 
 [제품 페이지](https://unikit.ll3.kr/engine) · [개발 문서](docs/README.md) · [지원 범위](STATUS.md) · [Starter 연결](https://unikit.ll3.kr/docs?topic=engine)
 
@@ -45,6 +45,10 @@ unikit dev
 unikit build --platform linux
 unikit run --platform linux
 ```
+
+Linux x64의 기본 Clay 경로는 **RN + Hermes + Fabric + Yoga**입니다. Rust 창이 입력을 RN 호스트에 전달하고, Clay는 이미 배치한 뷰와 텍스트를 그립니다. `unikit doctor`에서 `runtime: hermes-fabric`과 `bridge: rustra`를 확인할 수 있습니다. 기존 앱의 진입점과 Babel 설정을 사용합니다. [Reanimated·Worklets 호환 버전과 네이티브 모듈별 제한](docs/clay.md#linux-x64-기본-경로)을 먼저 확인하세요. 기존 Linux 독립 호스트는 각 명령에 `--standalone`을 붙여 선택합니다. macOS와 Windows의 소스 체크아웃 Clay 경로는 아직 Node/V8 독립 호스트입니다. [플랫폼 RN 빌드 훅과 오프스크린 프레임](docs/desktop-fabric.md)은 별도 실험 경로입니다.
+
+Linux x64에서는 기존 RN 패키지의 JS API를 유지하면서 [외부 Rustra 플러그인](docs/rustra-plugins.md)으로 네이티브 기능을 추가할 수 있습니다. `unikit doctor`로 확인한 뒤 신뢰하는 패키지만 `--rustra-plugin 패키지명`으로 선택하세요. 선택한 Rust 코드와 빌드 스크립트는 사용자 권한으로 실행됩니다.
 
 데스크톱은 빌드할 OS에서 실행하세요. `unikit doctor`의 `nativePackages`는 앱이 선언한 네이티브 패키지와 연결 가능한 어댑터를 보여 줍니다. `adapter: null`은 플랫폼 구현이 연결되지 않았다는 뜻입니다.
 
