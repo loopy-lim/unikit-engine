@@ -8,7 +8,9 @@ import {metroConfig} from '../../src/runtime.mjs';
 import {bundleMacApp, compileHermes} from '../../src/macos.mjs';
 
 if (process.platform !== 'darwin') throw new Error('Requires macOS');
-const rustra = process.argv[2] === '--benchmark-default';
+const pacing = process.argv[2] === '--benchmark-pacing';
+if (pacing && !process.argv[3]) throw new Error('Expected a baseline folder with rustra-app-test and init.hbc');
+const rustra = pacing || process.argv[2] === '--benchmark-default';
 const hermesBenchmark = rustra || process.argv[2] === '--benchmark-hermes';
 const bunBenchmark = hermesBenchmark || process.argv[2] === '--benchmark-bun';
 const benchmark = bunBenchmark || process.argv[2] === '--benchmark';
@@ -31,15 +33,17 @@ try {
   const options = {cwd: root, stdio: 'inherit', timeout: 20000};
   if (bunBenchmark) {
     const compareDefault = rustra && process.argv[3];
-    const previous = compareDefault && compileHermes(root, out);
-    let bytecode;
+    let bytecode, previous;
     if (hermesBenchmark) {
       const dir = mkdtempSync(join(root, 'hermes-'));
       bytecode = compileHermes(dir, await bundleMacApp(p, dir, 'hermes'));
+      if (pacing) previous = [resolve(compareDefault, 'init.hbc'), bytecode[1]];
+      else if (compareDefault) previous = compileHermes(root, out);
     }
     const modes = compareDefault ? ['rustra-baseline', 'rustra'] :
       hermesBenchmark ? ['partial', rustra ? 'rustra' : 'hermes'] : process.argv[3] ? ['baseline', 'full', 'partial'] : ['full', 'partial'];
-    for (let i = 0; i < (compareDefault ? 10 : 5); ++i) {
+    const rounds = pacing ? 16 : compareDefault ? 10 : 5;
+    for (let i = 0; i < rounds; ++i) {
       for (const mode of compareDefault && i % 2 === 0 ? [...modes].reverse() : modes) {
         console.log(`round=${i + 1} variant=${mode}`);
         if (mode === 'hermes' || mode === 'rustra' || mode === 'rustra-baseline') {
