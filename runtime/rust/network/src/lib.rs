@@ -97,3 +97,26 @@ pub fn drain(session: &mut ClientSession, mut receive: impl FnMut(Value)) {
         );
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[unsafe(no_mangle)]
+    extern "C" fn fb_http_ready() -> i32 {
+        0
+    }
+
+    #[test]
+    fn rejects_malformed_multipart_before_sending() {
+        let mut session = ClientSession::open().unwrap();
+        let request = json!({
+            "id": 7, "op": "request", "method": "POST", "headers": {},
+            "url": "https://example.invalid/", "parts": ["not base64!"]
+        });
+        assert_eq!(
+            handle(&mut session, &request, None),
+            Some(json!({"id": 7, "kind": "error"}))
+        );
+    }
+}
