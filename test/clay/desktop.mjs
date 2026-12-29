@@ -141,8 +141,9 @@ try {
   } else if (process.arch !== 'arm64') {
     reject(['doctor', '--engine', 'clay', '--platform', 'ios', '--standalone'], /requires an Apple Silicon Mac/);
   }
+  reject(['doctor', '--engine', 'clay', '--platform', 'android'], /--app is only available with --standalone/);
   if (!existsSync('.build/clay-mobile-sdk/android-arm64')) {
-    reject(['doctor', '--engine', 'clay', '--platform', 'android'], /Missing Android Clay SDK/);
+    reject(['doctor', '--engine', 'clay', '--platform', 'android', '--standalone'], /Missing Android Clay SDK/);
   }
   const requests = [];
   const server = createServer((req, res) => {
