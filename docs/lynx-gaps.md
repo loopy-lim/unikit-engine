@@ -6,6 +6,8 @@
 
 ## 직접 확인한 동작과 차이
 
+아래는 기존 Linux 엔진 기준이다. SDK를 직접 호출한 결과는 [Clay 실행 경로](clay.md)에 따로 기록했다.
+
 - `clay/ui/gesture/mouse_region_manager.cc`의 `UpdatePointerChain`·`RefreshPointerEventTargets`와 `mouse_cursor_manager.cc`의 `HandleHitTestResult`는 이동뿐 아니라 화면 변화 뒤에도 대상을 갱신한다. UniKit은 winit과 장면의 역변환 히트 테스트로 대상을 고르고 RN `PointerEventsProcessor`가 경로를 비교한다. `test/pointer.py`가 창 이탈·재진입과 포인터가 정지한 채 스크롤하는 경우를 검사한다. X11 외부 파일 드롭은 `test/drop.py`로 검사한다. 파일·네트워크 커서와 앱에서 나가는 드래그는 별도 과제다.
 - `clay/ui/component/list/list_layout_manager_grid.h`의 역할을 UniKit 전용 목록으로 다시 구현하지 않는다. `test/list-layouts.py`에서 FlatList와 FlashList의 3열 목록을 6,000번 항목까지 이동한 뒤 30칸의 색상과 각 열의 클릭 대상을 확인한다. SectionList는 헤더가 48→24픽셀로 밀린 뒤 다음 섹션으로 교체되는지 확인한다. 서로 다른 높이의 열 배치는 FlashList의 `masonry`로 확인한다. 순차 배치, 최단 열 배치, 두 열을 병합한 항목을 나눠 검사한다.
 - `clay/ui/resource/image_cache.h`는 메모리 예산과 퇴출 정책을 갖는다. UniKit은 표면별로 32MiB·128개까지 래스터를 캐시한다. `test/remote-images.py`에서 별도 D-Bus로 GIO 메모리 경고를 보내 캐시 회수와 재요청을 확인한다. 화면이 참조하는 래스터와 디코드 중인 버퍼까지 포함한 전체 예산은 없다.

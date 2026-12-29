@@ -1,5 +1,7 @@
 # Linux 네이티브 런타임
 
+이 문서는 Linux `--engine legacy`의 빌드와 동작을 설명한다. Linux x64의 소스 체크아웃 기본값은 [Clay](../docs/clay.md)다. [RN + Rust 실행 경로](../docs/rust.md)는 `runtime/rust/`의 별도 Cargo 워크스페이스와 RN JS 렌더러를 사용한다. Linux·macOS·Windows 창과 iOS·Android 앱 호스트에서 같은 장면·레이아웃·입력·합성 코드를 사용한다. 아래 C++ Fabric·Yoga·Bun 빌드는 이 경로에 필요하지 않다.
+
 저장소 루트에서 `bun run bootstrap`을 실행한 뒤 `bun run runtime:build`로 호스트를 만든다. 런타임은 이 디렉터리의 Cargo 프로젝트와 CMake 프로젝트로 구성되며, `unikit-bridge`와 매크로는 crates.io 0.13.0을 `Cargo.lock`으로 고정한다. 다른 저장소의 소스 디렉터리나 미리 만들어 둔 `libfabric_bridge.a`, `rn-host`는 빌드 입력이 아니다.
 
 ## 빌드 조건
@@ -135,7 +137,7 @@ SQLite 작업과 콜백은 RN JS 스레드에서 동기 실행한다. 입력을 
 
 `python3 -B test/navigation.py`는 별도 Xvfb에서 개발 모드와 AOT로 중첩 스크롤, 마지막 부분 페이지의 픽셀 경계, 가로 스냅 정렬 세 가지, 지연 마운트, 가로·세로 이동 명령, 표시기 노출과 복원, `scrollLeft`와 포커스 시점의 `scrollTop`, 버튼 포커스 테두리·활성화, 부모가 숨겨졌을 때의 `blur`와 역방향 순회를 확인한다.
 
-설계 참고: Lynx Clay의 [NestedScrollManager](https://github.com/lynx-family/lynx/blob/efcad1ae9d18fc2f773763b7090826d943290bbb/clay/ui/component/nested_scroll/nested_scroll_manager.cc#L143)와 [FocusManager](https://github.com/lynx-family/lynx/blob/efcad1ae9d18fc2f773763b7090826d943290bbb/clay/ui/event/focus_manager.cc#L115). 관성 관련 참고 경로는 [VelocityTracker](https://github.com/lynx-family/lynx/blob/efcad1ae9d18fc2f773763b7090826d943290bbb/clay/ui/gesture/velocity_tracker.cc)와 [FlingAnimator](https://github.com/lynx-family/lynx/blob/efcad1ae9d18fc2f773763b7090826d943290bbb/clay/gfx/animation/fling_animator.cc)다. UniKit은 속도 추정과 감속을 자체 구현했으며 Lynx 코드나 런타임은 빌드에 포함하지 않는다.
+설계 참고: Lynx Clay의 [NestedScrollManager](https://github.com/lynx-family/lynx/blob/efcad1ae9d18fc2f773763b7090826d943290bbb/clay/ui/component/nested_scroll/nested_scroll_manager.cc#L143)와 [FocusManager](https://github.com/lynx-family/lynx/blob/efcad1ae9d18fc2f773763b7090826d943290bbb/clay/ui/event/focus_manager.cc#L115). 관성 관련 참고 경로는 [VelocityTracker](https://github.com/lynx-family/lynx/blob/efcad1ae9d18fc2f773763b7090826d943290bbb/clay/ui/gesture/velocity_tracker.cc)와 [FlingAnimator](https://github.com/lynx-family/lynx/blob/efcad1ae9d18fc2f773763b7090826d943290bbb/clay/gfx/animation/fling_animator.cc)다. 기존 Linux 엔진은 속도 추정과 감속을 자체 구현했으며 Lynx 런타임을 포함하지 않는다. 별도 [Clay 호스트](../docs/clay.md)는 `runtime/rust/clay/`에서 공식 Lynx SDK를 로드하고 입력과 렌더링을 위임한다.
 
 휠과 키보드 이동은 상위 뷰를 포함한 축의 반전 여부를 확인한다. 남은 휠 이동량은 화면 방향으로 돌려 놓은 뒤 부모로 넘긴다. `test/list-layouts.py`에서는 `inverted` SectionList의 위쪽 휠 입력과 고정 헤더 교체, 항목 위치로 이동한 뒤 반대 방향으로 돌아오는 과정을 확인한다. 임의 각도의 회전을 다른 휠 축으로 바꾸지는 않는다.
 
