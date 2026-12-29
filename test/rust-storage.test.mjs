@@ -63,18 +63,21 @@ test('storage protects existing and new databases and refuses indirect links', {
 test('storage rolls back invalid batches, merges JSON, removes entries and refuses symlinks', t => {
   const root = temporary(t);
   const store = openStorage(root);
-  t.after(() => store.close());
-  const db = store.module;
-  const ok = err => assert.equal(err, null);
-  db.multiSet([['a', '{"data":{"b":2}}']], ok);
-  db.multiMerge([['a', '{"data":{"c":3}}']], ok);
-  db.multiSet([['a', 'bad'], ['b', false]], err => assert.ok(err[0].message));
-  db.multiGet(['a'], (err, pairs) => {ok(err); assert.deepEqual(JSON.parse(pairs[0][1]), {data:{b:2,c:3}});});
-  db.multiRemove(['a'], ok);
-  db.getAllKeys((err, keys) => {ok(err); assert.deepEqual(keys, []);});
-  db.clear(ok);
-  if (process.platform !== 'win32') {
-    symlinkSync(root, join(root,'link'));
-    assert.throws(() => openStorage(join(root, 'link')), /Invalid storage path/);
+  try {
+    const db = store.module;
+    const ok = err => assert.equal(err, null);
+    db.multiSet([['a', '{"data":{"b":2}}']], ok);
+    db.multiMerge([['a', '{"data":{"c":3}}']], ok);
+    db.multiSet([['a', 'bad'], ['b', false]], err => assert.ok(err[0].message));
+    db.multiGet(['a'], (err, pairs) => {ok(err); assert.deepEqual(JSON.parse(pairs[0][1]), {data:{b:2,c:3}});});
+    db.multiRemove(['a'], ok);
+    db.getAllKeys((err, keys) => {ok(err); assert.deepEqual(keys, []);});
+    db.clear(ok);
+    if (process.platform !== 'win32') {
+      symlinkSync(root, join(root,'link'));
+      assert.throws(() => openStorage(join(root, 'link')), /Invalid storage path/);
+    }
+  } finally {
+    store.close();
   }
 });
