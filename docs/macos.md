@@ -1,5 +1,14 @@
 # UniKit Engine macOS 호스트
 
+[개발 문서](README.md) / macOS · [Linux에서 실행](linux.md)
+
+| 시작할 때 가진 것 | 먼저 할 일 | 다음 단계 |
+| --- | --- | --- |
+| React Native 앱과 Engine 소스 | [런타임 패키지 만들기](#런타임-패키지-만들기) | `.build/macos/`에서 생성한 `.tgz` 확인 |
+| React Native 앱과 `.tgz` | [앱 폴더에서 설치](#앱-프로젝트에서-설치와-빌드-hermes--rustra-패키지) | `doctor` → `dev` → `build` → `run` |
+| 빌드된 `.app` | [Hermes OTA 준비](#hermes-ota) | 업데이트 공개 키를 포함해 다시 빌드 |
+| 호스트 수정 사항 | [소스 빌드](#소스-빌드-hermes--rustra와-선택형-bun) | [렌더링과 입력 검사](#검사) |
+
 그래픽 세션과 Metal 장치가 필요하다. 이번에 만든 로컬 npm 패키지와 앱은 **macOS 26.0 이상, Apple Silicon** 전용이다. 호스트와 동봉한 라이브러리의 Mach-O 최소 OS 버전 중 가장 높은 값을 적용했다. M1 Max, macOS 26.6.2 ARM64, Xcode의 Apple Clang 21, Homebrew Folly 2026.09.21.00, Node.js 22.21.1, Bun 1.4.5로 검사했다. Intel Mac용 Skia 다운로드 경로는 있으나 이 호스트를 Intel에서 실행해 보지 않았다.
 
 ## 소스 빌드: Hermes + Rustra와 선택형 Bun

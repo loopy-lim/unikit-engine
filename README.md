@@ -1,18 +1,23 @@
-# UniKit Engine
+<p align="center">
+  <a href="https://unikit.ll3.kr/engine"><img src=".github/engine.svg" alt="UniKit Engine — React Native 데스크톱 런타임" width="100%" /></a>
+</p>
 
 기존 React Native 앱을 macOS와 Linux에서 웹뷰 없이 실행합니다.
 
+[제품 페이지](https://unikit.ll3.kr/engine) · [개발 문서](docs/README.md) · [지원 범위](STATUS.md) · [Starter 연결](https://unikit.ll3.kr/docs?topic=engine)
+
 ## 바로 실행
 
-엔진을 설치한 앱 폴더에서 실행하세요.
+의존성을 설치한 bare React Native 0.89.1 앱을 준비하세요. **아직 npm에 공개하지 않았습니다.** 아래에서 내 컴퓨터에 맞는 준비 단계를 한 번만 진행한 뒤 앱 폴더에서 실행하세요.
 
-```sh
-npx unikit-engine
-```
+| 환경 | 처음 한 번 | 앱 폴더에서 실행 |
+| --- | --- | --- |
+| macOS 26 이상 · Apple Silicon | [로컬 패키지 설치](#macos에서-앱-실행) | `npx unikit-engine` |
+| Linux x86_64 | [소스에서 호스트 빌드](#linux에서-앱-실행) | `/path/to/unikit-engine/bin/unikit-engine.mjs dev` |
 
-별도 설정 파일이나 초기화 명령은 필요 없습니다. 현재 OS와 앱 이름, 진입점을 자동으로 찾습니다. [UniKit Starter](https://github.com/loopy-lim/unikit/tree/main/starter)를 사용한다면 `unikit engine`도 같은 동작을 합니다.
+별도 설정 파일이나 초기화 명령 없이 현재 OS, 앱 이름과 진입점을 찾습니다. 처음에는 `dev` 대신 `doctor`로 경로와 버전을 확인하세요. 플랫폼 전용 네이티브 모듈은 별도 구현이 필요할 수 있습니다.
 
-아직 npm 공개 배포 전입니다. 처음이라면 [macOS 로컬 패키지 설치](#macos에서-앱-실행) 또는 [Linux 소스 빌드](#linux에서-앱-실행)를 먼저 진행하세요. 현재 기준은 의존성이 설치된 bare React Native 0.89.1 앱입니다. 플랫폼 전용 네이티브 모듈은 별도 구현이 필요할 수 있습니다.
+[UniKit Starter의 저장소 CLI](https://github.com/loopy-lim/unikit/tree/main/starter)를 사용한다면 `unikit engine`도 같은 동작을 합니다. `unikit dev desktop`은 Vite 앱을 Tauri 웹뷰로 여는 별도 명령입니다.
 
 ## 지원 범위
 
@@ -23,7 +28,7 @@ npx unikit-engine
 | macOS | [C++ Fabric·Skia·Metal 호스트](docs/macos.md)로 로컬 npm 설치, `.app` 빌드와 DMG 설치 확인. 번들·HTTPS 이미지와 한글 두벌식 입력 지원 |
 | Windows | x64·ARM64 네이티브 ABI 검사, x64 Win32 카운터 예제. 범용 앱 호스트는 제공하지 않음 |
 
-[현재 검증 범위](STATUS.md) · [Linux 사용법](docs/linux.md) · [런타임 빌드와 구조](runtime/README.md) · [Mac 예제](test/macos/README.md) · [Windows 예제](test/windows/README.md) · [ABI 검사](test/abi/README.md)
+[macOS 사용법](docs/macos.md) · [Linux 사용법](docs/linux.md) · [런타임 빌드와 구조](runtime/README.md) · [Mac 예제](test/macos/README.md) · [Windows 예제](test/windows/README.md) · [ABI 검사](test/abi/README.md)
 
 ## CLI
 

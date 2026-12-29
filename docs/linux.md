@@ -1,5 +1,14 @@
 # UniKit Engine Linux 사용법
 
+[개발 문서](README.md) / Linux · [macOS에서 실행](macos.md)
+
+| 목표 | 순서 | 확인할 결과 |
+| --- | --- | --- |
+| 개발 중인 앱 열기 | [빌드 조건](../runtime/README.md#빌드-조건) → [실행](#실행) → [개발 모드](#개발-모드) | 앱 창과 `Metro HMR ready` |
+| 같은 빌드 다시 열기 | `build` → `run` | 소스 파일을 수정해도 마지막 빌드가 열림 |
+| 다른 컴퓨터에 설치하기 | [앱 폴더 만들기](#linux에서-앱-폴더-만들기) | 생성한 폴더에서 `./start`로 실행 |
+| 데스크톱 기능 확인하기 | [여러 창](#같은-앱을-여러-창으로-열기) · [딥링크](#시작-url과-실행-중-딥링크) · [알림](#linux-로컬-알림) | [통합 검사](#검사) |
+
 기존 bare React Native 앱을 Linux x86_64 창에서 실행하는 실험용 CLI. 독립 Git 저장소이며 npm에 게시하지 않았다. CLI와 [Rust·C++20 런타임](../runtime/README.md)을 이 저장소에서 빌드한다. 기존 Rustra 체크아웃이나 완성된 브리지·호스트는 필요하지 않다. `bun run bootstrap`이 공식 Bun과 Hermes를 포함한 네이티브 의존성을 준비한다. 웹뷰, Expo 런타임이나 Tauri를 실행하지 않는다.
 
 Linux의 빌드 스크립트는 실행 머신에 맞춰 x86_64 또는 ARM64 도구를 선택한다. ARM64는 실험 단계다. 호스트·런처의 교차 빌드와 QEMU 실행·패키징은 검사했지만 ARM64 머신에서 처음부터 빌드한 결과는 없다. 준비된 호스트는 `UNIKIT_DESKTOP_HOST`로 지정할 수 있다. macOS는 [별도 호스트](macos.md)를 사용한다. Windows용 범용 호스트는 아직 없다.
@@ -175,7 +184,7 @@ Linux 창은 기본 800×600 논리 단위로 열리며 크기를 바꿀 수 있
 
 `react-native-gesture-handler@3.5.1`은 마우스 왼쪽 버튼으로 Tap·Pan·LongPress를 인식한다. `runOnJS(true)`로 JS 콜백을 쓰거나 Reanimated와 Worklets 플러그인을 설치해 Hermes UI 콜백을 쓸 수 있다. Pan은 자신의 터치 Worklet에서 수동으로 활성화할 수 있다. v3의 `enabled`에 `SharedValue`를 연결하면 인식기 설정은 JS 스레드에서 비동기로 바뀐다. 모달 안에서는 배경 인식기가 반응하지 않는다. 멀티터치, 다른 인식기, 영역을 넓히는 `hitSlop`, Native Animated 제스처는 지원하지 않는다. 지원하지 않는 인식기나 설정은 등록 중 오류를 일으킬 수 있다.
 
-[Clay 기능별 실행 근거](clay-coverage.md) · [Lynx 전체 경로 분류와 남은 작업](lynx-gaps.md) · [NSH 데스크톱 기능 조사](nsh-coverage.md)
+[Clay 기능별 실행 근거](clay-coverage.md) · [Lynx 전체 경로 분류와 남은 작업](lynx-gaps.md)
 
 Tab·Shift+Tab으로 입력란, 포커스 가능한 버튼과 `focusable`을 켠 `ScrollView`를 순회한다. 화면 밖에 있는 대상은 스크롤해서 보여 주며, 포커스 테두리가 표시된 `Pressable`은 Enter나 Space로 실행한다.
 
