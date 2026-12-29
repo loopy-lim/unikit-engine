@@ -15,14 +15,14 @@ double WindowHost::seconds() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-bool WindowHost::current(const Target &target) const {
+bool WindowHost::current(const Target &target, bool programmatic) const {
   auto it = scene.nodes.find(target.tag);
   if (it == scene.nodes.end()) return false;
   auto &p = it->second.props;
-  if (p.generation != target.generation || p.kind != 5 || p.scroll_disabled || bool(p.horizontal) != target.horizontal)
+  if (p.generation != target.generation || p.kind != 5 || (!programmatic && p.scroll_disabled) || bool(p.horizontal) != target.horizontal)
     return false;
   while (it->first != 1) {
-    if (it->second.props.screen_hidden || it->second.props.pointer_events == 1) return false;
+    if (it->second.props.screen_hidden || (!programmatic && it->second.props.pointer_events == 1)) return false;
     it = scene.nodes.find(it->second.parent);
     if (it == scene.nodes.end()) return false;
   }
@@ -116,10 +116,36 @@ void WindowHost::endPan(double time, bool cancelled) {
   }
 }
 
+#ifdef UNIKIT_CLAY
+void WindowHost::scrollTo(const fb_scroll_command &command) {
+  const auto &node = scene.nodes.at(command.tag);
+  Target target{command.tag, command.generation, bool(node.props.horizontal)};
+  if (!current(target, true)) return;
+  auto event = scene.metrics(command.tag);
+  const float maximum = limit(event, target.horizontal);
+  float to = command.action == 1 ? maximum : target.horizontal ? command.x : command.y;
+  to = std::clamp(to, 0.f, maximum);
+  if (fling && (fling->target.tag == command.tag || command.animated)) {
+    if (current(fling->target, fling->programmatic)) {
+      auto end = scene.metrics(fling->target.tag);
+      end.phase = 4;
+      scene.scrollEvents.push_back(end);
+    }
+    fling.reset();
+  }
+  if (to == node.offset) return;
+  if (command.animated) {
+    fling = Fling{target, node.offset, to, seconds(), true};
+    event.phase = 3;
+    scene.scrollEvents.push_back(event);
+  } else if (auto applied = scene.setOffset(command.tag, to, true)) scene.scrollEvents.push_back(*applied);
+}
+#endif
+
 void WindowHost::endFling() {
-  auto target = fling->target;
-  fling.reset();
-  if (!current(target)) return;
+  auto ended = std::exchange(fling, {});
+  auto target = ended->target;
+  if (!current(target, ended->programmatic)) return;
   auto event = scene.metrics(target.tag);
   event.phase = 4;
   dispatchScroll(event);
@@ -138,10 +164,10 @@ void WindowHost::scroll(float x, float y, float dx, float dy) {
 void WindowHost::tick(double time) {
   update();
   if (!fling) return;
-  auto &f = *fling;
-  if (!current(f.target)) return endFling();
+  auto f = *fling;
+  if (!current(f.target, f.programmatic)) return endFling();
   float remaining = std::clamp(float(1 - (time - f.start) / duration), 0.f, 1.f);
   float next = f.to + (f.from - f.to) * remaining * remaining * remaining;
-  if (auto event = scene.setOffset(f.target.tag, next)) dispatchScroll(*event);
-  if (remaining == 0) endFling();
+  if (auto event = scene.setOffset(f.target.tag, next, f.programmatic)) dispatchScroll(*event);
+  if (remaining == 0 && fling && fling->start == f.start) endFling();
 }

@@ -575,27 +575,6 @@ bool desktop_animation_ready() {
   return false;
 #endif
 }
-#ifdef UNIKIT_REANIMATED
-namespace {
-struct GestureReply {
-  jsi::Runtime &runtime;
-  rn::GestureDecisions *decisions;
-};
-thread_local GestureReply *gestureReply = nullptr;
-
-jsi::Value setGestureState(jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
-  auto *reply = gestureReply && &gestureReply->runtime == &rt ? gestureReply->decisions : nullptr;
-  if (!reply || count != 2 || !args[0].isNumber() || args[0].getNumber() != reply->handlerTag ||
-      !args[1].isNumber())
-    throw jsi::JSError(rt, "Gesture state changes require the current Pan touch callback");
-  const double state = args[1].getNumber();
-  if (state < 1 || state > 5 || state != std::trunc(state) || reply->count == reply->states.size())
-    throw jsi::JSError(rt, "Invalid or excessive gesture state changes");
-  reply->states[reply->count++] = static_cast<rn::GestureState>(static_cast<int>(state));
-  return jsi::Value::undefined();
-}
-}
-#endif
 jsi::Runtime *desktop_gesture_bindings(jsi::Runtime &rt) {
 #ifdef UNIKIT_REANIMATED
   auto value = rt.global().getProperty(rt, "__RNGH_UI_WORKLET_RUNTIME_HOLDER");
@@ -614,8 +593,7 @@ jsi::Runtime *desktop_gesture_bindings(jsi::Runtime &rt) {
     return host->gestureRuntime;
   host->ui->sync([&] {
     runtime->runSync([](jsi::Runtime &ui) {
-      auto key = jsi::PropNameID::forAscii(ui, "_setGestureStateSync");
-      ui.global().setProperty(ui, "_setGestureStateSync", jsi::Function::createFromHostFunction(ui, key, 2, setGestureState));
+      rn::GestureReply::install(ui);
       host->gestureRuntime = &ui;
     });
   });
@@ -636,11 +614,7 @@ bool desktop_animation_event(const std::string &name, int tag, const rn::EventPa
       return;
     auto &rt = wl::getJSIRuntimeFromWorkletRuntime(host->proxy->getUIWorkletRuntime());
     try {
-      GestureReply reply{rt, decisions};
-      struct Restore {
-        GestureReply *previous;
-        ~Restore() { gestureReply = previous; }
-      } restore{std::exchange(gestureReply, &reply)};
+      rn::GestureReply reply(rt, decisions);
       animation.handleEvent(name, tag, event.asJSIValue(rt), Host::timestamp());
     } catch (const jsi::JSError &) {
       std::fprintf(stderr, "Worklet callback failed: %s\n", name.c_str());

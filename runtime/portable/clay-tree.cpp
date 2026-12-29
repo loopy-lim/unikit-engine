@@ -1,0 +1,270 @@
+#include "host.h"
+#include <algorithm>
+#include <cmath>
+#include <cctype>
+#include <cstring>
+#include <fmt/format.h>
+#include <folly/json.h>
+#include <pango/pangocairo.h>
+
+using folly::dynamic;
+
+std::string claySvg(const Scene &, const Scene::Node &, float, float, float, float);
+
+namespace {
+std::vector<std::string> families{ "" };
+std::unordered_map<std::string, uint32_t> fontIds;
+
+bool validFamily(const std::string &name) {
+  return !name.empty() && name.size() <= 256 && std::all_of(name.begin(), name.end(), [](unsigned char c) {
+    return c >= 128 || std::isalnum(c) || c == ' ' || c == '-' || c == '_' || c == '.';
+  });
+}
+}
+
+extern "C" uint32_t fb_font_id(const uint8_t *data, uint32_t length) {
+  if (length > 256) return 0;
+  std::string name(reinterpret_cast<const char *>(data), length);
+  if (!validFamily(name)) return 0;
+  if (auto found = fontIds.find(name); found != fontIds.end()) return found->second;
+  if (families.size() >= 1024) return 0;
+  auto id = families.size();
+  families.push_back(name);
+  fontIds.emplace(name, id);
+  return id;
+}
+
+extern "C" void unikit_font_alias(const char *alias, const char *family) {
+  auto id = fb_font_id(reinterpret_cast<const uint8_t *>(family), std::strlen(family));
+  if (id && validFamily(alias)) fontIds.try_emplace(alias, id);
+}
+
+static PangoLayout *paragraph(const fb_measure_request *r) {
+  auto context = pango_font_map_create_context(pango_cairo_font_map_get_default());
+  auto layout = pango_layout_new(context);
+  g_object_unref(context);
+  pango_layout_set_text(layout, reinterpret_cast<const char *>(r->utf8), r->byte_len);
+  if (std::isfinite(r->max_w)) pango_layout_set_width(layout, std::min(r->max_w, 1.e6f) * PANGO_SCALE);
+  pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
+  if (r->max_lines) {
+    pango_layout_set_height(layout, -int(r->max_lines));
+    pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+  }
+  auto attrs = pango_attr_list_new();
+  unsigned start = 0;
+  auto span = [&](const fb_text_run &run) {
+    auto add = [&](PangoAttribute *attr) {
+      attr->start_index = start;
+      attr->end_index = run.end;
+      pango_attr_list_insert(attrs, attr);
+    };
+    add(pango_attr_size_new_absolute((run.size > 0 ? run.size : 14) * PANGO_SCALE));
+    if (run.font_id) add(pango_attr_family_new(families.at(run.font_id).c_str()));
+    if (run.bold) add(pango_attr_weight_new(PANGO_WEIGHT_BOLD));
+    if (run.italic) add(pango_attr_style_new(PANGO_STYLE_ITALIC));
+    if (run.line_height > 0) add(pango_attr_line_height_new_absolute(run.line_height * PANGO_SCALE));
+    if (run.letter_spacing) add(pango_attr_letter_spacing_new(run.letter_spacing * PANGO_SCALE));
+    start = run.end;
+  };
+  for (auto &run : std::span(r->runs, r->run_count)) span(run);
+  if (!r->run_count) span({r->byte_len, 0, r->style.bold_end, 0, 0, r->style.font_size, r->style.line_height});
+  pango_layout_set_attributes(layout, attrs);
+  pango_attr_list_unref(attrs);
+  return layout;
+}
+
+extern "C" int32_t fb_measure_lines(const fb_measure_request *r, void *ctx, fb_line_sink sink) {
+  auto layout = paragraph(r);
+  auto it = pango_layout_get_iter(layout);
+  std::vector<fb_text_line> lines;
+  do {
+    auto line = pango_layout_iter_get_line_readonly(it);
+    PangoRectangle rect;
+    pango_layout_iter_get_line_extents(it, nullptr, &rect);
+    constexpr float unit = 1.f / PANGO_SCALE;
+    float ascent = (pango_layout_iter_get_baseline(it) - rect.y) * unit;
+    lines.push_back({unsigned(line->start_index), unsigned(line->start_index + line->length), rect.x * unit, rect.y * unit,
+                     rect.width * unit, rect.height * unit, rect.height * unit - ascent, 0, ascent, 0});
+  } while (pango_layout_iter_next_line(it));
+  pango_layout_iter_free(it);
+  g_object_unref(layout);
+  return sink(ctx, lines.data(), lines.size());
+}
+
+extern "C" int32_t fb_measure(const fb_measure_request *r, fb_measure_result *out) {
+  auto layout = paragraph(r);
+  int w, h;
+  pango_layout_get_pixel_size(layout, &w, &h);
+  out->width = std::clamp(float(w), r->min_w, r->max_w);
+  out->height = std::clamp(float(h), r->min_h, r->max_h);
+  out->baseline = float(pango_layout_get_baseline(layout)) / PANGO_SCALE;
+  g_object_unref(layout);
+  return 0;
+}
+
+void Scene::Node::layoutText() {
+  fb_measure_request request{reinterpret_cast<const uint8_t *>(text.data()), uint32_t(text.size()), props.style,
+      0, INFINITY, 0, INFINITY, props.layout.scale, runs.data(), uint32_t(runs.size())};
+  auto layout = paragraph(&request);
+  int width;
+  pango_layout_get_pixel_size(layout, &width, nullptr);
+  singleLine = pango_layout_get_line_count(layout) == 1 && width <= props.style.content_width + 1 / props.layout.scale;
+  g_object_unref(layout);
+}
+
+std::optional<fb_input> Scene::hit(float x, float y) const {
+  auto visit = [&](auto &self, int tag, float u, float v) -> std::optional<fb_input> {
+    const auto &node = nodes.at(tag);
+    const auto &p = node.props;
+    if (p.screen_hidden || p.pointer_events == 1 || p.kind == 13) return {};
+    bool inside = false;
+    if (tag != 1) {
+      auto &a = p.affine;
+      auto &l = p.layout;
+      float det = a[0] * a[3] - a[1] * a[2];
+      if (det == 0) return {};
+      float dx = u - l.x - l.width / 2 - a[4], dy = v - l.y - l.height / 2 - a[5];
+      u = (a[3] * dx - a[2] * dy) / det + l.width / 2;
+      v = (a[0] * dy - a[1] * dx) / det + l.height / 2;
+      inside = u >= 0 && v >= 0 && u < l.width && v < l.height;
+      if (!inside && (p.style.clip || p.kind == 5)) return {};
+    }
+    if (p.pointer_events != 3) {
+      for (auto it = node.children.rbegin(); it != node.children.rend(); ++it)
+        if (auto target = self(self, *it, u + (p.horizontal ? node.offset : 0), v + (p.horizontal ? 0 : node.offset))) return target;
+    }
+    if (!inside || p.pointer_events == 2) return {};
+    return fb_input{1, tag, 1, p.generation, 0, 0, x, y, u, v};
+  };
+  return visit(visit, 1, x, y);
+}
+
+std::pair<size_t, size_t> Scene::Node::selectionBytes() const {
+  auto byte = [&](int offset, bool roundUp) {
+    size_t i = 0;
+    for (int pos = 0; i < text.size() && pos < offset;) {
+      int next = pos + (static_cast<unsigned char>(text[i]) >= 0xf0 ? 2 : 1);
+      if (!roundUp && next > offset) break;
+      do { ++i; } while (i < text.size() && (text[i] & 0xc0) == 0x80);
+      pos = next;
+    }
+    return i;
+  };
+  return {byte(start, false), byte(std::max(start, end), true)};
+}
+
+namespace {
+std::string color(uint32_t rgba) {
+  return fmt::format("rgba({},{},{},{:.4f})", rgba >> 24, rgba >> 16 & 255, rgba >> 8 & 255, (rgba & 255) / 255.f);
+}
+
+dynamic text(const Scene::Node &node, float cutX, float cutY, bool focused) {
+  const auto &p = node.props;
+  auto &s = p.style;
+  std::string value = node.text;
+  auto ink = s.text_rgba;
+  size_t first = 0, last = 0;
+  if (p.kind == 6) {
+    if (focused && !(p.input_flags & 2)) {
+      std::tie(first, last) = node.selectionBytes();
+      if (!node.preedit.empty()) {
+        value.replace(first, last - first, node.preedit);
+        last = first + node.preedit.size();
+      }
+    }
+    if (value.empty()) {
+      value = node.placeholder;
+      ink = p.placeholder_rgba ? p.placeholder_rgba : 0x808080ff;
+    } else if (p.input_flags & 2) {
+      value.clear();
+      for (unsigned char c : node.text) if ((c & 0xc0) != 0x80) value += "•";
+    }
+  }
+  auto font = [](const fb_text_run &run) {
+    auto css = fmt::format("font-size:{}px;color:{};", run.size > 0 ? run.size : 14, color(run.rgba));
+    if (run.font_id) css += fmt::format("font-family:{};", families.at(run.font_id));
+    if (run.bold) css += "font-weight:bold;";
+    if (run.italic) css += "font-style:italic;";
+    if (run.line_height > 0) css += fmt::format("line-height:{}px;", run.line_height);
+    if (run.letter_spacing) css += fmt::format("letter-spacing:{}px;", run.letter_spacing);
+    return css;
+  };
+  auto css = fmt::format("position:absolute;left:{}px;top:{}px;width:{}px;", s.content_x - cutX, s.content_y - cutY, s.content_width);
+  css += font({0, ink, s.bold_end || p.input_bold, 0, 0, s.font_size, s.line_height});
+  if (node.singleLine || (p.kind == 6 && !(p.input_flags & 1))) css += "white-space:nowrap;text-overflow:clip;";
+  if ((s.alignment & 7) == 2) css += "text-align:center;";
+  if ((s.alignment & 7) == 3) css += "text-align:right;";
+  auto raw = [](std::string str) { return dynamic::object("kind", "raw-text")("attrs", dynamic::object("text", std::move(str))); };
+  auto children = dynamic::array();
+  if (first < last) {
+    if (first) children.push_back(raw(value.substr(0, first)));
+    auto style = node.preedit.empty() ? "background-color:#a4ccff;color:#142536;" : "text-decoration:underline;";
+    children.push_back(dynamic::object("kind", "text")("style", style)("attrs", dynamic::object())
+        ("children", dynamic::array(raw(value.substr(first, last - first)))));
+    if (last < value.size()) children.push_back(raw(value.substr(last)));
+  } else if (node.runs.empty()) children.push_back(raw(std::move(value)));
+  unsigned start = 0;
+  for (auto &run : node.runs) {
+    children.push_back(dynamic::object("kind", "text")("style", font(run))("attrs", dynamic::object())
+        ("children", dynamic::array(raw(value.substr(start, run.end - start)))));
+    start = run.end;
+  }
+  return dynamic::object("kind", "text")("style", css)("attrs", dynamic::object("text-maxline", p.max_lines))("children", std::move(children));
+}
+}
+
+std::string clayCommit(const Scene &scene) {
+  struct Clip { float left, top, right, bottom; };
+  constexpr Clip unbounded{-INFINITY, -INFINITY, INFINITY, INFINITY};
+  auto children = [&](auto &self, const Scene::Node &parent, Clip clip, float cutX, float cutY) -> dynamic {
+    auto result = dynamic::array();
+    for (auto tag : parent.children) {
+      const auto &node = scene.nodes.at(tag);
+      const auto &p = node.props;
+      if (p.screen_hidden) continue;
+      const auto &l = p.layout;
+      float x = l.x - (parent.props.horizontal ? parent.offset : 0);
+      float y = l.y - (parent.props.horizontal ? 0 : parent.offset);
+      Clip local{clip.left - x, clip.top - y, clip.right - x, clip.bottom - y};
+      auto &a = p.affine;
+      bool transformed = a[0] != 1 || a[1] || a[2] || a[3] != 1 || a[4] || a[5];
+      if (transformed) local = unbounded;
+      Clip visible{std::max(0.f, local.left), std::max(0.f, local.top), std::min(l.width, local.right), std::min(l.height, local.bottom)};
+      bool clipped = p.style.clip || p.kind == 5 || p.kind == 6;
+      bool outside = visible.left >= visible.right || visible.top >= visible.bottom;
+      if (outside && (clipped || node.children.empty())) continue;
+      if (outside) visible = {0, 0, 0, 0};
+      auto css = fmt::format("position:absolute;box-sizing:border-box;left:{}px;top:{}px;width:{}px;height:{}px;",
+          x + visible.left - cutX, y + visible.top - cutY, visible.right - visible.left, visible.bottom - visible.top);
+      if (p.style.background_rgba) css += "background-color:" + color(p.style.background_rgba) + ";";
+      if (p.opacity < 1) css += fmt::format("opacity:{};", p.opacity);
+      if (clipped) css += "overflow:hidden;clip-path:inset(0px);";
+      if (p.style.radius || p.top_right || p.bottom_right || p.bottom_left)
+        css += fmt::format("border-radius:{}px {}px {}px {}px;", p.style.radius, p.top_right, p.bottom_right, p.bottom_left);
+      constexpr const char *edges[] = {"top", "right", "bottom", "left"};
+      for (int i = 0; i < 4; ++i) if (p.border_widths[i])
+        css += fmt::format("border-{}:{}px solid {};", edges[i], p.border_widths[i], color(p.border_colors[i]));
+      if (transformed)
+        css += fmt::format("transform:matrix({},{},{},{},{},{});", a[0], a[1], a[2], a[3], a[4], a[5]);
+      if (p.kind == 12 && node.svg) {
+        if (!outside) {
+          auto svg = claySvg(scene, node, visible.left, visible.top, visible.right - visible.left, visible.bottom - visible.top);
+          result.push_back(dynamic::object("kind", "svg")("style", std::move(css))
+              ("attrs", dynamic::object("content", std::move(svg)))("children", dynamic::array()));
+        }
+        continue;
+      }
+      auto nested = self(self, node, clipped ? visible : local, visible.left, visible.top);
+      if (p.kind == 2 || p.kind == 6) nested.push_back(text(node, visible.left, visible.top, tag == scene.activeInput));
+      if (!node.imageUri.empty() && !outside) {
+        auto bounds = dynamic::array(l.width, l.height, visible.left, visible.top, visible.right, visible.bottom);
+        nested.push_back(dynamic::object("kind", "view")("style", "")("attrs", dynamic::object())
+            ("asset", node.imageUri)("resize", int(p.image_mode))("scale", p.image_scale)
+            ("bounds", std::move(bounds))("children", dynamic::array()));
+      }
+      result.push_back(dynamic::object("kind", "view")("style", std::move(css))("attrs", dynamic::object())("children", std::move(nested)));
+    }
+    return result;
+  };
+  return folly::toJson(dynamic::object("type", "commit")("tree", children(children, scene.nodes.at(1), unbounded, 0, 0)));
+}

@@ -13,7 +13,7 @@ const engine = join(repo, 'bin/unikit-engine.mjs');
 const system = process.platform;
 const native = system === 'darwin' ? 'macos' : system === 'win32' ? 'windows' : 'linux';
 const legacyFlags = ['target', 'url', 'listen-urls', 'allow-notifications', 'windows', 'inspect', 'aot', 'sign-key', 'version', 'update-key', 'update', 'module'];
-const missingClay = 'unikit-engine: Missing Clay host: run npm run clay:build in the UniKit source checkout\n';
+const missingClay = `unikit-engine: Missing Clay host: run npm run clay:${system === 'linux' ? 'hermes' : 'build'} in the UniKit source checkout\n`;
 const id = ['--id', 'dev.example.app'];
 const eligible = clayHosts.has(`${system}-${process.arch}`);
 

@@ -232,7 +232,7 @@ def controls(work, folder, manifest):
     prefix = sandbox(work, folder, '/packed', None)
     def reject(extra=(), argv=(), reason='Invalid or incomplete package'):
         result = sp.run([*prefix, *extra, '--', '/packed/start', *argv], capture_output=True, timeout=6)
-        assert result.returncode == 1 and result.stderr == f'unikit-desktop: {reason}\n'.encode() and not result.stdout, (reason, result.returncode, result.stderr[:180])
+        assert result.returncode == 1 and result.stderr == f'unikit-engine: {reason}\n'.encode() and not result.stdout, (reason, result.returncode, result.stderr[:180])
     reject(argv=['--allow-notifications'], reason='The packaged app takes no arguments')
     wrong = work/'damaged'
     wrong.write_bytes(b'bad')

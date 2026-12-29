@@ -30,6 +30,8 @@ function prepareSDK(android) {
   return withSetupLock(join(root, '.build/clay-setup.sqlite'), () => {
     if (needsBuild()) {
       console.error(`UniKit: preparing the ${android ? 'Android ARM64' : 'desktop'} Clay SDK from pinned sources`);
+      if (!android) run('cargo', ['build', '--locked', '--quiet', '--manifest-path', manifest,
+        '--target-dir', join(root, 'runtime/rust/target'), '-p', 'unikit-clay']);
       const args = [join(root, 'src/clay-source.mjs')];
       if (android) args.push('--android');
       else args.push('--rebuild');
@@ -41,7 +43,7 @@ function prepareSDK(android) {
   });
 }
 
-export async function prepareRuntime(target, clay) {
+export async function prepareRuntime(target, clay, desktopFabric = false, project) {
   if (!existsSync(manifest)) return;
   if (target === 'ios') {
     if (clay) (await import('./clay-ios.mjs')).ensureIOSClaySDK();
@@ -51,7 +53,16 @@ export async function prepareRuntime(target, clay) {
     if (clay) prepareSDK(true);
     return;
   }
+  if (desktopFabric) {
+    const args = ['runtime/portable/build-clay-linux.sh'];
+    if (project?.pluginKey) {
+      (await import('./rustra-plugins.mjs')).generateRustraCrate(project);
+      args.push(project.pluginKey);
+    }
+    run('bash', args);
+    return prepareSDK(false);
+  }
   run('cargo', ['build', '--locked', '--quiet', '--manifest-path', manifest,
-    '--target-dir', join(root, 'runtime/rust/target'), '-p', clay ? 'unikit-clay' : 'unikit-desktop', '-p', 'unikit-network']);
+    '--target-dir', join(root, 'runtime/rust/target'), '-p', clay ? 'unikit-clay' : 'unikit-engine', '-p', 'unikit-network']);
   if (clay) prepareSDK(false);
 }

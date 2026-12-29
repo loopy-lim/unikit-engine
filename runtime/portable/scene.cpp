@@ -1,11 +1,14 @@
 #include "host.h"
+#ifndef UNIKIT_CLAY
 #include "compositor.h"
+#endif
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstring>
 #include <span>
 #include <stdexcept>
+#ifndef UNIKIT_CLAY
 #include <include/core/SkCanvas.h>
 #include <include/core/SkColorFilter.h>
 #include <include/core/SkFontMgr.h>
@@ -109,12 +112,14 @@ extern "C" int32_t fb_measure(const fb_measure_request *r, fb_measure_result *ou
   out->baseline = text->getAlphabeticBaseline();
   return 0;
 }
+#endif
 extern "C" int32_t fb_mount(void *context, const fb_batch *batch) {
   static_cast<Scene *>(context)->apply(*batch);
   return 0;
 }
 
 void Scene::Node::layoutInput() {
+#ifndef UNIKIT_CLAY
   auto style = props.style;
   std::string masked;
   std::string_view display = text;
@@ -129,6 +134,7 @@ void Scene::Node::layoutInput() {
   if (!style.text_rgba) style.text_rgba = 0x000000ff;
   paragraph = display.empty() ? nullptr : recordText(props, ::paragraph(display, style, {},
       props.input_flags & 1 ? 0 : 1, false, style.content_width));
+#endif
 }
 
 void portableFocus(void *ctx, int32_t tag, bool active) {
@@ -153,6 +159,14 @@ extern "C" int32_t fb_set_text(void *ctx, uint64_t epoch, uint64_t generation, i
   return 0;
 }
 
+#ifdef UNIKIT_CLAY
+extern "C" uint64_t unikit_asset_dimensions(const char *, const char *, size_t);
+fb_image_result Scene::imageSize(const std::string &uri) const {
+  auto size = unikit_asset_dimensions(assetRoot.c_str(), uri.data(), uri.size());
+  return {int32_t(size >> 32), int32_t(size & 0xffffffff)};
+}
+#endif
+
 void Scene::apply(const fb_batch &batch) {
   if (batch.abi_version != 19 || batch.surface != 1) throw std::runtime_error("Unexpected Fabric surface");
   size_t imageIndex = 0;
@@ -172,6 +186,11 @@ void Scene::apply(const fb_batch &batch) {
       if (p.kind == 4 && !p.keep_image) {
         if (imageIndex >= batch.image_count) throw std::runtime_error("Missing image slot");
         auto &size = batch.images[imageIndex++];
+#ifdef UNIKIT_CLAY
+        node.imageUri = stringAt(p.text_offset, p.text_len);
+        size = imageSize(node.imageUri);
+        if (!size.width) node.imageUri.clear();
+#else
         auto uri = stringAt(p.text_offset, p.text_len);
         node.remote = request(uri);
         node.image = node.remote ? node.remote->pixels : decode(uri);
@@ -181,6 +200,7 @@ void Scene::apply(const fb_batch &batch) {
           pendingImages[p.tag] = batch.transaction;
           size = {-2, -2};
         }
+#endif
       }
       if (p.kind == 6) {
         node.placeholder = stringAt(p.placeholder_offset, p.placeholder_len);
@@ -194,12 +214,19 @@ void Scene::apply(const fb_batch &batch) {
         node.text = stringAt(p.text_offset, p.text_len);
         std::vector<fb_text_run> runs(p.run_count);
         if (p.run_count) std::memcpy(runs.data(), batch.payload + p.run_offset, p.run_count * sizeof(fb_text_run));
+#ifdef UNIKIT_CLAY
+        node.runs = std::move(runs);
+        node.layoutText();
+#else
         node.paragraph = recordText(p, paragraph(node.text, p.style, runs, p.max_lines, p.tail_ellipsis, p.style.content_width));
+#endif
       }
       break;
     }
     case 2:
+#ifndef UNIKIT_CLAY
       pendingImages.erase(p.tag);
+#endif
       if (p.tag == activeInput) activeInput = 0;
       if (focusRequest == p.tag) focusRequest.reset();
       if (!nodes.erase(p.tag)) throw std::runtime_error("Missing Fabric tag");
@@ -229,6 +256,7 @@ void Scene::apply(const fb_batch &batch) {
   if (imageIndex != batch.image_count) throw std::runtime_error("Unused image slot");
 }
 
+#ifndef UNIKIT_CLAY
 void Scene::paint(SkCanvas &canvas, const Compositor *compositor) const {
   canvas.clear(SK_ColorWHITE);
   layers.begin(canvas);
@@ -308,6 +336,7 @@ std::optional<fb_layout> Scene::frame(int tag) const {
   return fb_layout{rect.x(), rect.y(), rect.width(), rect.height(), frame.scale};
 }
 
+#endif
 fb_scroll Scene::metrics(int tag) const {
   const auto &node = nodes.at(tag);
   const auto &p = node.props;
@@ -322,10 +351,20 @@ fb_scroll Scene::metrics(int tag) const {
   return event;
 }
 
-std::optional<fb_scroll> Scene::setOffset(int tag, float offset) {
+#ifdef UNIKIT_CLAY
+extern "C" int32_t fb_scroll_to(void *context, const fb_scroll_command *command) {
+  auto &scene = *static_cast<Scene *>(context);
+  auto it = scene.nodes.find(command->tag);
+  if (it == scene.nodes.end() || command->epoch != 1 || it->second.props.generation != command->generation || command->action == 2) return 0;
+  scene.scrollTo(*command);
+  return 0;
+}
+#endif
+
+std::optional<fb_scroll> Scene::setOffset(int tag, float offset, bool programmatic) {
   auto &node = nodes.at(tag);
   auto &p = node.props;
-  if (p.kind != 5 || p.scroll_disabled) return {};
+  if (p.kind != 5 || (p.scroll_disabled && !programmatic)) return {};
   auto event = metrics(tag);
   float limit = p.horizontal ? event.content_width - event.width : event.content_height - event.height;
   float next = std::clamp(offset, 0.f, limit);
@@ -346,6 +385,7 @@ std::optional<fb_scroll> Scene::scroll(float x, float y, float dx, float dy) {
   return {};
 }
 
+#ifndef UNIKIT_CLAY
 std::optional<fb_input> Scene::hit(float x, float y) const {
   auto visit = [&](auto &self, int tag, SkPoint point) -> std::optional<fb_input> {
     auto &node = nodes.at(tag);
@@ -370,3 +410,4 @@ std::optional<fb_input> Scene::hit(float x, float y) const {
   };
   return visit(visit, 1, SkPoint{x, y});
 }
+#endif

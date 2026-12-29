@@ -4,8 +4,10 @@ import {homedir, tmpdir} from 'node:os';
 import {basename, dirname, isAbsolute, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {buildMobile} from './mobile.mjs';
+import {CLAY_DIR, claySDK, stageClaySDK} from './clay-sdk.mjs';
 import {prepareRuntime} from './runtime-setup.mjs';
 import {nativePackages} from './native-packages.mjs';
+import {rustraPlugins} from './rustra-plugins.mjs';
 import {bundlePortableApp} from './portable-bundle.mjs';
 import {digest, json, project} from './project.mjs';
 import {validPackageId} from './package.mjs';
@@ -17,14 +19,30 @@ const mobileID = /^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+$/;
 const exists = path => lstatSync(path, {throwIfNoEntry: false});
 const win = process.platform === 'win32';
 
-async function stageRuntime(dir, clay) {
+async function stageRuntime(dir, p, id) {
+  const clay = p.engine === 'clay';
   if (clay) {
-    (await import('./clay-sdk.mjs')).stageClaySDK(dirname(rustHost('unikit-clay')), dir);
+    const source = p.pluginDir ?? dirname(rustHost(p.desktopFabric ? 'unikit-fabric' : 'unikit-clay'));
+    stageClaySDK(p.pluginDir ? CLAY_DIR : source, dir);
     for (const file of ['LYNX-LICENSE', 'LYNX-NOTICE', 'CLAY-LICENSE', 'CLAY-LICENSE.flutter']) {
       copyFileSync(new URL(`../runtime/rust/clay/${file}`, import.meta.url), join(dir, file));
     }
+    if (p.desktopFabric) {
+      for (const file of ['unikit-fabric', 'unikit-hermes', 'RN-LICENSE', 'HERMES-LICENSE', 'RUSTRA-LICENSE', 'REANIMATED-LICENSE', 'WORKLETS-LICENSE']) {
+        copyFileSync(join(source, file), join(dir, file));
+      }
+      if (!id) return;
+      const app = p.app.replaceAll("'", "'\\''");
+      return writeFileSync(join(dir, 'start'), `#!/bin/sh
+set -eu
+cd -P "$(dirname "$(readlink -f "$0")")"
+case "\${XDG_DATA_HOME:-}" in /*) base=$XDG_DATA_HOME ;; *) base=$HOME/.local/share ;; esac
+export UNIKIT_CLAY_LIBRARY="$PWD/clay-sdk/lib/liblynx.so" UNIKIT_CLAY_ICU="$PWD/clay-sdk/data/icudtl.dat"
+exec ./unikit-fabric '${app}' "$PWD" "$base/unikit-desktop/${id}/storage.sqlite"
+`, {mode: 0o755});
+    }
   }
-  for (const name of [clay ? 'unikit-clay' : 'unikit-desktop', 'unikit-network']) {
+  for (const name of [clay ? 'unikit-clay' : 'unikit-engine', 'unikit-network']) {
     const source = rustHost(name);
     copyFileSync(source, join(dir, basename(source)));
   }
@@ -99,9 +117,11 @@ async function make(p, target, id, output, packaging) {
     else if (mobile(target)) await buildMobile(p, target, file, id);
     else {
       mkdirSync(file);
-      await bundlePortableApp(p, file);
-      if (packaging) await stageRuntime(file, p.engine === 'clay');
-      writeFileSync(join(file, 'runtime.json'), JSON.stringify({app: p.app, id, target, arch: process.arch, packaging, engine: p.engine}));
+      await bundlePortableApp(p, file, p.desktopFabric ? 'hermes' : 'jsc');
+      if (p.desktopFabric) copyFileSync(new URL('../runtime/portable/init.js', import.meta.url), join(file, 'init.js'));
+      if (packaging || p.pluginKey) await stageRuntime(file, p, packaging ? id : undefined);
+      writeFileSync(join(file, 'runtime.json'), JSON.stringify({app: p.app, id, target, arch: process.arch, packaging, engine: p.engine,
+        ...(p.desktopFabric && {runtime: 'hermes-fabric', pluginKey: p.pluginKey})}));
     }
     if (exists(output)) throw new Error('Rust destination already exists');
     renameSync(file, output);
@@ -123,7 +143,8 @@ export async function rustCommand(command, directory, values, target, host) {
   const packaging = command === 'package';
   const fabric = clay && mobile(target) && !values.standalone;
   const allowed = ['platform', 'engine', 'entry', 'app'];
-  if (mobile(target) && clay) allowed.push('standalone');
+  if (clay && (mobile(target) || target === 'linux')) allowed.push('standalone');
+  if (clay && target === 'linux' && !values.standalone) allowed.push('rustra-plugin');
   if (command !== 'doctor' && (mobile(target) || packaging)) allowed.push('id');
   if (['build', 'package', 'run'].includes(command)) allowed.push('output');
   if (!['doctor', 'dev', 'build', 'package', 'run'].includes(command) || Object.keys(values).some(key => !allowed.includes(key)) ||
@@ -134,6 +155,7 @@ export async function rustCommand(command, directory, values, target, host) {
   const p = project(directory, {...values, platform: [target], nativeBuild: fabric});
   p.platform = target;
   if (clay) p.engine = 'clay';
+  if (clay && target === 'linux' && !values.standalone) p.desktopFabric = true;
   if (fabric) {
     p.fabric = (await import('./fabric-mobile.mjs')).fabricProject(p.root, target);
     p.nativeId = values.id?.[0];
@@ -141,19 +163,27 @@ export async function rustCommand(command, directory, values, target, host) {
       throw new Error(`Missing native React Native project: ${target === 'android' ? 'android/settings.gradle[.kts]' : 'ios/Podfile'}. Use --standalone only for the comparison host.`);
     }
     if (values.app !== undefined) throw new Error('React Native registers the application in its native project; --app is only available with --standalone');
-  } else if (command !== 'run') p.nativePackages = nativePackages(p.root, target, p.engine);
+  } else if (command !== 'run' || values['rustra-plugin']) {
+    p.nativePackages = nativePackages(p.root, target, p.desktopFabric ? 'hermes-fabric' : p.engine);
+    if (p.desktopFabric && (command === 'doctor' || values['rustra-plugin'])) rustraPlugins(p, values['rustra-plugin']);
+  }
   if (values.app !== undefined) p.explicitApp = true;
   const id = values.id?.[0] ?? `dev.unikit.app${digest(p.root + '\0' + p.app).slice(0, 16)}`;
   if (mobile(target) && (!mobileID.test(id) || id.length > 180)) throw new Error('Expected a mobile reverse-DNS ID');
   let output = values.output && resolve(values.output[0]);
   if (output && !output.endsWith(suffix(target))) throw new Error(`Expected ${suffix(target)} output`);
   if (command === 'doctor') {
+    const fabricHost = name => p.rustraPlugins?.length ? join(p.pluginDir ?? CLAY_DIR, name) : rustHost(name);
     const runtime = p.fabric ? {...p.fabric} : mobile(target) ? {script: fileURLToPath(new URL(`../runtime/rust/${target}/build.sh`, import.meta.url))}
-      : {host: rustHost(clay ? 'unikit-clay' : 'unikit-desktop'), network: rustHost('unikit-network')};
+      : p.desktopFabric ? {host: fabricHost('unikit-fabric'), hermes: fabricHost('unikit-hermes'), runtime: 'hermes-fabric', bridge: 'rustra'}
+      : {host: rustHost(clay ? 'unikit-clay' : 'unikit-engine'), network: rustHost('unikit-network'), ...(clay && {runtime: 'node-standalone'})};
     if (clay) {
       if (target === 'android') runtime.sdk = (await import('./clay-android.mjs')).androidClaySDK();
       else if (target === 'ios') runtime.sdk = (await import('./clay-ios.mjs')).iosClaySDK();
-      else runtime.sdk = (await import('./clay-sdk.mjs')).claySDK(dirname(runtime.host));
+      else if (p.rustraPlugins?.length) {
+        runtime.hostBuilt = !!(exists(runtime.host) && exists(runtime.hermes));
+        runtime.sdk = exists(join(CLAY_DIR, 'clay-sdk')) ? claySDK(CLAY_DIR) : null;
+      } else runtime.sdk = claySDK(dirname(runtime.host));
     }
     if (runtime.script && !exists(runtime.script)) throw new Error('Missing mobile build tools');
     return console.log(JSON.stringify({...p, fabric: undefined, platform: target, engine: p.engine ?? 'rust', ...runtime}, null, 2));
@@ -167,7 +197,7 @@ export async function rustCommand(command, directory, values, target, host) {
   }
   if (command !== 'run') {
     if (output && exists(output)) throw new Error('Rust destination already exists');
-    await prepareRuntime(target, clay);
+    await prepareRuntime(target, clay, p.desktopFabric, p);
   }
   process.chdir(p.root);
   if (command === 'dev') {
@@ -180,7 +210,7 @@ export async function rustCommand(command, directory, values, target, host) {
     } finally { rmSync(tmp, {recursive: true, force: true}); }
     return;
   }
-  const cache = join(p.cache, `${p.fabric ? 'fabric-clay' : p.engine ?? 'rust'}-${target}-${process.arch}`, id);
+  const cache = join(p.cache, p.pluginKey ?? '', `${p.fabric || p.desktopFabric ? 'fabric-clay' : p.engine ?? 'rust'}-${target}-${process.arch}`, id);
   const current = join(cache, 'current');
   if (command === 'run') {
     if (!output) {
@@ -202,10 +232,12 @@ export async function rustCommand(command, directory, values, target, host) {
     }
     if (mobile(target)) return device(target, output, id, p);
     const info = json(join(output, 'runtime.json'));
-    if ((info.engine ?? 'rust') !== (p.engine ?? 'rust')) throw new Error('Incompatible rendering engine');
+    if ((info.engine ?? 'rust') !== (p.engine ?? 'rust') || (info.runtime === 'hermes-fabric') !== !!p.desktopFabric) throw new Error('Incompatible rendering engine');
     if (info.app !== p.app || info.arch !== process.arch || info.target !== target || !validPackageId(info.id)) throw new Error(`Incompatible ${engine} build`);
+    if (info.pluginKey !== p.pluginKey) throw new Error('Incompatible Rustra plugins: use the same --rustra-plugin options as build');
     if (!info.packaging) {
-      await prepareRuntime(target, clay);
+      if (p.pluginKey) return launchRust(p, output, output);
+      await prepareRuntime(target, clay, p.desktopFabric, p);
       return launchRust(p, output);
     }
     const base = isAbsolute(process.env.XDG_DATA_HOME || '') ? process.env.XDG_DATA_HOME : join(homedir(), '.local/share');

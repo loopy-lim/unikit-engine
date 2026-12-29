@@ -1,3 +1,3 @@
 [workspace]
-members = ["assets", "renderer", "desktop", "mobile", "network", "clay", "clay-mobile"]
+members = ["assets", "renderer", "desktop", "mobile", "network", "clay", "clay-mobile", "fabric", "fabric-desktop"]
 resolver = "3"

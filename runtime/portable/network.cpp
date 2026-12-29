@@ -48,7 +48,9 @@ std::function<void()> installNetwork(jsi::Runtime &rt, std::shared_ptr<CallInvok
   auto modules = rt.global().getPropertyAsObject(rt, "nativeModuleProxy");
   modules.setProperty(rt, "Networking", jsi::Object::createFromHostObject(rt, session->http));
   modules.setProperty(rt, "WebSocketModule", jsi::Object::createFromHostObject(rt, session->sockets));
+#ifdef UNIKIT_HERMES_NETWORK
   installBlobs(rt);
+#endif
   std::lock_guard lock(mutex);
   if (!current.expired()) throw std::runtime_error("Network session already installed");
   current = session;

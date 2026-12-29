@@ -129,7 +129,7 @@ impl Scene {
             node.add_action(Action::Focus);
         }
         if role == Role::Window {
-            node.set_label("UniKit Desktop");
+            node.set_label("UniKit Engine");
         } else if role == Role::Label {
             node.set_value(self.access_name(tag));
         } else {

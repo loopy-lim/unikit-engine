@@ -1,8 +1,10 @@
 #pragma once
 #include "fabric_bridge.h"
+#ifndef UNIKIT_CLAY
 #include "layers.h"
 #include <include/core/SkImage.h>
 #include <include/core/SkPicture.h>
+#endif
 #include <functional>
 #include <memory>
 #include <optional>
@@ -17,12 +19,14 @@ class SkMatrix;
 class Compositor;
 namespace facebook::jsi { class Runtime; }
 namespace facebook::react { class CallInvoker; }
+#ifndef UNIKIT_CLAY
 struct RemoteImage {
   struct Transfer;
   std::shared_ptr<Transfer> transfer;
   sk_sp<SkImage> pixels;
   bool done = false;
 };
+#endif
 
 struct SvgNode;
 struct AnimationClock;
@@ -31,11 +35,19 @@ struct Scene {
     fb_mutation props{};
     std::string text, placeholder;
     int32_t edits = 0, start = -1, end = -1;
+    std::shared_ptr<SvgNode> svg;
+#ifdef UNIKIT_CLAY
+    std::vector<fb_text_run> runs;
+    bool singleLine = false, caretAtStart = false;
+    std::string preedit, imageUri;
+    std::pair<size_t, size_t> selectionBytes() const;
+    void layoutText();
+#else
     sk_sp<SkImage> image;
     std::shared_ptr<RemoteImage> remote;
-    std::shared_ptr<SvgNode> svg;
-    void layoutInput();
     sk_sp<SkPicture> paragraph;
+#endif
+    void layoutInput();
     std::vector<int> children;
     int parent = 0;
     float offset = 0;
@@ -43,7 +55,13 @@ struct Scene {
   };
   std::unordered_map<int, Node> nodes{{1, Node{}}};
   uint64_t revision = 0;
+#ifdef UNIKIT_CLAY
+  fb_image_result imageSize(const std::string &uri) const;
+  std::vector<fb_scroll> scrollEvents;
+  std::function<void(const fb_scroll_command &)> scrollTo;
+#else
   mutable LayerCache layers;
+#endif
   std::shared_ptr<AnimationClock> animations;
   std::function<void()> requestFrame;
   bool animating() const;
@@ -58,20 +76,22 @@ struct Scene {
   int activeInput = 0;
   std::optional<int> focusRequest;
   std::string assetRoot;
+  void apply(const fb_batch &batch);
+#ifndef UNIKIT_CLAY
   std::unordered_map<std::string, std::weak_ptr<RemoteImage>> downloads;
   std::unordered_map<int, uint64_t> pendingImages;
   std::shared_ptr<RemoteImage> request(const std::string &uri);
   void pollDownloads();
   sk_sp<SkImage> decode(const std::string &uri) const;
   std::optional<fb_layout> frame(int tag) const;
-  void apply(const fb_batch &batch);
   static SkMatrix transform(const fb_mutation &props);
   void paint(SkCanvas &canvas, const Compositor *compositor = nullptr) const;
   void paintSvg(SkCanvas &canvas, int tag) const;
+#endif
   std::optional<fb_input> hit(float x, float y) const;
   std::optional<fb_scroll> scroll(float x, float y, float dx, float dy);
   fb_scroll metrics(int tag) const;
-  std::optional<fb_scroll> setOffset(int tag, float offset);
+  std::optional<fb_scroll> setOffset(int tag, float offset, bool programmatic = false);
 };
 
 struct WindowHost {
@@ -86,6 +106,10 @@ struct WindowHost {
   void drag(float x, float y, double time = seconds());
   void cancelGesture();
   void scroll(float x, float y, float dx, float dy);
+#ifdef UNIKIT_CLAY
+  void scrollTo(const fb_scroll_command &command);
+  bool draggingScroll() const { return pan && pan->dragging; }
+#endif
   void tick(double time = seconds());
   bool moving() const { return fling.has_value() || scene.animating(); }
   virtual bool suspend(std::function<void()>) { return false; }
@@ -113,10 +137,11 @@ struct WindowHost {
     Target target;
     float from, to;
     double start;
+    bool programmatic = false;
   };
   std::optional<Pan> pan;
   std::optional<Fling> fling;
-  bool current(const Target &target) const;
+  bool current(const Target &target, bool programmatic = false) const;
   void endPan(double time, bool cancelled);
   void endFling();
 };
@@ -139,6 +164,10 @@ struct Host final : WindowHost {
   void dispatchScroll(const fb_scroll &event) override;
   void acceptScroll(const fb_scroll &event, uint64_t sequence);
   void edit(int tag, uint32_t phase, std::string text, int start, int end) override;
+#ifdef UNIKIT_CLAY
+  bool moving() const;
+  void gesturePointer(const std::string &phase, float x, float y);
+#endif
   void drainPendingTasks();
   void update() override;
   void stop() override;

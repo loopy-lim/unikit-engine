@@ -145,7 +145,7 @@ with ExitStack() as stack:
     ready = 'Editor [a😀b]' if keyboard else 'A Picker ready #0'
     wait(lambda: ready in trace(), 'first frame', 25)
     win, = wait(windows, 'app window')
-    assert win['shell'] == 'xdg_shell' and win['name'] == 'UniKit Desktop'
+    assert win['shell'] == 'xdg_shell' and win['name'] == 'UniKit Engine'
     assert Path(f'/proc/{win["pid"]}/exe').samefile('/host')
     assert '.export_toplevel(' not in trace()
     registries = trace().count('.get_registry(')

@@ -10,8 +10,10 @@ void portableFocus(void *, int32_t, bool);
 #include "desktop-overlays.h"
 #include "desktop-effects.h"
 #include <react/renderer/components/root/RootShadowNode.h>
-#include "desktop-gestures.h"
 #include <react/renderer/components/text/SelectableParagraphShadowNode.h>
+#endif
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_CLAY)
+#include "desktop-gestures.h"
 #endif
 #if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
 #include <react/renderer/components/scrollview/ScrollViewEventEmitter.h>
@@ -130,12 +132,12 @@ TextMeasurement TextLayoutManager::measure(const AttributedStringBox &box, const
   return measureParagraph(box, attrs, layout.pointScaleFactor, limits, [](const fb_measure_request &request) {
     fb_measure_result result{};
     if (fb_measure(&request, &result))
-      throw std::runtime_error("Skia measurement failed");
+      throw std::runtime_error("Text measurement failed");
     return TextMeasurement{.size = {result.width, result.height}};
   });
 }
 
-#ifdef UNIKIT_DESKTOP_COMPONENTS
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_CLAY)
 LinesMeasurements TextLayoutManager::measureLines(const AttributedStringBox &box, const ParagraphAttributes &attrs,
                                                   const Size &size) const {
   const Size bounded{std::max(0.f, size.width), std::max(0.f, size.height)};
@@ -162,7 +164,7 @@ LinesMeasurements TextLayoutManager::measureLines(const AttributedStringBox &box
       }
     };
     if (fb_measure_lines(&request, &output, sink))
-      throw std::runtime_error("Skia line measurement failed");
+      throw std::runtime_error("Text line measurement failed");
     return std::move(output.lines);
   });
 }
@@ -299,9 +301,19 @@ struct Mount {
                        .generation = generations.at(view.tag)};
       if (view.componentHandle == ViewShadowNode::Handle())
         item.kind = 1;
-#ifdef UNIKIT_DESKTOP_COMPONENTS
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_CLAY)
       else if (isDesktopGestureComponent(view.componentHandle))
         item.kind = 1;
+#endif
+#ifdef UNIKIT_CLAY
+      else if (view.componentHandle == DesktopStack::Handle() || view.componentHandle == DesktopContent::Handle())
+        item.kind = 1;
+      else if (view.componentHandle == DesktopStackHeader::Handle()) {
+        if (view.props && !static_cast<const StackHeaderProps &>(*view.props).hidden)
+          throw std::runtime_error("Native stack headers require a custom header or headerShown: false on Linux");
+        item.kind = 1;
+        item.screen_hidden = true;
+      }
 #endif
 #if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
       else if (view.componentHandle == DesktopScreen::Handle())
@@ -866,7 +878,8 @@ MountSink makeMount(void *ctx, uint64_t epoch) {
             throw std::runtime_error("Text command delivery failed");
           return;
         }
-#ifdef UNIKIT_DESKTOP_COMPONENTS
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_CLAY)
+        if (!std::holds_alternative<fb_scroll_command>(entry.command)) return;
         auto command = std::get<fb_scroll_command>(entry.command);
         if (!mount->scrollStates.contains(command.tag) || mount->emitters.at(command.tag) != emitter)
           return;

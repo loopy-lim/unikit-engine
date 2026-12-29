@@ -36,7 +36,7 @@ __declspec(dllexport) int open_window(void) {
                   .hCursor = LoadCursorW(NULL, MAKEINTRESOURCEW(32512)),
                   .hbrBackground = (HBRUSH)(COLOR_WINDOW + 1), .lpszClassName = L"UniKitCounter"};
   if (!RegisterClassW(&wc)) return 0;
-  window = CreateWindowExW(0, wc.lpszClassName, L"UniKit Desktop", style, CW_USEDEFAULT,
+  window = CreateWindowExW(0, wc.lpszClassName, L"UniKit Engine", style, CW_USEDEFAULT,
                            CW_USEDEFAULT, 0, 0, NULL, NULL, wc.hInstance, NULL);
   return window && resize(320);
 }

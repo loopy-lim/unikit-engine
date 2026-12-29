@@ -15,7 +15,8 @@ import {checkAnimations} from './animated.mjs';
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'unikit-clay-')));
 const isolated = realpathSync(mkdtempSync(join(tmpdir(), 'unikit-relocated-')));
 const output = join(root, 'built');
-const cli = (...args) => execFileSync(process.execPath, ['bin/unikit-engine.mjs', args[0], root, '--app', 'Counter', ...args.slice(1)], {encoding: 'utf8', timeout: 120000});
+const comparison = process.platform === 'linux' ? ['--standalone'] : [];
+const cli = (...args) => execFileSync(process.execPath, ['bin/unikit-engine.mjs', args[0], root, '--app', 'Counter', ...comparison, ...args.slice(1)], {encoding: 'utf8', timeout: 120000});
 
 async function run(dir, binaries, port) {
   const imageRoot = mkdtempSync(join(root, 'images-'));
@@ -242,7 +243,9 @@ try {
   const installed = claySDK(CLAY_DIR), relocated = claySDK(moved);
   assert.equal(relocated.source, installed.source);
   assert.equal(relocated.sha256, installed.sha256);
-  assert.equal(existsSync(join(moved, process.platform === 'win32' ? 'unikit-desktop.exe' : 'unikit-desktop')), false);
+  for (const binary of ['unikit-engine', 'unikit-desktop']) {
+    assert.equal(existsSync(join(moved, process.platform === 'win32' ? `${binary}.exe` : binary)), false);
+  }
   assert.ok(existsSync(join(moved, 'LYNX-LICENSE')) && existsSync(join(moved, 'LYNX-NOTICE')));
   if (process.platform === 'win32') {
     const portable = spawnSync(join(moved, 'node.exe'), [join(moved, 'src/rust-start.mjs')], {encoding: 'utf8', timeout: 30000, cwd: tmpdir(), env});
@@ -251,7 +254,7 @@ try {
   } else {
     for (const [file, args, signal, expected, previous] of [
       [join(moved, 'start'), [], 'SIGTERM', 143, null],
-      [process.execPath, [join(process.cwd(), 'bin/unikit-engine.mjs'), 'run', root, '--app', 'Counter', '--output', moved], 'SIGINT', 130, '서울🚆'],
+      [process.execPath, [join(process.cwd(), 'bin/unikit-engine.mjs'), 'run', root, '--app', 'Counter', ...comparison, '--output', moved], 'SIGINT', 130, '서울🚆'],
     ]) {
       const child = spawn(file, args, {cwd: tmpdir(), timeout: 30000, env});
       const closed = once(child, 'close');

@@ -1,5 +1,8 @@
 use std::{fs::File, io::Read, path::Path};
 
+#[cfg(all(feature = "raster", target_os = "linux"))]
+pub mod fonts;
+
 pub const MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 pub fn read_asset(root: &Path, uri: &str, limit: usize) -> Option<Vec<u8>> {
@@ -14,6 +17,72 @@ pub fn read_asset(root: &Path, uri: &str, limit: usize) -> Option<Vec<u8>> {
     let mut bytes = vec![0; info.len() as usize];
     file.take(info.len()).read_exact(&mut bytes).ok()?;
     Some(bytes)
+}
+
+#[cfg(feature = "raster")]
+pub struct Raster {
+    pub bytes: Vec<u8>,
+    pub mime: &'static str,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[cfg(feature = "raster")]
+impl Raster {
+    pub fn decodes(&self) -> bool {
+        image::load_from_memory(&self.bytes).is_ok()
+    }
+
+    pub fn crop(self, left: u32, top: u32, right: u32, bottom: u32) -> Option<Self> {
+        if left >= right || top >= bottom || right > self.width || bottom > self.height {
+            return None;
+        }
+        if (left, top, right, bottom) == (0, 0, self.width, self.height) {
+            return Some(self);
+        }
+        let width = right - left;
+        let height = bottom - top;
+        let cropped = image::load_from_memory(&self.bytes)
+            .ok()?
+            .crop_imm(left, top, width, height);
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        cropped.write_to(&mut bytes, image::ImageFormat::Png).ok()?;
+        Some(Self {
+            bytes: bytes.into_inner(),
+            mime: "image/png",
+            width,
+            height,
+        })
+    }
+}
+
+#[cfg(feature = "raster")]
+pub fn raster(root: &Path, uri: &str, limit: usize) -> Option<Raster> {
+    use image::{ImageFormat, ImageReader};
+    let bytes = read_asset(root, uri, limit)?;
+    let format = image::guess_format(&bytes).ok()?;
+    let mime = match format {
+        ImageFormat::Png => "image/png",
+        ImageFormat::Jpeg => "image/jpeg",
+        _ => return None,
+    };
+    let (width, height) = ImageReader::with_format(std::io::Cursor::new(&bytes), format)
+        .into_dimensions()
+        .ok()?;
+    if width == 0
+        || height == 0
+        || width > 4096
+        || height > 4096
+        || width * height > 8 * 1024 * 1024
+    {
+        return None;
+    }
+    Some(Raster {
+        bytes,
+        mime,
+        width,
+        height,
+    })
 }
 
 pub fn remote_key(uri: &str) -> Option<&str> {

@@ -20,6 +20,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <react/renderer/components/root/RootShadowNode.h>
 #include <react/renderer/components/scrollview/ScrollViewShadowNode.h>
 #include <react/renderer/components/view/ConcreteViewShadowNode.h>
 #include <react/renderer/components/view/ViewEventEmitter.h>
@@ -2134,6 +2135,12 @@ public:
     clockNs_ = nowNs;
     expireTimeoutsInternal(nowNs);
     flushOutbox(rt);
+  }
+
+  bool hasActiveGesture() const {
+    for (const auto &[_, h] : handlers_)
+      if (h.trackingPointer && h.state == GestureState::Active) return true;
+    return false;
   }
 
   bool hasPendingTimers() const {

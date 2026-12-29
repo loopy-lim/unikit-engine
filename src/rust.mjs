@@ -1,5 +1,5 @@
 import {execFileSync, spawn} from 'node:child_process';
-import {accessSync, constants, mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {accessSync, constants, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {constants as osConstants, release, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
@@ -24,12 +24,15 @@ const osVersion = process.platform === 'darwin'
 
 const executable = name => name + (process.platform === 'win32' ? '.exe' : '');
 const debug = fileURLToPath(new URL('../runtime/rust/target/debug/', import.meta.url));
-export function rustHost(name = 'unikit-desktop', dir = debug) {
-  const host = join(dir, executable(name));
+export function rustHost(name = 'unikit-engine', dir = debug) {
+  const current = join(dir, executable(name));
+  const host = name === 'unikit-engine' && dir !== debug && !existsSync(current)
+    ? join(dir, executable('unikit-desktop')) : current;
   try {
     accessSync(host, constants.X_OK);
     return host;
   } catch {
+    if (name === 'unikit-fabric' || name === 'unikit-hermes') throw new Error('Missing Clay host: run npm run clay:hermes in the UniKit source checkout');
     if (name === 'unikit-clay') throw new Error('Missing Clay host: run npm run clay:build in the UniKit source checkout');
     throw new Error('Missing Rust desktop host: run npm run rust:build in the UniKit source checkout');
   }
@@ -234,7 +237,8 @@ export async function runRust(p) {
   process.on('SIGTERM', cancel);
   try {
     try {
-      await bundlePortableApp(p, dir);
+      await bundlePortableApp(p, dir, p.desktopFabric ? 'hermes' : 'jsc');
+      if (p.desktopFabric) copyFileSync(init, join(dir, 'init.js'));
     } finally {
       process.off('SIGINT', cancel);
       process.off('SIGTERM', cancel);
@@ -247,7 +251,33 @@ export async function runRust(p) {
 
 const grace = 3000;
 
-export async function launchRust(p, dir, binaries = debug) {
+async function launchFabric(p, dir, binaries) {
+  const host = rustHost('unikit-fabric', binaries);
+  rustHost('unikit-hermes', binaries);
+  const sdk = (await import('./clay-sdk.mjs')).claySDK(binaries === p.pluginDir ? debug : binaries);
+  const child = spawn(host, [p.app, dir, join(p.data, 'storage.sqlite')], {
+    cwd: p.root, stdio: 'inherit', env: {...process.env, UNIKIT_CLAY_LIBRARY: sdk.library, UNIKIT_CLAY_ICU: sdk.icu},
+  });
+  const forward = signal => child.kill(signal);
+  process.on('SIGINT', forward);
+  process.on('SIGTERM', forward);
+  try {
+    await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('exit', (code, signal) => {
+        if (signal === 'SIGINT' || signal === 'SIGTERM') process.exitCode = 128 + osConstants.signals[signal];
+        else if (code !== 0) return reject(new Error(`Fabric host exited: ${signal ?? code}`));
+        resolve();
+      });
+    });
+  } finally {
+    process.off('SIGINT', forward);
+    process.off('SIGTERM', forward);
+  }
+}
+
+export async function launchRust(p, dir, binaries = p.pluginDir ?? debug) {
+  if (p.desktopFabric) return launchFabric(p, dir, binaries);
   const imageRoot = mkdtempSync(join(tmpdir(), 'unikit-images-'));
   let child, lines, signaled;
   const detach = () => { lines?.close(); child?.stdin.end(); };
@@ -260,7 +290,7 @@ export async function launchRust(p, dir, binaries = debug) {
   process.on('SIGTERM', onSignal);
   try {
     const clay = p.engine === 'clay';
-    const host = rustHost(clay ? 'unikit-clay' : 'unikit-desktop', binaries);
+    const host = rustHost(clay ? 'unikit-clay' : 'unikit-engine', binaries);
     const [sdkModule, treeModule] = clay ? await Promise.all([import('./clay-sdk.mjs'), import('./clay-tree.mjs')]) : [];
     if (signaled) return;
     const sdk = sdkModule?.claySDK(binaries);

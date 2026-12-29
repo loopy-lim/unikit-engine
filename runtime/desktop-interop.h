@@ -1,7 +1,7 @@
 #pragma once
 #include <jsi/jsi.h>
 #include "desktop-svg.h"
-#ifndef UNIKIT_PORTABLE
+#if !defined(UNIKIT_PORTABLE) || defined(UNIKIT_CLAY)
 #include "desktop-gestures.h"
 #endif
 
@@ -39,6 +39,8 @@ inline void installDesktopViewConfigs(facebook::jsi::Runtime &rt) {
 #ifndef UNIKIT_PORTABLE
         view("RCTDragDropView", {"mode", "scope", "dropTypes"}, {"DragEnter", "DragOver", "DragLeave", "Drop"});
         view("ContextMenu", {"actions", "disabled"}, {"Press", "Cancel"}, true);
+#endif
+#if !defined(UNIKIT_PORTABLE) || defined(UNIKIT_CLAY)
         facebook::react::addDesktopGestureConfigs(view);
 #endif
         constants.setProperty(rt, "genericDirectEventTypes", js::Object(rt));

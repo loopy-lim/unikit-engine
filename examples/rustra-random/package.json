@@ -1,0 +1,13 @@
+{
+  "name": "unikit-rustra-random",
+  "version": "1.0.0",
+  "private": true,
+  "unikitRustra": {
+    "platforms": ["linux-x64"],
+    "target": "react-native-get-random-values",
+    "versions": ["1.11.0"],
+    "module": "RNGetRandomValues",
+    "cargo": "unikit-rustra-random",
+    "adapter": "adapter.js"
+  }
+}

@@ -6,7 +6,7 @@ import {dirname, join} from 'node:path';
 import {test} from 'node:test';
 import {createContext, runInContext} from 'node:vm';
 import {mobileBridge} from '../src/mobile.mjs';
-import {nativePackages} from '../src/native-packages.mjs';
+import {checkLinuxModule, nativePackages} from '../src/native-packages.mjs';
 import {resolveEntry} from '../src/project.mjs';
 
 function fixture(t) {
@@ -38,6 +38,30 @@ test('project discovery finds hoisted packages without executing native configs 
   assert.equal(nativePackages(app, 'linux', 'rust')[1].adapter, null);
   assert.equal(readFileSync(join(app, 'package.json'), 'utf8'), pkg);
   assert.ok(!existsSync(join(app, 'node_modules')));
+});
+
+test('Linux reports only linked adapters and checks the actual bundled Worklets versions', t => {
+  const {root, put} = fixture(t);
+  put('package.json', JSON.stringify({dependencies: {
+    'react-native-reanimated': '*', 'react-native-worklets': '*', '@react-native-clipboard/clipboard': '*',
+    'react-native-gesture-handler': '*',
+  }}));
+  for (const [name, version] of [['react-native-reanimated', '4.8.1'], ['react-native-worklets', '0.13.0'],
+    ['@react-native-clipboard/clipboard', '1.0.0'], ['react-native-gesture-handler', '2.0.0']]) {
+    put(`node_modules/${name}/package.json`, JSON.stringify({name, version, codegenConfig: {name: 'Spec'}}));
+  }
+  const deps = nativePackages(root, 'linux', 'hermes-fabric');
+  assert.deepEqual(deps.map(d => [d.adapter, d.support]), [
+    ['RNCClipboard', 'partial'], [null, 'version-mismatch'], ['ReanimatedModule', 'partial'], [null, 'version-mismatch'],
+  ]);
+  assert.equal(deps.at(-1).requiredVersion, '0.14.1');
+  assert.throws(() => checkLinuxModule('react-native-worklets', join(root, 'node_modules/react-native-worklets/src/index.ts')),
+    /requires 0.14.1, found 0.13.0/);
+  const reanimated = join(root, 'node_modules/react-native-reanimated/src/index.ts');
+  checkLinuxModule('react-native-reanimated', reanimated);
+  assert.throws(() => checkLinuxModule('react-native-worklets', reanimated), /cannot verify Metro/);
+  assert.throws(() => checkLinuxModule('react-native-gesture-handler', undefined), /cannot verify Metro/);
+  assert.equal(nativePackages(root, 'linux', 'clay').find(d => d.name === 'react-native-reanimated').adapter, null);
 });
 
 test('mobile startup links safe area metrics and uses only a single unambiguous app registration', () => {

@@ -18,6 +18,8 @@
     if (focused !== (state === 'active')) events?.emit('appStateFocusChange', !focused);
   };
   const osVersion = globalThis.__unikitOSVersion;
+  const systemName = globalThis.__unikitSystemName ?? 'macOS';
+  delete globalThis.__unikitSystemName;
   let systemScheme = globalThis.__unikitDark ? 'dark' : 'light';
   delete globalThis.__unikitOSVersion;
   delete globalThis.__unikitDark;
@@ -44,6 +46,13 @@
   }
   const randomBase64 = globalThis.__unikitRandomBase64;
   delete globalThis.__unikitRandomBase64;
+  if (systemName === 'Linux' && globalThis.__unikitNative?.invokeTyped) {
+    const bridge = globalThis.__unikitNative;
+    nativeModuleProxy.Clipboard ??= {
+      async getString() { return bridge.invokeTyped('clipboardRead', {}).text; },
+      setString(text) { bridge.invokeTyped('clipboardWrite', {text}); },
+    };
+  }
   let autoApp = false, windowInsets;
   globalThis.__unikitLink = (adapters, explicitApp) => {
     delete globalThis.__unikitLink;
@@ -79,14 +88,20 @@
     }
     if (adapters.includes('RNCClipboard') && nativeModuleProxy.Clipboard) {
       const clipboard = nativeModuleProxy.Clipboard;
-      nativeModuleProxy.RNCClipboard = {...clipboard, async hasString() { return (await clipboard.getString()).length > 0; }};
+      function unsupported() { throw new Error('Clipboard change subscriptions are unavailable on this host'); }
+      nativeModuleProxy.RNCClipboard = {
+        ...clipboard,
+        async hasString() { return (await clipboard.getString()).length > 0; },
+        setListener: unsupported, removeListener: unsupported, addListener: unsupported, removeListeners: unsupported,
+      };
     }
   };
+  globalThis.__unikitAppName = app => {
+    const keys = globalThis.RN$AppRegistry.getAppKeys?.().filter(key => key !== 'LogBox') ?? [];
+    return autoApp && !keys.includes(app) && keys.length === 1 ? keys[0] : app;
+  };
   globalThis.__unikitRunApplication = app => {
-    const registry = globalThis.RN$AppRegistry;
-    const keys = registry.getAppKeys?.().filter(key => key !== 'LogBox') ?? [];
-    if (autoApp && !keys.includes(app) && keys.length === 1) app = keys[0];
-    registry.runApplication(app, {rootTag: 1, initialProps: {}}, 1);
+    globalThis.RN$AppRegistry.runApplication(__unikitAppName(app), {rootTag: 1, initialProps: {}}, 1);
   };
   if (globalThis.__unikitAnimate) {
     const send = globalThis.__unikitAnimate;
@@ -162,7 +177,7 @@
     NativePerformanceCxx: {now: nativePerformanceNow},
     PlatformConstants: {getConstants: () => ({
       reactNativeVersion: {major: 0, minor: 89, patch: 1, prerelease: null},
-      osVersion, systemName: 'macOS', interfaceIdiom: 'mac', forceTouchAvailable: false, isTesting: false,
+      osVersion, systemName, interfaceIdiom: 'mac', forceTouchAvailable: false, isTesting: false,
     })},
     Appearance: {
       getColorScheme,

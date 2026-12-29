@@ -58,7 +58,7 @@ int main(int argc, char **argv) {
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 120)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
-    window.title = @"UniKit Desktop";
+    window.title = @"UniKit Engine";
     window.releasedWhenClosed = NO;
     window.contentMinSize = NSMakeSize(160, 90);
     Counter *counter = [Counter new];

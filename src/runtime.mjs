@@ -20,7 +20,7 @@ function checkFont(file, budget) {
   if (budget.bytes > fontLimits.total) throw new Error(`Fonts exceed ${fontLimits.total} bytes`);
 }
 
-export function stageAssets(dir, assets) {
+export function stageAssets(dir, assets, fonts) {
   const plan = [];
   const targets = new Set();
   const budget = { files: 0, bytes: 0 };
@@ -39,7 +39,10 @@ export function stageAssets(dir, assets) {
       inside(join(dir, 'assets'), target);
       if (targets.has(target)) throw new Error(`Duplicate asset: ${target}`);
       targets.add(target);
-      if (fontTypes.has(asset.type)) checkFont(file, budget);
+      if (fontTypes.has(asset.type)) {
+        checkFont(file, budget);
+        fonts?.push(target.slice(resolve(dir, 'assets').length + 1));
+      }
       plan.push([file, target]);
     });
   }

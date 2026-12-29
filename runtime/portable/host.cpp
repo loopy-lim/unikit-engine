@@ -1,6 +1,9 @@
 #include "host.h"
 #include <jsi/jsilib.h>
 #include "animation.h"
+#ifdef UNIKIT_CLAY
+#include "worklets.h"
+#endif
 #include <mutex>
 #include "mount.h"
 #include "desktop-components.h"
@@ -31,7 +34,9 @@
 using namespace facebook::react;
 namespace jsi = facebook::jsi;
 #include "desktop-storage.h"
+#ifndef UNIKIT_CLAY
 void installMacPlatform(jsi::Runtime &rt);
+#endif
 namespace {
 struct RequestedComponent {
   ComponentDescriptorProviderRegistry &registry;
@@ -95,11 +100,16 @@ struct Host::Runtime {
   MountSink mount;
   std::shared_ptr<DesktopCommands> commands = std::make_shared<DesktopCommands>(true);
   std::optional<fb_input> press;
+#ifdef UNIKIT_CLAY
+  std::shared_ptr<ClayWorklets> worklets;
+  std::shared_ptr<DesktopGestures> gestures = std::make_shared<DesktopGestures>();
+#else
   struct SizeQuery {
     std::shared_ptr<RemoteImage> image;
     jsi::Function resolve;
   };
   std::vector<SizeQuery> sizes;
+#endif
   std::function<void()> uninstall;
 
   Scene &scene;
@@ -136,6 +146,12 @@ struct Host::Runtime {
       requested.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopRefresh>>());
       requested.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSpinner>>());
       addDesktopSvg(requested);
+#ifdef UNIKIT_CLAY
+      addDesktopGestures(requested);
+      requested.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopStack>>());
+      requested.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopContent>>());
+      requested.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopStackHeader>>());
+#endif
       requested.add(concreteComponentDescriptorProvider<TextInputComponentDescriptor>());
       requested.add(concreteComponentDescriptorProvider<ScrollViewComponentDescriptor>());
       requested.add(concreteComponentDescriptorProvider<ScrollContentViewComponentDescriptor>());
@@ -157,6 +173,11 @@ struct Host::Runtime {
           return jsi::Object::createFromHostObject(rt, std::make_shared<Storage>(rt, queue, path.c_str()));
         }));
     jsi::Object modules(rt);
+#ifdef UNIKIT_CLAY
+    worklets = installWorklets(rt, modules, queue, manager);
+    modules.setProperty(rt, DesktopGestureModule::kModuleName,
+        jsi::Object::createFromHostObject(rt, std::make_shared<DesktopGestureModule>(rt, queue, gestures)));
+#endif
     if (scene.requestFrame) scene.animations = installAnimations(rt, modules, queue, context, manager, scene.requestFrame);
     modules.setProperty(rt, "NativeDOMCxx", jsi::Object::createFromHostObject(rt, std::make_shared<NativeDOM>(queue)));
     modules.setProperty(rt, "NativeMicrotasksCxx", jsi::Object::createFromHostObject(rt, std::make_shared<NativeMicrotasks>(queue)));
@@ -168,8 +189,14 @@ struct Host::Runtime {
           if (count != 2) return jsi::Value::undefined();
           auto resolve = args[1].asObject(rt).asFunction(rt);
           auto uri = args[0].isString() ? args[0].asString(rt).utf8(rt) : std::string{};
+#ifdef UNIKIT_CLAY
+          auto size = scene.imageSize(uri);
+          if (size.width) resolve.call(rt, jsi::Array::createWithElements(rt, size.width, size.height));
+          else resolve.call(rt, jsi::Value::null());
+#else
           if (auto remote = scene.request(uri)) sizes.push_back({std::move(remote), std::move(resolve)});
           else resolveSize(resolve, scene.decode(uri));
+#endif
           return jsi::Value::undefined();
         }));
     rt.global().setProperty(rt, "nativePerformanceNow", jsi::Function::createFromHostFunction(rt,
@@ -177,12 +204,17 @@ struct Host::Runtime {
     manager->registerCommitHook(layout);
   }
   ~Runtime() {
+#ifdef UNIKIT_CLAY
+    gestures->detach(rt);
+    if (worklets) worklets->stop();
+#endif
     if (uninstall) uninstall();
     if (scene.animations) stopAnimations(*scene.animations);
     manager->unregisterCommitHook(layout);
     scheduler->setShadowTreeRevisionConsistencyManager(nullptr);
     queue->tasks.clear();
   }
+#ifndef UNIKIT_CLAY
   void resolveSize(const jsi::Function &resolve, const sk_sp<SkImage> &pixels) {
     if (pixels) resolve.call(rt, jsi::Array::createWithElements(rt, pixels->width(), pixels->height()));
     else resolve.call(rt, jsi::Value::null());
@@ -208,14 +240,31 @@ struct Host::Runtime {
     });
     for (auto &query : completed) resolveSize(query.resolve, query.image->pixels);
   }
+#endif
+  void scroll(const fb_scroll &event) {
+    auto payload = mount.scroll(event);
+#ifdef UNIKIT_CLAY
+    if (event.phase == 0) gestures->onScrollOffset(event.tag, event.x, event.y);
+    if (!payload) return;
+    static constexpr const char *names[]{"onScroll", "onScrollBeginDrag", "onScrollEndDrag",
+                                         "onMomentumScrollBegin", "onMomentumScrollEnd"};
+    if (event.phase == 2) worklets->event(names[event.phase], event.tag, scrollEndDrag(*payload, event));
+    else worklets->event(names[event.phase], event.tag, *payload);
+#endif
+  }
   void drain() {
     for (int i = 0; i < 1000; ++i) {
       rt.drainMicrotasks();
       beat->induce();
       auto task = queue->take();
       if (!task) {
-        if (auto tx = coordinator->pullTransaction()) {
+        if (coordinator->hasPendingTransactions()) {
+          auto tx = coordinator->pullTransaction();
+          if (!tx) continue;
           mount.apply(*tx);
+#ifdef UNIKIT_CLAY
+          gestures->onMount(rt, tx->getMutations());
+#endif
           manager->reportMount(1);
           for (const auto &change : tx->getMutations()) {
             const auto &v = change.newChildShadowView;
@@ -233,6 +282,12 @@ struct Host::Runtime {
         }
         for (auto &entry : commands->take())
           if (auto emitter = entry.emitter.lock()) mount.command(entry, emitter);
+#ifdef UNIKIT_CLAY
+        if (!scene.scrollEvents.empty()) {
+          for (const auto &event : std::exchange(scene.scrollEvents, {})) scroll(event);
+          continue;
+        }
+#endif
         return;
       }
       task(rt);
@@ -250,9 +305,14 @@ Host::Host(std::unique_ptr<jsi::Runtime> engine, const char *init, const char *b
     : runtime(std::make_unique<Runtime>(std::move(engine), scene, std::move(storage), std::move(frame), std::move(work))) {
   auto &r = *runtime;
   try {
+#ifdef UNIKIT_CLAY
+    scene.scrollTo = [this](const fb_scroll_command &command) { scrollTo(command); };
+#endif
     scene.assetRoot = (std::filesystem::canonical(std::filesystem::absolute(bundle).parent_path()) / "assets").string();
     if (install) r.uninstall = install(r.rt, r.queue, scene.assetRoot);
+#ifndef UNIKIT_CLAY
     installMacPlatform(r.rt);
+#endif
     auto global = r.rt.global();
     bool compiled = global.hasProperty(r.rt, "__unikitAotEntry");
     if (compiled) global.getPropertyAsFunction(r.rt, "__unikitAotInit").call(r.rt);
@@ -267,7 +327,11 @@ Host::Host(std::unique_ptr<jsi::Runtime> engine, const char *init, const char *b
     auto tree = std::make_unique<ShadowTree>(1, LayoutConstraints{{w, h}, {w, h}},
         LayoutContext{.pointScaleFactor = scale}, *r.manager, *r.context);
     r.coordinator = tree->getMountingCoordinator();
-    r.manager->startSurface(std::move(tree), app, folly::dynamic::object(), DisplayMode::Visible);
+    std::string name = app;
+#ifdef UNIKIT_CLAY
+    name = global.getPropertyAsFunction(r.rt, "__unikitAppName").call(r.rt, jsi::String::createFromUtf8(r.rt, name)).asString(r.rt).utf8(r.rt);
+#endif
+    r.manager->startSurface(std::move(tree), name, folly::dynamic::object(), DisplayMode::Visible);
     r.drain();
   } catch (const std::exception &error) {
     throw std::runtime_error(error.what());
@@ -297,9 +361,48 @@ void Host::drainPendingTasks() {
   }
   runtime->drain();
 }
+#ifdef UNIKIT_CLAY
+bool Host::moving() const {
+  return WindowHost::moving() || runtime->worklets->pending() || runtime->gestures->hasPendingTimers();
+}
+
+void Host::gesturePointer(const std::string &phase, float x, float y) {
+  auto &r = *runtime;
+  GesturePointerEvent event{.surfaceX = x, .surfaceY = y, .timeNs = now()};
+  if (phase == "down") {
+    event.phase = GesturePointerPhase::Down;
+    auto hit = scene.hit(x, y);
+    r.gestures->handlePointer(r.rt, event, r.gestures->hitPath(hit ? hit->tag : 1));
+  } else {
+    if (phase == "move") event.phase = GesturePointerPhase::Move;
+    else if (phase == "up") event.phase = GesturePointerPhase::Up;
+    else if (phase != "cancel") throw std::runtime_error("Unknown pointer phase");
+    r.gestures->handlePointer(r.rt, event);
+  }
+  bool captured = r.gestures->hasActiveGesture();
+  if (captured || phase == "cancel") cancelGesture();
+  else if (phase == "move") {
+    bool dragging = draggingScroll();
+    drag(x, y);
+    if (!dragging && draggingScroll()) {
+      event.phase = GesturePointerPhase::Cancel;
+      r.gestures->handlePointer(r.rt, event);
+    }
+  } else pointer(x, y, phase == "down");
+  r.drain();
+}
+#endif
 void Host::update() {
   auto &r = *runtime;
+#ifdef UNIKIT_CLAY
+  if (r.gestures->hasPendingTimers()) {
+    r.gestures->tick(r.rt, now());
+    if (r.gestures->hasActiveGesture()) cancelGesture();
+  }
+  if (r.worklets->pending()) r.worklets->tick();
+#else
   r.pollImages(scene);
+#endif
   r.rt.global().getPropertyAsFunction(r.rt, "__frame").call(r.rt, now() / 1e6);
   r.drain();
 }
@@ -333,7 +436,7 @@ void Host::acceptPointer(float x, float y, bool down, std::optional<fb_input> hi
   r.drain();
 }
 void Host::dispatchScroll(const fb_scroll &event) {
-  runtime->mount.scroll(event);
+  runtime->scroll(event);
   runtime->drain();
 }
 void Host::acceptScroll(const fb_scroll &event, uint64_t sequence) {
@@ -358,9 +461,9 @@ void Host::edit(int tag, uint32_t phase, std::string text, int start, int end) {
   }
   if (phase == 1) scene.activeInput = tag;
   if (phase == 4) scene.activeInput = 0;
-  if (phase != 5) scene.dirty = true;
+  if (phase != 5 && phase != 6) scene.dirty = true;
   fb_input input{1, tag, 1, node.props.generation, now(), phase};
-  runtime->mount.edit(input, node.text, node.edits, start, end);
+  runtime->mount.edit(input, phase == 6 ? text : node.text, node.edits, start, end);
   runtime->drain();
 }
 void Host::stop() {
@@ -368,6 +471,8 @@ void Host::stop() {
   auto tree = r.manager->stopSurface(1);
   tree->commitEmptyTree();
   r.drain();
+#ifndef UNIKIT_CLAY
   r.sizes.clear();
+#endif
   if (scene.nodes.size() != 1 || !scene.nodes.at(1).children.empty()) throw std::runtime_error("Surface not drained");
 }

@@ -13,11 +13,7 @@ if [[ $("$bun_bin" --revision) != 1.5.0+9749a871a ||
   exit 1
 fi
 source ./install-js.sh
-(
-  cd "$js"
-  node node_modules/@react-native/codegen/lib/cli/combine/combine-js-to-schema-cli.js schema.json node_modules/react-native-reanimated/src/specs
-  node node_modules/react-native/scripts/generate-specs-cli.js -p ios -s schema.json -o generated -n rnreanimated -t components
-)
+bash ./codegen-reanimated.sh "$js"
 cmake -S . -B "$FB_DESKTOP/cmake" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
   -DDESKTOP_RUNTIME=ON -DREANIMATED_ROOT="$js/node_modules/react-native-reanimated" \
   -DRN="$js/node_modules/react-native/ReactCommon" -DDEPS="$cache/native" \

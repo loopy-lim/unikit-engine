@@ -173,7 +173,7 @@ fn main() -> ExitCode {
     match launch() {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("unikit-desktop: {message}");
+            eprintln!("unikit-engine: {message}");
             ExitCode::FAILURE
         }
     }

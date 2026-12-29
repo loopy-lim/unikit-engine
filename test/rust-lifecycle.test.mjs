@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {test} from 'node:test';
@@ -79,8 +79,8 @@ function fixture(t, code, config) {
   const root = temporary(t, 'unikit-lifecycle-');
   const binaries = join(root, 'bin');
   mkdirSync(binaries);
-  for (const name of ['unikit-desktop', 'unikit-network']) {
-    writeFileSync(join(binaries, name), name === 'unikit-desktop' ? hostStub : networkStub);
+  for (const name of ['unikit-engine', 'unikit-network']) {
+    writeFileSync(join(binaries, name), name === 'unikit-engine' ? hostStub : networkStub);
     chmodSync(join(binaries, name), 0o755);
   }
   const record = join(root, 'record');
@@ -127,6 +127,13 @@ await runRust(JSON.parse(process.argv[2]));
   return {p: {root, app: 'Lifecycle', entry: 'index.js'}, runner, record,
     out: () => existsSync(record) ? readFileSync(record, 'utf8').trim().split('\n').at(-1) : undefined};
 }
+
+test('run still opens packages created before the engine rename', {skip: !posix}, async t => {
+  const f = fixture(t, app(mount), {exit: true});
+  renameSync(join(f.binaries, 'unikit-engine'), join(f.binaries, 'unikit-desktop'));
+  await launchRust(f.p, f.dir, f.binaries);
+  reaped(f, f.dir);
+});
 
 test('IPC failures reap the Rust host and drop its image cache after exit', {skip: !posix}, async t => {
   const cases = [

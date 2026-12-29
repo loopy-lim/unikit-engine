@@ -41,7 +41,7 @@ def exercise(out, lib, conn, env, app):
             for i in range(count.value):
                 name = c.c_char_p()
                 if lib.XFetchName(conn, c.c_ulong(children[i]), c.byref(name)):
-                    if name.value == b'UniKit Desktop':
+                    if name.value == b'UniKit Engine':
                         targets.add(children[i])
                     lib.XFree(name)
         finally:

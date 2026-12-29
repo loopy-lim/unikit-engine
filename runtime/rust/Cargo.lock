@@ -3343,6 +3343,7 @@ checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
 name = "unikit-assets"
 version = "0.1.0"
 dependencies = [
+ "image",
  "rustix 1.1.7",
 ]
 
@@ -3379,7 +3380,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "unikit-desktop"
+name = "unikit-engine"
 version = "0.1.0"
 dependencies = [
  "serde_json",
@@ -3399,6 +3400,28 @@ dependencies = [
  "reqwest",
  "tokio",
  "tokio-tungstenite",
+]
+
+[[package]]
+name = "unikit-fabric"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "libloading",
+ "rustix 1.1.7",
+ "serde_json",
+ "softbuffer",
+ "unikit-assets",
+ "winit",
+]
+
+[[package]]
+name = "unikit-fabric-desktop"
+version = "0.1.0"
+dependencies = [
+ "libloading",
+ "rustix 1.1.7",
+ "serde_json",
 ]
 
 [[package]]

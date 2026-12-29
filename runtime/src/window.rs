@@ -893,7 +893,7 @@ impl ApplicationHandler<Event> for Desktop {
         match Display::open(
             events,
             if self.live {
-                "UniKit Desktop"
+                "UniKit Engine"
             } else {
                 "Fabric • Native layout probe"
             },

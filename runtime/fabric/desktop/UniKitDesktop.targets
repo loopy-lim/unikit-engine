@@ -1,0 +1,26 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Microsoft.ReactNative'">
+    <UniKitFabricDir>$(MSBuildProjectDirectory)\Fabric</UniKitFabricDir>
+    <UniKitMountDir>$(MSBuildThisFileDirectory)</UniKitMountDir>
+    <UniKitSharedFabric>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..', 'Shared'))..\Microsoft.ReactNative\Fabric</UniKitSharedFabric>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(UniKitMountDir)' != ''">
+    <ClCompile Remove="$(UniKitSharedFabric)\FabricUIManagerModule.cpp;$(UniKitSharedFabric)\Composition\ReactNativeIsland.cpp" />
+    <ClCompile Include="$(UniKitMountDir)FabricUIManagerModule.cpp;$(UniKitMountDir)ReactNativeIsland.cpp">
+      <AdditionalIncludeDirectories>$(UniKitFabricDir);$(UniKitFabricDir)\Composition;%(ClCompile.AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemGroup>
+  <ItemDefinitionGroup Condition="'$(UniKitMountDir)' != ''">
+    <Link>
+      <AdditionalDependencies>$(UniKitMountDir)unikit_fabric_desktop.lib;kernel32.lib;ntdll.lib;userenv.lib;ws2_32.lib;dbghelp.lib;synchronization.lib;%(Link.AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <Target Name="UniKitCheckMount" BeforeTargets="PrepareForBuild" Condition="'$(UniKitMountDir)' != ''">
+    <ItemGroup>
+      <UniKitMountSources Include="@(ClCompile)" Condition="'%(ClCompile.Filename)' == 'FabricUIManagerModule' Or '%(ClCompile.Filename)' == 'ReactNativeIsland'" />
+    </ItemGroup>
+    <Error Condition="'@(UniKitMountSources->Count())' != '2'" Text="Unexpected RNW mount sources; refusing duplicate compilation" />
+    <Error Condition="'$(Platform)' != 'x64' Or '$(Configuration)' != 'Release'" Text="UniKit desktop requires Release x64" />
+    <Error Condition="!Exists('$(UniKitMountDir)unikit_fabric_desktop.lib')" Text="Missing UniKit desktop static library" />
+  </Target>
+</Project>

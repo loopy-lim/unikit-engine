@@ -11,6 +11,21 @@ inline constexpr char safeViewName[] = "RNCSafeAreaView";
 using DesktopSafeView = ConcreteViewShadowNode<safeViewName, ViewProps, ViewEventEmitter>;
 inline constexpr char screenContainerName[] = "RNSScreenContainer";
 using DesktopScreenContainer = ConcreteViewShadowNode<screenContainerName, ViewProps, ViewEventEmitter>;
+#ifdef UNIKIT_CLAY
+inline constexpr char stackName[] = "RNSScreenStack";
+inline constexpr char contentName[] = "RNSScreenContentWrapper";
+inline constexpr char headerName[] = "RNSScreenStackHeaderConfig";
+using DesktopStack = ConcreteViewShadowNode<stackName, ViewProps, ViewEventEmitter>;
+using DesktopContent = ConcreteViewShadowNode<contentName, ViewProps, ViewEventEmitter>;
+class StackHeaderProps final : public ViewProps {
+public:
+  bool hidden = false;
+  StackHeaderProps() = default;
+  StackHeaderProps(const PropsParserContext &context, const StackHeaderProps &source, const RawProps &raw)
+      : ViewProps(context, source, raw), hidden(convertRawProp(context, raw, "hidden", source.hidden, false)) {}
+};
+using DesktopStackHeader = ConcreteViewShadowNode<headerName, StackHeaderProps, ViewEventEmitter>;
+#endif
 inline constexpr char screenNavName[] = "RNSScreenNavigationContainer";
 using DesktopNavigation = ConcreteViewShadowNode<screenNavName, ViewProps, ViewEventEmitter>;
 inline constexpr char refreshName[] = "PullToRefreshView";

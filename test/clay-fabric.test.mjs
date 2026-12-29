@@ -4,8 +4,45 @@ import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, w
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {test} from 'node:test';
+import {runInNewContext} from 'node:vm';
 import {fabricProject, installAndroidRenderer, stageProject} from '../src/fabric-mobile.mjs';
 import {project} from '../src/project.mjs';
+
+test('Fabric draws mounted text and views without asking Clay for measurements or input', () => {
+  const source = readFileSync(new URL('../runtime/rust/clay/src/fabric.lynxml', import.meta.url), 'utf8');
+  const page = {children: []}, handlers = {}, output = [];
+  runInNewContext(source.split('<script thread="main">')[1].split('</script>')[0], {
+    lynx: {
+      module: () => ({invoke: (_, json) => output.push(JSON.parse(json))}),
+      getEngine: () => ({addEventListener: (name, callback) => { handlers[name] = callback; }}),
+    },
+    __CreatePage: () => page, __GetElementUniqueID: () => 1,
+    __CreateElement: kind => ({kind, children: []}), __CreateRawText: text => ({text}),
+    __SetInlineStyles(el, style) { el.style = style; },
+    __SetAttribute(el, name, value) { el[name] = value; },
+    __AppendElement(parent, el) { parent.children.push(el); },
+    __RemoveElement(parent, el) { parent.children.splice(parent.children.indexOf(el), 1); },
+    __InsertElementBefore(parent, el, before) { parent.children.splice(parent.children.indexOf(before), 0, el); },
+    __FlushElementTree() { output.push('flush'); },
+  });
+  const text = (value, attrs) => ({kind: 'text', style: 'color:red;', attrs,
+    children: [{kind: 'raw-text', attrs: {text: value}, children: []}]});
+  const view = {kind: 'view', attrs: {}, style: 'left:10px;', children: []};
+  const update = (revision, tree) => handlers[revision === 1 ? '__RenderPage' : '__UpdatePage']({data: [{type: 'commit', revision, tree}]});
+  update(1, [text('한글', {'text-maxline': '1'}), view]);
+  const label = page.children[0];
+  assert.equal(label['text-maxline'], '1');
+  update(2, [text('변경', {})]);
+  assert.equal(page.children.length, 1);
+  assert.equal(label, page.children[0]);
+  assert.equal(label['text-maxline'], null);
+  assert.deepEqual(label.children, [{text: '변경'}]);
+  update(3, [view]);
+  assert.equal(page.children[0].style, 'left:10px;');
+  update(4, []);
+  assert.deepEqual(page.children, []);
+  assert.deepEqual(output, [1, 2, 3, 4].flatMap(revision => ['flush', {type: 'layout', revision}]));
+});
 
 function fixture(t) {
   const base = mkdtempSync(join(tmpdir(), 'fabric-build-'));
@@ -83,5 +120,5 @@ test('mobile Clay rejects missing native projects before SDK bootstrap; comparis
   assert.equal(android.status, 1);
   assert.match(android.stderr, /Missing native React Native project.*--standalone/);
   assert.doesNotMatch(android.stderr, /preparing|cargo|gradlew/);
-  assert.match(cli('--standalone', '--platform', 'linux').stderr, /--standalone requires mobile Clay/);
+  assert.match(cli('--standalone', '--platform', 'windows').stderr, /--standalone requires Linux or mobile Clay/);
 });
