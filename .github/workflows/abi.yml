@@ -36,7 +36,13 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: >-
+      ${{ matrix.os == 'macos-latest' && github.repository_id == '1514946341' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          github.ref == 'refs/heads/main' && github.event.sender.id == 45393030 &&
+          github.actor_id == '45393030' && github.triggering_actor == 'loopy-lim' &&
+          fromJSON(format('["git-tester-macos","mac-{0}-{1}-rust-desktop"]', github.run_id, github.run_attempt)) ||
+          matrix.os }}
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 120 || 20 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
