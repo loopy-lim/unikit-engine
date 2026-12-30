@@ -13,11 +13,13 @@ flock 9
 out=$PWD/runtime/rust/target/debug
 codecs=$PWD/.build/rustra
 build=$PWD/.build/clay-rn
+libraries=
 if [[ $# -eq 0 ]]; then
   cargo build --locked --manifest-path runtime/portable/core/Cargo.toml --release --target-dir "$codecs/target"
 else
   [[ $# -eq 1 && $1 =~ ^[a-f0-9]{64}$ ]] || { echo 'Invalid Rustra plugin key' >&2; exit 1; }
   out=$PWD/.build/rustra-plugins/$1
+  libraries=$(<"$out/crate/linux-libraries")
   codecs=$out/rustra
   build=$out/clay-rn
   cargo build --manifest-path "$out/crate/Cargo.toml" --release --target-dir "$codecs/target"
@@ -28,7 +30,7 @@ hermes=$cache/hermes-hermes-v260318099.0.9
 cmake -S runtime -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
   -DREANIMATED_ROOT="$PWD/.build/js/node_modules/react-native-reanimated" \
   -DDESKTOP_RUNTIME=ON -DUNIKIT_CLAY=ON -DRN="$PWD/.build/js/node_modules/react-native/ReactCommon" \
-  -DDEPS="$cache/native" -DHERMES="$hermes" -DHERMES_BUILD="$cache/build" -DRUSTRA="$codecs"
+  -DDEPS="$cache/native" -DHERMES="$hermes" -DHERMES_BUILD="$cache/build" -DRUSTRA="$codecs" -DUNIKIT_PLUGIN_LIBRARIES="$libraries"
 cmake --build "$build" --target unikit-hermes -j"${JOBS:-8}"
 install -m755 "$build/unikit-hermes" "$out/unikit-hermes.tmp"
 mv -f "$out/unikit-hermes.tmp" "$out/unikit-hermes"

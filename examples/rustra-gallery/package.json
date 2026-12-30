@@ -1,0 +1,19 @@
+{
+  "name": "unikit-rustra-gallery",
+  "version": "1.0.0",
+  "private": true,
+  "unikitRustra": {
+    "platforms": ["linux-x64"],
+    "scope": "app",
+    "target": "AdFreeGallery",
+    "versions": ["0.0.1"],
+    "module": "GalleryModule",
+    "cargo": "unikit-rustra-gallery",
+    "adapter": "adapter.js",
+    "appBinding": {
+      "source": "src/galleryNative.ts",
+      "sha256": "b5562677c82f47a330559bdef16592971b2c340093387f97d0467d252a1ae6ea",
+      "replacement": "gallery.js"
+    }
+  }
+}

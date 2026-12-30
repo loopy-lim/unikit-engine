@@ -1,0 +1,56 @@
+{
+  "name": "unikit-rustra-peer",
+  "version": "1.0.0",
+  "private": true,
+  "unikitRustra": [
+    {
+      "platforms": ["linux-x64"],
+      "scope": "app",
+      "target": "com.devanshu.peercall",
+      "versions": ["0.0.1"],
+      "module": "PeerCall",
+      "cargo": "unikit-rustra-peer",
+      "adapter": "peer.js",
+      "appBinding": [
+        {
+          "source": "src/native/PeerCallVideoView.tsx",
+          "sha256": "76a6f49e018bedb60a61e2cdf9b94dfab0f9ad393a3758e06dbc12039ada8c2e",
+          "replacement": "video.js"
+        },
+        {
+          "source": "src/hooks/usePermissions.ts",
+          "sha256": "8f3c93b1a04fab4f800c4dd7e15c3e3f3803ac72d61394c3bd562ae85acc2a11",
+          "replacement": "permissions.js"
+        }
+      ],
+      "linuxLibraries": ["datachannel", "opus", "asound", "avcodec", "swscale", "avutil"]
+    },
+    {
+      "platforms": ["linux-x64"],
+      "scope": "app",
+      "target": "AssignmentApp",
+      "versions": ["0.0.1"],
+      "module": "LocalPeerCall",
+      "cargo": "unikit-rustra-peer",
+      "adapter": "local.js",
+      "appBinding": [
+        {
+          "source": "src/specs/LocalPeerVideoViewNativeComponent.ts",
+          "sha256": "eca5c7e740142ca2ce8b3c51d306c9d1ddeb09ea211c9bb4e54f9a60818753aa",
+          "replacement": "video.js"
+        },
+        {
+          "source": "src/utils/roomId.ts",
+          "sha256": "51721fd5370e8c3536fb2f0fc0457504629188d56c4dd174a0b06706e5865c76",
+          "replacement": "room.js"
+        },
+        {
+          "source": "src/utils/permissions.ts",
+          "sha256": "f775d7093528e55b82141f4161c824db65de88ace54b82e1c4be0550154407cf",
+          "replacement": "permissions.js"
+        }
+      ],
+      "linuxLibraries": ["datachannel", "opus", "asound", "avcodec", "swscale", "avutil"]
+    }
+  ]
+}

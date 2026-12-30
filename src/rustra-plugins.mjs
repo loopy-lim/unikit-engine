@@ -28,33 +28,56 @@ export function rustraPlugins(p, selected = []) {
   const names = new Set(selected);
   if (names.size !== selected.length) throw new Error('Duplicate --rustra-plugin');
   const plugins = [];
+  const bound = new Set();
   for (const name of new Set([...selected, ...Object.keys(dependencies)])) {
     const enabled = names.has(name);
     const dep = installed(name);
-    const spec = dep?.pkg.unikitRustra;
+    const metadata = dep?.pkg.unikitRustra;
     if (!enabled) {
-      if (spec) plugins.push({name, version: dep.pkg.version, status: 'disabled'});
+      if (metadata) plugins.push({name, version: dep.pkg.version, status: 'disabled'});
       continue;
     }
-    if (!spec || dep.pkg.name !== name) throw new Error(`${name}: expected an installed direct dependency with unikitRustra metadata`);
-    const {platforms, target, versions, module, cargo, adapter} = spec;
+    if (!metadata || dep.pkg.name !== name) throw new Error(`${name}: expected an installed direct dependency with unikitRustra metadata`);
+    const matches = Array.isArray(metadata) ? metadata.filter(item => item?.scope === 'app' && item.target === pkg.name) : [metadata];
+    if (matches.length !== 1) throw new Error(`${name}: expected exactly one app binding for ${pkg.name}`);
+    const spec = matches[0];
+    const {platforms, target, versions, module, cargo, adapter, scope = 'package'} = spec;
     if (!Array.isArray(platforms) || !platforms.includes('linux-x64')) throw new Error(`${name}: unsupported platform linux-x64`);
-    if (typeof target !== 'string' || !npmName.test(target) || !Array.isArray(versions) || !versions.length ||
+    const local = scope === 'app';
+    const validTarget = typeof target === 'string' && (npmName.test(target) || (local && /^[A-Za-z0-9][\w.-]*$/.test(target)));
+    if ((!local && scope !== 'package') || !validTarget ||
+        !Array.isArray(versions) || !versions.length ||
         !versions.every(v => typeof v === 'string' && v) || typeof module !== 'string' || !/^[A-Za-z][\w]*$/.test(module) ||
         typeof cargo !== 'string' || !/^[A-Za-z][\w-]*$/.test(cargo) || typeof adapter !== 'string' || !adapter.endsWith('.js')) {
       throw new Error(`${name}: invalid unikitRustra metadata`);
     }
-    const actual = installed(target);
+    const actual = local ? {pkg, dir: p.root} : installed(target);
     if (actual?.pkg.name !== target || !versions.includes(actual.pkg.version)) {
       throw new Error(`${name}: expected ${target} ${versions.join(' or ')}, found ${actual?.pkg.version ?? 'not installed'}`);
     }
-    const native = p.nativePackages?.find(dep => dep.name === target);
-    if (native?.adapter || plugins.some(plugin => plugin.target === target || plugin.module === module) ||
+    const native = !local && p.nativePackages?.find(dep => dep.name === target && dep.scope !== 'app');
+    if (native?.adapter || plugins.some(plugin => (!local && plugin.scope !== 'app' && plugin.target === target) || plugin.module === module) ||
         p.nativePackages?.some(dep => dep.adapter === module)) throw new Error(`${name}: conflicting adapter for ${target} / ${module}`);
+    const bindings = (Array.isArray(spec.appBinding) ? spec.appBinding : spec.appBinding === undefined ? [] : [spec.appBinding]).map(item => {
+      const {source, sha256, replacement} = item ?? {};
+      if (!local || typeof source !== 'string' || !/^src\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.[jt]sx?$/.test(source) ||
+          source.split('/').includes('node_modules') ||
+          typeof replacement !== 'string' || !replacement.endsWith('.js')) throw new Error(`${name}: invalid app binding`);
+      const path = file(p.root, source);
+      if (path !== join(p.root, source) || digest(readFileSync(path)) !== sha256 || bound.has(path)) {
+        throw new Error(`${name}: unexpected or duplicate app binding ${source}`);
+      }
+      bound.add(path);
+      return {path, sha256, replacement: file(dep.dir, replacement)};
+    });
+    const libraries = spec.linuxLibraries ?? [];
+    if (!Array.isArray(libraries) || !libraries.every(lib => typeof lib === 'string' && /^[A-Za-z][A-Za-z0-9_.+-]{0,63}$/.test(lib))) {
+      throw new Error(`${name}: invalid Linux link libraries`);
+    }
     file(dep.dir, 'Cargo.toml');
-    plugins.push({name, version: dep.pkg.version, status: 'selected', target, targetVersion: actual.pkg.version,
-      targetDir: actual.dir, module, cargo, dir: dep.dir, adapter: file(dep.dir, adapter)});
-    const link = {adapter: module, support: 'plugin', plugin: name};
+    plugins.push({name, version: dep.pkg.version, status: 'selected', target, targetVersion: actual.pkg.version, ...(bindings.length && {bindings}),
+      ...(libraries.length && {libraries}), ...(local ? {scope} : {targetDir: actual.dir}), module, cargo, dir: dep.dir, adapter: file(dep.dir, adapter)});
+    const link = {adapter: module, support: 'plugin', plugin: name, ...(local && {scope})};
     if (native) Object.assign(native, link);
     else p.nativePackages.push({name: target, version: actual.pkg.version, ...link});
   }
@@ -73,6 +96,7 @@ export function generateRustraCrate(p) {
     const path = join(dir, name);
     if (!existsSync(path) || readFileSync(path, 'utf8') !== text) writeFileSync(path, text);
   };
+  write('linux-libraries', [...new Set(plugins.flatMap(plugin => plugin.libraries ?? []))].join(';'));
   write('Cargo.toml', `[workspace]
 [package]
 name = "unikit-plugin-host"

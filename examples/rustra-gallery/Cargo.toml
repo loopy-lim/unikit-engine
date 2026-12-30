@@ -1,0 +1,15 @@
+[package]
+name = "unikit-rustra-gallery"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+unikit-bridge = "=0.13.1"
+serde = { version = "1", features = ["derive"] }
+schemars = "0.8"
+serde_json = "1"
+rustix = { version = "1", features = ["fs"] }
+base64 = "0.22"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+tempfile = "3"

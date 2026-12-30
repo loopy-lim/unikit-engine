@@ -1,7 +1,7 @@
 import {createRequire} from 'node:module';
 import {dirname, join} from 'node:path';
 import {existsSync, realpathSync, unlinkSync, writeFileSync} from 'node:fs';
-import {inside} from './project.mjs';
+import {inside, json} from './project.mjs';
 import {fileURLToPath} from 'node:url';
 import {appFonts, mergeFonts, metroConfig, stageAssets} from './runtime.mjs';
 import {checkLinuxModule} from './native-packages.mjs';
@@ -20,6 +20,18 @@ export async function bundlePortableApp(p, dir, engine = 'jsc') {
     ['Modal/Modal', 'Modal'],
     ['../src/private/components/virtualview/VirtualView', 'VirtualView'],
   ].map(([file, name]) => [join(libraries, `${file}.js`), join(components, `${name}.tsx`)]));
+  const stackAdapter = join(components, 'NativeStackView.tsx');
+  let stackView;
+  if (p.desktopFabric) {
+    const name = '@react-navigation/native-stack';
+    const manifest = require.resolve.paths(name)?.map(base => join(base, name, 'package.json')).find(existsSync);
+    if (manifest && json(manifest).version === '7.21.2') {
+      const root = dirname(realpathSync(manifest));
+      for (const file of ['lib/module/views/NativeStackView.native.js', 'src/views/NativeStackView.native.tsx']) {
+        overrides.set(join(root, file), stackAdapter);
+      }
+    }
+  }
   if (p.nativePackages?.some(dep => dep.adapter === 'IntlLocalize')) {
     const dist = dirname(dirname(require.resolve('react-native-localize')));
     for (const format of ['module', 'commonjs']) {
@@ -35,6 +47,9 @@ export async function bundlePortableApp(p, dir, engine = 'jsc') {
   const plugins = p.rustraPlugins?.filter(plugin => plugin.status === 'selected') ?? [];
   const pluginEntry = join(dir, 'plugins.js');
   if (plugins.length) {
+    for (const plugin of plugins) {
+      for (const {path, replacement} of plugin.bindings ?? []) overrides.set(path, replacement);
+    }
     config.watchFolders.push(dir, ...plugins.map(plugin => plugin.dir));
     config.cacheVersion += `-rustra-${p.pluginKey}`;
     writeFileSync(pluginEntry, `const modules = globalThis.nativeModuleProxy;
@@ -65,17 +80,21 @@ require('unikit:original');
     if (context.originModulePath.startsWith(components) && name === 'unikit:fabric') {
       return {type: 'sourceFile', filePath: join(libraries, 'ReactNative/FabricUIManager.js')};
     }
-    if (context.originModulePath.startsWith(components) && !name.startsWith('.')) {
+    if (context.originModulePath === stackAdapter) {
+      if (name === 'unikit:native-stack') return {type: 'sourceFile', filePath: stackView};
+      context = {...context, originModulePath: stackView};
+    } else if (context.originModulePath.startsWith(components) && !name.startsWith('.')) {
       context = {...context, originModulePath: app};
     }
     const result = (resolve ?? context.resolveRequest)(context, name, platform);
     if (p.desktopFabric) checkLinuxModule(name, result.filePath);
     for (const plugin of plugins) {
-      if (name !== plugin.target && !name.startsWith(`${plugin.target}/`)) continue;
+      if (plugin.scope === 'app' || (name !== plugin.target && !name.startsWith(`${plugin.target}/`))) continue;
       if (!result.filePath) throw new Error(`${plugin.name}: cannot verify Metro resolution for ${name}`);
       inside(plugin.targetDir, realpathSync(result.filePath));
     }
     const replacement = overrides.get(result.filePath);
+    if (replacement === stackAdapter) stackView = result.filePath;
     return replacement ? {type: 'sourceFile', filePath: replacement} : result;
   };
   const beforeMain = config.serializer.getModulesRunBeforeMainModule;

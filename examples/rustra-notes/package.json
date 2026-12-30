@@ -1,0 +1,14 @@
+{
+  "name": "unikit-rustra-notes",
+  "version": "1.0.0",
+  "private": true,
+  "unikitRustra": {
+    "platforms": ["linux-x64"],
+    "scope": "app",
+    "target": "voice-note-android",
+    "versions": ["0.0.1"],
+    "module": "Notes",
+    "cargo": "unikit-rustra-notes",
+    "adapter": "adapter.js"
+  }
+}

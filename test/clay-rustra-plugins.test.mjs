@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {nativePackages} from '../src/native-packages.mjs';
-import {json} from '../src/project.mjs';
+import {digest, json} from '../src/project.mjs';
 import {generateRustraCrate, rustraPlugins} from '../src/rustra-plugins.mjs';
 
 function fixture(t) {
@@ -49,6 +49,59 @@ test('Rustra metadata is inert until explicitly selected; generated crate retain
   assert.match(source, /plugin0::register_commands/);
   assert.ok(!existsSync(join(plugin, 'Cargo.lock')));
   assert.ok(!existsSync(join(plugin, 'target')));
+});
+
+test('App-scoped Rustra modules match the app itself, not an installed dependency', t => {
+  const {root, name, plugin, plan} = fixture(t);
+  const manifest = join(root, 'package.json');
+  const spec = json(join(plugin, 'package.json'));
+  const target = spec.unikitRustra.target;
+  writeFileSync(join(plugin, 'package.json'), JSON.stringify({...spec, unikitRustra: {...spec.unikitRustra, scope: 'app'}}));
+  writeFileSync(manifest, JSON.stringify({...json(manifest), name: 'another-app', version: '1.11.0'}));
+  assert.throws(() => plan(name), /expected react-native-get-random-values/);
+  writeFileSync(manifest, JSON.stringify({name: target, version: '1.11.0', devDependencies: {[name]: '*'}}));
+  const app = plan(name);
+  assert.equal(app.rustraPlugins[0].scope, 'app');
+  assert.equal(app.nativePackages.find(item => item.plugin === name).scope, 'app');
+  writeFileSync(manifest, JSON.stringify({...json(manifest), version: '1.10.0'}));
+  assert.throws(() => plan(name), /found 1.10.0/);
+  writeFileSync(manifest, JSON.stringify({name: target, version: '1.11.0'}));
+  assert.throws(() => plan(name), /installed direct dependency/);
+});
+
+test('App bindings pin the exact local source and validate native link names before building', t => {
+  const {root, name, plugin, plan} = fixture(t);
+  const path = join(plugin, 'package.json');
+  const spec = json(path);
+  const binding = {source: 'src/Native.tsx', sha256: digest('original'), replacement: 'adapter.js'};
+  const app = {...spec.unikitRustra, scope: 'app', target: 'Gallery', appBinding: binding, linuxLibraries: ['opus']};
+  const save = (...items) => writeFileSync(path, JSON.stringify({...spec, unikitRustra: items}));
+  writeFileSync(join(root, 'package.json'), JSON.stringify({name: 'Gallery', version: '1.11.0', dependencies: {[name]: '*'}}));
+  mkdirSync(join(root, 'src'));
+  const original = join(root, binding.source);
+  writeFileSync(original, 'original');
+  symlinkSync(original, join(root, 'src/link.ts'));
+  save({...app, target: 'Other'}, app);
+  assert.equal(plan().rustraPlugins[0].bindings, undefined);
+  const selected = plan(name);
+  assert.deepEqual(selected.rustraPlugins[0].bindings, [{path: original, sha256: binding.sha256, replacement: join(plugin, 'adapter.js')}]);
+  generateRustraCrate({...selected, pluginDir: join(root, 'build')});
+  assert.equal(readFileSync(join(root, 'build/crate/linux-libraries'), 'utf8'), 'opus');
+  save(app, app);
+  assert.throws(() => plan(name), /exactly one/);
+  for (const source of ['src/link.ts', 'src/../src/Native.tsx', 'src/node_modules/foo.js', 'index.js']) {
+    save({...app, appBinding: {...binding, source}});
+    assert.throws(() => plan(name), /app binding/);
+  }
+  save({...app, appBinding: [binding, binding]});
+  assert.throws(() => plan(name), /duplicate app binding/);
+  for (const lib of ['-lfoo', 'a;bad', '../bad', 'foo bar', '$<CONFIG>']) {
+    save({...app, linuxLibraries: [lib]});
+    assert.throws(() => plan(name), /invalid Linux link/);
+  }
+  save(app);
+  writeFileSync(original, 'changed');
+  assert.throws(() => plan(name), /unexpected or duplicate/);
 });
 
 test('Rustra rejects mismatches, duplicate selections and adapters outside their package', t => {

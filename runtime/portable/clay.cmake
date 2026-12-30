@@ -19,4 +19,4 @@ target_link_options(unikit-hermes PRIVATE -Wl,--gc-sections)
 target_link_libraries(unikit-hermes PRIVATE -Wl,--start-group fabric modules native_runtime
   "${RUSTRA}/target/release/libunikit_engine_core.a" "${HERMES_BUILD}/lib/libhermesvm_a.a"
   "${HERMES_BUILD}/jsi/libjsi.a" "${HERMES_BUILD}/external/boost/boost_1_86_0/libs/context/libboost_context.a"
-  "${DEPS}/glog/lib/libglog.a" -Wl,--end-group PkgConfig::PANGO double-conversion fmt atomic sqlite3 icui18n icuuc dl pthread)
+  "${DEPS}/glog/lib/libglog.a" -Wl,--end-group PkgConfig::PANGO double-conversion fmt atomic sqlite3 icui18n icuuc dl pthread ${UNIKIT_PLUGIN_LIBRARIES})

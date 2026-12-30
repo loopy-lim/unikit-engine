@@ -1,0 +1,13 @@
+{
+  "name": "unikit-rustra-device-info",
+  "version": "1.0.0",
+  "private": true,
+  "unikitRustra": {
+    "platforms": ["linux-x64"],
+    "target": "react-native-device-info",
+    "versions": ["15.0.2"],
+    "module": "RNDeviceInfo",
+    "cargo": "unikit-rustra-device-info",
+    "adapter": "adapter.js"
+  }
+}
