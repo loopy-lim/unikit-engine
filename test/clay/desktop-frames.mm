@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #include "UniKitScene.h"
+#define UNIKIT_PRESENT
 #include "UniKitFramePump.h"
 #include <cstdio>
 
@@ -21,9 +22,31 @@ static bool waitFor(uint32_t expected) {
   return pixel == expected;
 }
 
+static bool checkLayer() {
+  UniKitAppKitLayer *overlay = [[UniKitAppKitLayer alloc] initWithFrame:NSMakeRect(0, 0, 2, 2)];
+  uint32_t data[] = {0xff1234ab, 0, 0, 0xffc04020};
+  if (![overlay presentPixels:data width:2 height:2] || [overlay hitTest:NSMakePoint(1, 1)] ||
+      overlay.acceptsFirstResponder) return false;
+  data[0] = 0;
+  CGImageRef image = [overlay.image CGImageForProposedRect:nullptr context:nil hints:nil];
+  if (!image) return false;
+  uint32_t output[4] = {};
+  CGColorSpaceRef colors = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef context = CGBitmapContextCreate(output, 2, 2, 8, 8, colors,
+      (CGBitmapInfo)kCGBitmapByteOrder32Little | (CGBitmapInfo)kCGImageAlphaPremultipliedFirst);
+  CGColorSpaceRelease(colors);
+  if (!context) return false;
+  CGContextDrawImage(context, CGRectMake(0, 0, 2, 2), image);
+  CGContextRelease(context);
+  [overlay setFrameSize:NSMakeSize(3, 2)];
+  return output[0] == 0xff1234ab && output[1] == 0 && output[2] == 0 && output[3] == 0xffc04020 &&
+      !overlay.image && ![overlay presentPixels:data width:2 height:2];
+}
+
 int main() {
   @autoreleasepool {
     [NSApplication sharedApplication];
+    if (!checkLayer()) return 8;
     std::printf("AppKit screens: %zu\n", (size_t)NSScreen.screens.count);
     UniKitDesktopSetFrameHandler(receive);
     using namespace unikit;
@@ -61,5 +84,26 @@ int main() {
     const auto detached = frames;
     [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
     if (frames != detached) return 7;
+    NSView *container = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 160, 120)];
+    NSView *root = [[NSView alloc] initWithFrame:container.bounds];
+    [container addSubview:root];
+    unikit_desktop_attach(&owner, 11);
+    unikit_desktop_viewport(&owner, 11, 160, 120, 1);
+    Change scene[] = {{.op = 1, .tag = 3}, {4, 3, 11, 0, 1, 0, 0, 160, 120, 1, 0, 0x10a050ff}};
+    if (!unikit_desktop_mount(&owner, 11, scene, 2)) return 9;
+    scheduleFrames(&owner, 11, root);
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+    while (container.subviews.count == 1 && deadline.timeIntervalSinceNow > 0)
+      [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    if (container.subviews.count != 2 || ![container.subviews.lastObject isKindOfClass:UniKitAppKitLayer.class] ||
+        ![(UniKitAppKitLayer *)container.subviews.lastObject image] ||
+        [container hitTest:NSMakePoint(20, 20)] != root || frames != detached) return 10;
+    unikit_desktop_detach(&owner, 11);
+    removeSurfaceLayer(root);
+    [root removeFromSuperview];
+    if (container.subviews.count != 0) return 11;
+    [container addSubview:root];
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+    if (container.subviews.count != 1 || container.subviews.firstObject != root) return 12;
   }
 }

@@ -6,7 +6,7 @@ import {dirname, join} from 'node:path';
 import test from 'node:test';
 import {prepareDesktopBuild} from '../src/fabric-desktop-build.mjs';
 
-function stage(t, platform) {
+function stage(t, platform, mode) {
   const mac = platform === 'macos';
   const app = mkdtempSync(join(tmpdir(), 'unikit build '));
   t.after(() => rmSync(app, {recursive: true, force: true}));
@@ -41,18 +41,41 @@ if (m_context.Handle().LoadingState() == winrt::Microsoft::ReactNative::LoadingS
   }
   const archive = join(app, mac ? 'libunikit_fabric_desktop.a' : 'unikit_fabric_desktop.lib');
   put(archive, 'fixture');
-  const result = prepareDesktopBuild(platform, app, archive);
+  const result = prepareDesktopBuild(platform, app, archive, mode);
   t.after(() => rmSync(dirname(result.hook), {recursive: true, force: true}));
   assert.equal(readFileSync(result.library, 'utf8'), 'fixture');
   const [manager] = result.files;
   assert.doesNotMatch(readFileSync(manager.original, 'utf8'), /unikit/i);
   const source = readFileSync(manager.replacement, 'utf8');
-  assert.match(source, /UniKitFramePump.h[\s\S]*unikit_desktop_release[\s\S]*::unikit::observe[\s\S]*else ::unikit::scheduleFrames/);
-  assert.match(readFileSync(result.header, 'utf8'), /UniKitDesktopSetFrameHandler/);
+  assert.equal(result.present, mode === '--present');
+  assert.equal(source.includes('#define UNIKIT_PRESENT'), result.present);
+  assert.match(source, /UniKitFramePump.h[\s\S]*unikit_desktop_release[\s\S]*::unikit::observe[\s\S]*::unikit::scheduleFrames/);
+  assert.match(readFileSync(result.header, 'utf8'), /UniKitDesktopSetFrameHandler[\s\S]*UniKitDesktopSetLayerHandler/);
+  const layer = mac ? 'UniKitAppKitLayer.h' : 'UniKitCompositionLayer.h';
+  assert.equal(readFileSync(result.layer, 'utf8'), readFileSync(new URL(`../runtime/fabric/desktop/${layer}`, import.meta.url), 'utf8'));
   assert.match(readFileSync(join(dirname(result.header), 'UniKitScene.h'), 'utf8'), /unikit_desktop_mount/);
   assert.match(readFileSync(join(dirname(result.header), 'UniKitFramePump.h'), 'utf8'), /NSApplicationWillTerminateNotification[\s\S]*unikit_desktop_end\(ticket\)/);
   return result;
 }
+
+test('presentation binds each timer to its own RN surface without replacing native input', t => {
+  for (const platform of ['macos', 'windows']) {
+    const result = stage(t, platform, '--present');
+    const source = readFileSync(result.files[0].replacement, 'utf8');
+    const pump = readFileSync(join(dirname(result.header), 'UniKitFramePump.h'), 'utf8');
+    assert.match(pump, /unikit_desktop_tick_layer\(ticket, \[\][\s\S]*current->present/);
+    const layer = readFileSync(result.layer, 'utf8');
+    if (platform === 'macos') {
+      assert.match(source, /scheduleFrames\([^;]+componentViewDescriptorWithTag:surfaceId\]\.view\);/);
+      assert.match(source, /unikit_desktop_detach[^;]+;\s*::unikit::removeSurfaceLayer\(rootViewDescriptor.view\);\s*\[rootViewDescriptor.view removeFromSuperview\];/);
+      assert.match(layer, /hitTest:[^\n]+return nil/);
+      assert.match(layer, /removeFromSuperview[\s\S]*addSubview:overlay positioned:NSWindowAbove/);
+    } else {
+      assert.match(source, /root->ReactNativeIsland\(\)[\s\S]*island.RootVisual\(\)[\s\S]*scheduleFrames\(this, surfaceId, m_compContext, visual\)/);
+      assert.match(layer, /Children\(\).Remove\(overlay\)[\s\S]*AutoDrawDrawingSurface[\s\S]*InsertAtTop\(sprite\)/);
+    }
+  }
+});
 
 test('RNW source build replaces both mount units and links the staged archive', t => {
   const result = stage(t, 'windows');

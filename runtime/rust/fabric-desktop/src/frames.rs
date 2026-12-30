@@ -1,4 +1,5 @@
 use super::*;
+use crate::Rect;
 use crate::{
     CREATE, Change, INSERT, UPDATE, unikit_desktop_attach, unikit_desktop_detach,
     unikit_desktop_mount, unikit_desktop_release,
@@ -17,7 +18,16 @@ extern "C" fn receive(root: i32, pixels: *const u32, width: usize, height: usize
     }
 }
 
-fn wait(ticket: u64, rgb: u32) {
+extern "C" fn layer(root: i32, pixels: *const u32, width: usize, height: usize) {
+    if root == 11 && (width, height) == (160, 120) {
+        let data = unsafe { std::slice::from_raw_parts(pixels, width * height) };
+        if data[0] == 0xffffffff && data[40 * width + 55] == 0xff0b1e50 {
+            PIXEL.store(data[40 * width + 40], Ordering::Relaxed);
+        }
+    }
+}
+
+fn wait(ticket: u64, rgb: u32, as_layer: bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while PIXEL.load(Ordering::Relaxed) != rgb {
         assert!(
@@ -25,9 +35,54 @@ fn wait(ticket: u64, rgb: u32) {
             "missing pixel {rgb:#x}, last {:#x}",
             PIXEL.load(Ordering::Relaxed)
         );
-        assert!(unikit_desktop_tick(ticket, receive));
+        assert!(if as_layer {
+            unikit_desktop_tick_layer(ticket, layer)
+        } else {
+            unikit_desktop_tick(ticket, receive)
+        });
         std::thread::sleep(Duration::from_millis(4));
     }
+}
+
+#[test]
+fn native_layer_rounds_outward_and_clips_at_pixel_edges() {
+    let frame = sdk::Frame {
+        width: 6,
+        height: 4,
+        pixels: vec![0x112233; 24],
+    };
+    let native = [
+        Coverage::Native(Rect {
+            left: 0.9,
+            top: -1.,
+            right: 1.9,
+            bottom: 0.8,
+        }),
+        Coverage::Native(Rect {
+            left: 2.,
+            top: 1.5,
+            right: 90.,
+            bottom: 90.,
+        }),
+        Coverage::Opaque(Rect {
+            left: 0.5,
+            top: 0.,
+            right: 1.5,
+            bottom: 0.5,
+        }),
+    ];
+    let result = masked(frame, &native, 2.);
+    let solid = 0xff112233;
+    assert_eq!(
+        result.pixels,
+        [
+            [solid, solid, solid, 0, solid, solid],
+            [solid, 0, 0, 0, solid, solid],
+            [solid; 6],
+            [solid, solid, solid, solid, 0, 0],
+        ]
+        .concat()
+    );
 }
 
 #[test]
@@ -57,21 +112,80 @@ fn mounted_frames() {
         let batch = [Change { op: CREATE, ..view }, view];
         assert!(unsafe { unikit_desktop_mount(owner, 11, batch.as_ptr(), batch.len()) });
         let ticket = begin(owner, 11, single_frame);
+        struct End(u64);
+        impl Drop for End {
+            fn drop(&mut self) {
+                unikit_desktop_end(self.0);
+            }
+        }
+        let _end = End(ticket);
         assert_ne!(ticket, 0);
         assert_ne!(ticket, old);
         assert_eq!(unikit_desktop_begin(owner, 11), 0);
         assert!(!unikit_desktop_tick(old, receive));
-        wait(ticket, 0xf01e50);
+        wait(ticket, 0xf01e50, false);
         view.op = UPDATE;
         view.background = 0x0a1e50ff;
         assert!(unsafe { unikit_desktop_mount(owner, 11, &view, 1) });
-        wait(ticket, 0x0a1e50);
+        wait(ticket, 0x0a1e50, false);
         if single_frame {
             for _ in 0..3 {
                 assert!(unikit_desktop_tick(ticket, receive));
                 assert!(EVENTS.lock().unwrap().is_none());
             }
         }
+        view.background = 0x0b1e50ff;
+        view.clip = 1;
+        view.offset_y = 30.;
+        let mut widget = Change {
+            op: INSERT,
+            kind: 0,
+            tag: 3,
+            parent: 2,
+            x: 20.,
+            y: 45.,
+            width: 20.,
+            height: 15.,
+            ..Default::default()
+        };
+        let batch = [
+            view,
+            Change {
+                op: CREATE,
+                ..widget
+            },
+            widget,
+        ];
+        assert!(unsafe { unikit_desktop_mount(owner, 11, batch.as_ptr(), batch.len()) });
+        wait(ticket, 0, true);
+        let front = Change {
+            tag: 4,
+            kind: 1,
+            opacity: 1.,
+            background: 0x994488ff,
+            index: 1,
+            ..widget
+        };
+        let batch = [
+            Change {
+                op: CREATE,
+                ..front
+            },
+            front,
+        ];
+        assert!(unsafe { unikit_desktop_mount(owner, 11, batch.as_ptr(), batch.len()) });
+        wait(ticket, 0xff994488, true);
+        let hide = Change {
+            op: UPDATE,
+            y: 0.,
+            ..front
+        };
+        assert!(unsafe { unikit_desktop_mount(owner, 11, &hide, 1) });
+        wait(ticket, 0, true);
+        widget.op = UPDATE;
+        widget.y = 0.;
+        assert!(unsafe { unikit_desktop_mount(owner, 11, &widget, 1) });
+        wait(ticket, 0xff0b1e50, true);
         if detach {
             unikit_desktop_detach(owner, 11);
         } else {

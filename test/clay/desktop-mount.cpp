@@ -33,6 +33,22 @@ int main() {
   commit({M::CreateMutation(first), M::InsertMutation(1, first, 0)});
   commit({M::UpdateMutation(first, next, 1)});
   commit({M::RemoveMutation(1, next, 0), M::DeleteMutation(next)});
+  auto scroll = view(3, 0);
+  scroll.componentHandle = ScrollViewShadowNode::Handle();
+  scroll.componentName = ScrollViewComponentName;
+  auto props = std::make_shared<ScrollViewProps>();
+  props->backgroundColor = colorFromRGBA(20, 30, 80, 255);
+  scroll.props = props;
+  scroll.layoutMetrics.frame = {{20, 20}, {60, 40}};
+  auto content = view(4, 90);
+  content.layoutMetrics.frame = {{0, 60}, {100, 80}};
+  commit({M::CreateMutation(scroll), M::InsertMutation(1, scroll, 0),
+          M::CreateMutation(content), M::InsertMutation(3, content, 0)});
+  auto moved = scroll;
+  auto data = std::make_shared<ScrollViewState>();
+  data->contentOffset = {0, 50};
+  moved.state = std::make_shared<ScrollViewShadowNode::ConcreteState>(data, ShadowNodeFamily::Weak{});
+  commit({M::UpdateMutation(scroll, moved, 1)});
   unikit_desktop_detach(owner, 1);
   if (unikit_desktop_snapshot(owner, 1, nullptr, [](void *, const char *, size_t) {})) return 1;
 }

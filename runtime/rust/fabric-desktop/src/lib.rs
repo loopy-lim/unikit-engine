@@ -29,6 +29,9 @@ struct Change {
     foreground: u32,
     text: *const u8,
     length: usize,
+    offset_x: f32,
+    offset_y: f32,
+    clip: u32,
 }
 
 const CREATE: i32 = 1;
@@ -37,11 +40,41 @@ const INSERT: i32 = 4;
 const REMOVE: i32 = 8;
 const UPDATE: i32 = 16;
 
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Rect {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+}
+
+impl Rect {
+    fn intersect(self, other: Self) -> Option<Self> {
+        let rect = Self {
+            left: self.left.max(other.left),
+            top: self.top.max(other.top),
+            right: self.right.min(other.right),
+            bottom: self.bottom.min(other.bottom),
+        };
+        (rect.left < rect.right && rect.top < rect.bottom).then_some(rect)
+    }
+}
+
+enum Coverage {
+    Native(Rect),
+    Opaque(Rect),
+}
+
 #[derive(Default)]
 struct Node {
     children: Vec<i32>,
     parent: Option<i32>,
     style: Option<String>,
+    frame: [f32; 4],
+    offset: [f32; 2],
+    clip: bool,
+    opaque: bool,
+    translucent: bool,
     text: Option<Value>,
 }
 
@@ -54,9 +87,23 @@ struct Surface {
 }
 
 impl Surface {
-    fn scene(&self, root: i32) -> Option<Value> {
+    fn scene(&self, root: i32, native: &mut Vec<Coverage>) -> Option<Value> {
         let mut scene = json!({"type":"commit"});
-        scene["tree"] = Value::Array(draw(&self.tree, &self.tree[&root], 0)?);
+        let bounds = Rect {
+            left: f32::MIN,
+            top: f32::MIN,
+            right: f32::MAX,
+            bottom: f32::MAX,
+        };
+        scene["tree"] = Value::Array(draw(
+            &self.tree,
+            &self.tree[&root],
+            native,
+            0,
+            bounds,
+            [0., 0.],
+            [0., 0.],
+        )?);
         Some(scene)
     }
 }
@@ -73,21 +120,31 @@ impl Node {
     unsafe fn update(&mut self, c: &Change) -> Option<()> {
         self.text = None;
         self.style = None;
-        if c.kind == 0 {
-            return Some(());
-        }
-        if ![c.x, c.y, c.width, c.height, c.opacity, c.font_size]
-            .iter()
-            .all(|n| n.is_finite())
-        {
-            return None;
-        }
-        self.style = Some(format!(
-            "position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;background-color:{};opacity:{};",
+        self.offset = [c.offset_x, c.offset_y];
+        if ![
             c.x,
             c.y,
             c.width,
             c.height,
+            c.opacity,
+            c.font_size,
+            c.offset_x,
+            c.offset_y,
+        ]
+        .iter()
+        .all(|n| n.is_finite())
+        {
+            return None;
+        }
+        self.frame = [c.x, c.y, c.width, c.height];
+        self.clip = c.clip != 0;
+        if c.kind == 0 {
+            return Some(());
+        }
+        self.translucent = c.opacity < 1.;
+        self.opaque = !self.translucent && c.background & 0xff == 0xff;
+        self.style = Some(format!(
+            "background-color:{};opacity:{};",
             color(c.background),
             c.opacity
         ));
@@ -150,16 +207,77 @@ unsafe fn apply(tree: &mut Tree, root: i32, changes: &[Change]) -> Option<()> {
     Some(())
 }
 
-fn draw(tree: &Tree, parent: &Node, depth: usize) -> Option<Vec<Value>> {
+fn draw(
+    tree: &Tree,
+    parent: &Node,
+    native: &mut Vec<Coverage>,
+    depth: usize,
+    clip: Rect,
+    origin: [f32; 2],
+    painted: [f32; 2],
+) -> Option<Vec<Value>> {
     if depth > 128 {
         return None;
     }
     let mut result = Vec::new();
     for tag in &parent.children {
         let node = tree.get(tag)?;
-        let Some(style) = &node.style else { continue };
-        let mut children = draw(tree, node, depth + 1)?;
-        children.extend(node.text.clone());
+        let [x, y, width, height] = node.frame;
+        let left = origin[0] + x;
+        let top = origin[1] + y;
+        let frame = Rect {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        };
+        let visible = frame.intersect(clip);
+        let Some(paint) = &node.style else {
+            native.extend(visible.map(Coverage::Native));
+            continue;
+        };
+        if node.opaque && !native.is_empty() {
+            native.extend(visible.map(Coverage::Opaque));
+        }
+        if visible.is_none() && (node.clip || node.children.is_empty()) {
+            continue;
+        }
+        let rect = visible.unwrap_or(Rect {
+            left,
+            top,
+            right: left,
+            bottom: top,
+        });
+        let first_child = native.len();
+        let mut children = draw(
+            tree,
+            node,
+            native,
+            depth + 1,
+            if node.clip { rect } else { clip },
+            [left - node.offset[0], top - node.offset[1]],
+            [rect.left, rect.top],
+        )?;
+        if node.translucent {
+            let mut index = first_child;
+            for i in first_child..native.len() {
+                if matches!(native[i], Coverage::Native(_)) {
+                    native.swap(index, i);
+                    index += 1;
+                }
+            }
+            native.truncate(index);
+        }
+        if rect == frame {
+            children.extend(node.text.clone());
+        }
+        let style = format!(
+            "position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;{paint}",
+            rect.left - painted[0],
+            rect.top - painted[1],
+            rect.right - rect.left,
+            rect.bottom - rect.top
+        );
         let mut view = json!({"kind":"view", "attrs":{}, "style":style});
         view["children"] = Value::Array(children);
         result.push(view);
@@ -199,7 +317,7 @@ extern "C" fn unikit_desktop_release(owner: *const c_void) {
     renderer::retire_detached();
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "unikit_desktop_mount_v2")]
 unsafe extern "C" fn unikit_desktop_mount(
     owner: *const c_void,
     root: i32,
@@ -243,11 +361,11 @@ extern "C" fn unikit_desktop_snapshot(
     context: *mut c_void,
     receive: extern "C" fn(*mut c_void, *const u8, usize),
 ) -> bool {
-    let Some(scene) = SURFACES
-        .lock()
-        .ok()
-        .and_then(|surfaces| surfaces.get(&(owner as usize, root))?.scene(root))
-    else {
+    let Some(scene) = SURFACES.lock().ok().and_then(|surfaces| {
+        surfaces
+            .get(&(owner as usize, root))?
+            .scene(root, &mut Vec::new())
+    }) else {
         return false;
     };
     let Ok(bytes) = serde_json::to_vec(&scene) else {

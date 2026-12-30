@@ -1,4 +1,4 @@
-use super::{SURFACES, Value, c_void, sdk};
+use super::{Coverage, SURFACES, Value, c_void, sdk};
 #[cfg(test)]
 #[path = "frames.rs"]
 mod frames;
@@ -53,6 +53,8 @@ struct Renderer {
     ticket: u64,
     single_frame: bool,
     pass: Option<RenderPass>,
+    layer: bool,
+    native: Vec<Coverage>,
 }
 
 struct RenderPass {
@@ -64,25 +66,36 @@ struct RenderPass {
 }
 
 impl Renderer {
-    fn attached(&self) -> bool {
+    fn attached(&self, require_clean: bool) -> bool {
         SURFACES.lock().is_ok_and(|surfaces| {
             surfaces
                 .get(&self.key)
-                .is_some_and(|s| s.ticket == self.ticket)
+                .is_some_and(|s| s.ticket == self.ticket && (!require_clean || !s.dirty))
         })
     }
 
-    fn tick(&mut self) -> Result<Option<sdk::Frame>> {
+    fn tick(&mut self, layer: bool) -> Result<Option<sdk::Frame>> {
+        let switching = layer != self.layer;
+        if switching {
+            self.pass.take();
+            self.layer = layer;
+        }
+        let one_shot = self.single_frame || layer;
         let (viewport, scene) = {
             let mut surfaces = SURFACES.lock().map_err(|_| "Unavailable surfaces")?;
             let surface = surfaces
                 .get_mut(&self.key)
                 .filter(|s| s.ticket == self.ticket)
                 .ok_or("Detached surface")?;
-            let ready = !self.single_frame || self.pass.is_none();
-            let scene = if ready && surface.dirty && surface.viewport.is_some() {
+            let ready = !one_shot || self.pass.is_none();
+            let scene = if ready && (switching || surface.dirty) && surface.viewport.is_some() {
                 surface.dirty = false;
-                Some(surface.scene(self.key.1).ok_or("Invalid Fabric tree")?)
+                self.native.clear();
+                Some(
+                    surface
+                        .scene(self.key.1, &mut self.native)
+                        .ok_or("Invalid Fabric tree")?,
+                )
             } else {
                 None
             };
@@ -108,10 +121,59 @@ impl Renderer {
         };
         let frame = pass.tick()?;
         let current = viewport == Some(pass.viewport);
-        if self.single_frame && frame.is_some() {
+        if one_shot && frame.is_some() {
             self.pass.take();
         }
-        Ok(frame.filter(|_| current && self.attached()))
+        if !current || !self.attached(layer) {
+            return Ok(None);
+        }
+        if !layer {
+            return Ok(frame);
+        }
+        let Some(frame) = frame else {
+            return Ok(None);
+        };
+        let [w, h, scale] = viewport.ok_or("Missing desktop viewport")?;
+        if frame.width != (w * scale).ceil() as usize || frame.height != (h * scale).ceil() as usize
+        {
+            return Ok(None);
+        }
+        Ok(Some(masked(frame, &self.native, scale)))
+    }
+}
+
+fn masked(frame: sdk::Frame, native: &[Coverage], scale: f32) -> sdk::Frame {
+    let sdk::Frame {
+        width,
+        height,
+        mut pixels,
+    } = frame;
+    for area in native {
+        let (rect, hidden) = match area {
+            Coverage::Native(rect) => (rect, true),
+            Coverage::Opaque(rect) => (rect, false),
+        };
+        let x = ((rect.left * scale).floor() as usize).min(width);
+        let y = ((rect.top * scale).floor() as usize).min(height);
+        let end = ((rect.right * scale).ceil() as usize).min(width);
+        let bottom = ((rect.bottom * scale).ceil() as usize).min(height);
+        for row in pixels[y * width..bottom * width].chunks_exact_mut(width) {
+            for pixel in &mut row[x..end] {
+                *pixel = (*pixel & 0xffffff) | if hidden { 0xff000000 } else { 0 };
+            }
+        }
+    }
+    for pixel in &mut pixels {
+        *pixel = if *pixel > 0xffffff {
+            0
+        } else {
+            *pixel | 0xff000000
+        };
+    }
+    sdk::Frame {
+        width,
+        height,
+        pixels,
     }
 }
 
@@ -166,7 +228,7 @@ impl RenderPass {
 pub(super) fn retire_detached() {
     let _ = ACTIVE.try_with(|slot| {
         if let Ok(mut active) = slot.try_borrow_mut()
-            && active.as_ref().is_some_and(|r| !r.attached())
+            && active.as_ref().is_some_and(|r| !r.attached(false))
         {
             active.take();
         }
@@ -235,6 +297,8 @@ fn begin(owner: *const c_void, root: i32, single_frame: bool) -> u64 {
                 ticket,
                 single_frame,
                 pass,
+                layer: false,
+                native: Vec::new(),
             });
             Some(ticket)
         })
@@ -257,11 +321,23 @@ extern "C" fn unikit_desktop_tick(
     ticket: u64,
     receive: extern "C" fn(i32, *const u32, usize, usize),
 ) -> bool {
+    tick(ticket, receive, false)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn unikit_desktop_tick_layer(
+    ticket: u64,
+    receive: extern "C" fn(i32, *const u32, usize, usize),
+) -> bool {
+    tick(ticket, receive, true)
+}
+
+fn tick(ticket: u64, receive: extern "C" fn(i32, *const u32, usize, usize), layer: bool) -> bool {
     let result = ACTIVE.with(|slot| {
         let mut active = slot.try_borrow_mut().ok()?;
         let renderer = active.as_mut().filter(|r| r.ticket == ticket)?;
-        if renderer.attached() {
-            match renderer.tick() {
+        if renderer.attached(false) {
+            match renderer.tick(layer) {
                 Ok(frame) => return Some((renderer.key.1, frame)),
                 Err(err) => eprintln!("UniKit desktop Clay: {err}"),
             }

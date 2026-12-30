@@ -2,6 +2,7 @@
 
 #include "UniKitColor.h"
 #include "UniKitScene.h"
+#include <react/renderer/components/scrollview/ScrollViewShadowNode.h>
 #include <react/renderer/components/text/ParagraphShadowNode.h>
 #include <react/renderer/components/view/ViewShadowNode.h>
 #include <react/renderer/mounting/MountingTransaction.h>
@@ -35,16 +36,26 @@ inline bool observe(const void *owner, const facebook::react::MountingTransactio
       unikit_desktop_viewport(owner, view.tag, metrics.frame.size.width, metrics.frame.size.height,
                               metrics.pointScaleFactor);
     }
-    if (mutation.type == M::Create || !view.props) continue;
-    const bool paragraph = view.componentHandle == ParagraphShadowNode::Handle();
-    if (!paragraph && view.componentHandle != ViewShadowNode::Handle()) continue;
-    item.kind = paragraph ? 2 : 1;
-    auto &frame = view.layoutMetrics.frame;
+    if (mutation.type == M::Create) continue;
+    const auto &frame = view.layoutMetrics.frame;
     item.x = frame.origin.x;
     item.y = frame.origin.y;
     item.width = frame.size.width;
     item.height = frame.size.height;
+    if (!view.props) continue;
+    const bool paragraph = view.componentHandle == ParagraphShadowNode::Handle();
+    const bool scroll = view.componentHandle == ScrollViewShadowNode::Handle();
+    if (!paragraph && !scroll && view.componentHandle != ViewShadowNode::Handle()) continue;
+    item.kind = paragraph ? 2 : 1;
     const auto &props = static_cast<const BaseViewProps &>(*view.props);
+    item.clip = scroll || props.getClipsContentToBounds();
+    if (scroll) {
+      const auto offset = view.state
+          ? static_cast<const ScrollViewShadowNode::ConcreteState &>(*view.state).getData().contentOffset
+          : static_cast<const ScrollViewProps &>(props).contentOffset;
+      item.offsetX = offset.x;
+      item.offsetY = offset.y;
+    }
     item.opacity = props.opacity;
     item.background = rgba(props.backgroundColor);
     if (paragraph && view.state) {
