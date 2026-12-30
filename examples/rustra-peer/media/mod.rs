@@ -1,4 +1,5 @@
-use std::{ffi::c_int, ptr::NonNull};
+mod relay;
+use std::{ffi::c_int, net::Ipv4Addr, ptr::NonNull};
 
 pub const SAMPLE_RATE: u32 = 48_000;
 pub const FRAME_SAMPLES: usize = 960;
@@ -73,9 +74,33 @@ enum Phase {
     Failed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Network {
+    Loopback,
+    Lan(Ipv4Addr),
+}
+
+impl Network {
+    fn accepts(self, address: Ipv4Addr) -> bool {
+        match self {
+            Self::Loopback => address == Ipv4Addr::LOCALHOST,
+            Self::Lan(expected) => expected == address,
+        }
+    }
+
+    fn requirement(self) -> &'static str {
+        match self {
+            Self::Loopback => "one shared UDP IPv4 loopback port",
+            Self::Lan(_) => "one shared UDP port on a private IPv4 LAN address",
+        }
+    }
+}
+
 pub struct Peer {
     native: NonNull<MediaPeer>,
     phase: Phase,
+    network: Network,
+    relay: Option<relay::Relay>,
 }
 
 // The handle is uniquely owned. Native callbacks only access their separately synchronized inbox.
@@ -83,11 +108,23 @@ unsafe impl Send for Peer {}
 
 impl Peer {
     pub fn new() -> Result<Self, String> {
+        Self::open(Network::Loopback)
+    }
+
+    pub fn paired(local: Ipv4Addr, remote: Ipv4Addr) -> Result<Self, String> {
+        let mut peer = Self::open(Network::Lan(remote))?;
+        peer.relay = Some(relay::Relay::new(local, remote).map_err(|e| e.to_string())?);
+        Ok(peer)
+    }
+
+    fn open(network: Network) -> Result<Self, String> {
         let mut peer = std::ptr::null_mut();
         native_call(|error, size| unsafe { unikit_rustra_media_new(&mut peer, error, size) })?;
         Ok(Self {
             native: NonNull::new(peer).ok_or("native media constructor returned no peer")?,
             phase: Phase::Fresh,
+            network,
+            relay: None,
         })
     }
 
@@ -95,7 +132,7 @@ impl Peer {
         self.require(Phase::Fresh, "offer needs a new peer")?;
         self.phase = Phase::Failed;
         let native = self.native.as_ptr();
-        let offer = local_sdp(|out, capacity, error, size| unsafe {
+        let offer = self.local_sdp(|out, capacity, error, size| unsafe {
             unikit_rustra_media_offer(native, out, capacity, error, size)
         })?;
         self.phase = Phase::Offered;
@@ -104,10 +141,10 @@ impl Peer {
 
     pub fn accept(&mut self, offer: &str) -> Result<String, String> {
         self.require(Phase::Fresh, "accept needs a new peer")?;
-        validate_sdp(offer)?;
+        let offer = self.remote_sdp(offer)?;
         self.phase = Phase::Failed;
         let native = self.native.as_ptr();
-        let answer = local_sdp(|out, capacity, error, size| unsafe {
+        let answer = self.local_sdp(|out, capacity, error, size| unsafe {
             unikit_rustra_media_accept(
                 native,
                 offer.as_ptr(),
@@ -124,7 +161,7 @@ impl Peer {
 
     pub fn answer(&mut self, answer: &str) -> Result<(), String> {
         self.require(Phase::Offered, "answer needs a local offer")?;
-        validate_sdp(answer)?;
+        let answer = self.remote_sdp(answer)?;
         self.phase = Phase::Failed;
         native_call(|error, size| unsafe {
             unikit_rustra_media_answer(
@@ -141,6 +178,7 @@ impl Peer {
 
     pub fn connected(&self) -> bool {
         self.phase == Phase::Negotiated
+            && self.relay.as_ref().is_none_or(|relay| relay.pump().is_ok())
             && unsafe { unikit_rustra_media_connected(self.native.as_ptr()) }
     }
 
@@ -220,6 +258,26 @@ impl Peer {
         }
     }
 
+    fn local_sdp(
+        &self,
+        call: impl FnOnce(*mut u8, usize, *mut u8, usize) -> c_int,
+    ) -> Result<String, String> {
+        let sdp = gathered_sdp(call)?;
+        let port = validate_sdp(&sdp, Network::Loopback)?;
+        match &self.relay {
+            Some(relay) => relay.advertise(&sdp, port).map_err(|e| e.to_string()),
+            None => Ok(sdp),
+        }
+    }
+
+    fn remote_sdp(&self, sdp: &str) -> Result<String, String> {
+        let port = validate_sdp(sdp, self.network)?;
+        match &self.relay {
+            Some(relay) => relay.receive(sdp, port).map_err(|e| e.to_string()),
+            None => Ok(sdp.into()),
+        }
+    }
+
     fn require(&self, phase: Phase, error: &str) -> Result<(), String> {
         if self.phase == phase {
             Ok(())
@@ -245,14 +303,14 @@ fn native_call(call: impl FnOnce(*mut u8, usize) -> c_int) -> Result<usize, Stri
     Ok(result as usize)
 }
 
-fn local_sdp(call: impl FnOnce(*mut u8, usize, *mut u8, usize) -> c_int) -> Result<String, String> {
+fn gathered_sdp(
+    call: impl FnOnce(*mut u8, usize, *mut u8, usize) -> c_int,
+) -> Result<String, String> {
     let mut sdp = [0; MAX_SDP_BYTES];
     let len = native_call(|error, size| call(sdp.as_mut_ptr(), sdp.len(), error, size))?;
     let sdp = std::str::from_utf8(sdp.get(..len).ok_or("invalid native SDP size")?)
         .map_err(|_| "invalid native SDP encoding")?;
-    let sdp = sdp.replace("a=ice-options:ice2,trickle\r\n", "a=ice-options:ice2\r\n");
-    validate_sdp(&sdp)?;
-    Ok(sdp)
+    Ok(sdp.replace("a=ice-options:ice2,trickle\r\n", "a=ice-options:ice2\r\n"))
 }
 
 fn port(text: &str) -> Option<u16> {
@@ -262,7 +320,7 @@ fn port(text: &str) -> Option<u16> {
     text.parse().ok().filter(|&n| n != 0)
 }
 
-fn validate_sdp(sdp: &str) -> Result<(), String> {
+fn validate_sdp(sdp: &str, network: Network) -> Result<u16, String> {
     if sdp.len() > MAX_SDP_BYTES {
         return Err("SDP exceeds the supported size".into());
     }
@@ -291,18 +349,26 @@ fn validate_sdp(sdp: &str) -> Result<(), String> {
     let [audio @ .., candidate, "a=end-of-candidates"] = &audio[1..] else {
         return Err("bundled SDP needs one completed ICE candidate on its audio section".into());
     };
-    if audio_port.is_none() || audio_port != video_port || audio_port != candidate_port(candidate) {
-        return Err("bundled SDP needs one shared UDP IPv4 loopback port".into());
+    let (candidate_address, candidate_port) = candidate_endpoint(candidate)
+        .ok_or("bundled SDP needs one UDP IPv4 host candidate on its audio section")?;
+    let transport = candidate_address;
+    if !network.accepts(candidate_address) {
+        return Err(format!("SDP candidate must be {}", network.requirement()));
+    }
+    if audio_port.is_none() || audio_port != video_port || audio_port != Some(candidate_port) {
+        return Err(format!("bundled SDP needs {}", network.requirement()));
     }
     const H264_FMT: &str =
         "a=fmtp:96 packetization-mode=1;profile-level-id=42c01f;level-asymmetry-allowed=1";
     validate_track(
         audio,
+        transport,
         &["a=mid:audio", "a=rtpmap:111 opus/48000/2"],
         |line| line.starts_with("a=fmtp:111 "),
     )?;
     validate_track(
         &video[1..],
+        transport,
         &["a=mid:video", "a=rtpmap:96 H264/90000", H264_FMT],
         |line| {
             matches!(
@@ -318,14 +384,20 @@ fn validate_sdp(sdp: &str) -> Result<(), String> {
             return Err("bundled audio and video do not share transport parameters".into());
         }
     }
-    Ok(())
+    Ok(candidate_port)
 }
 
 fn validate_session(lines: &[&str]) -> Result<(), String> {
     let origin = unique_attr(lines, "o=").ok_or("missing or repeated SDP origin")?;
     let fields: Vec<_> = origin.split(' ').collect();
-    if !matches!(fields.as_slice(), [_, _, _, "IN", "IP4", "127.0.0.1"]) {
-        return Err("SDP origin must be IPv4 loopback".into());
+    let [_, _, _, "IN", "IP4", address] = fields.as_slice() else {
+        return Err("SDP origin must be IPv4".into());
+    };
+    let address = address
+        .parse::<Ipv4Addr>()
+        .map_err(|_| "SDP origin must be IPv4")?;
+    if address != Ipv4Addr::LOCALHOST {
+        return Err("unexpected SDP origin".into());
     }
     if unique_attr(lines, "a=group:BUNDLE ") != Some("audio video")
         || unique_attr(lines, "a=fingerprint:sha-256 ").is_none()
@@ -360,7 +432,7 @@ fn media_port(header: &str, kind: &str, codec: &str) -> Option<u16> {
     }
 }
 
-fn candidate_port(candidate: &str) -> Option<u16> {
+fn candidate_endpoint(candidate: &str) -> Option<(Ipv4Addr, u16)> {
     let fields: Vec<_> = candidate.strip_prefix("a=candidate:")?.split(' ').collect();
     match fields.as_slice() {
         [
@@ -368,11 +440,13 @@ fn candidate_port(candidate: &str) -> Option<u16> {
             "1",
             "UDP",
             priority,
-            "127.0.0.1",
+            address,
             value,
             "typ",
             "host",
-        ] if !foundation.is_empty() && priority.parse::<u32>().is_ok() => port(value),
+        ] if !foundation.is_empty() && priority.parse::<u32>().is_ok() => {
+            Some((address.parse().ok()?, port(value)?))
+        }
         _ => None,
     }
 }
@@ -385,17 +459,19 @@ fn unique_attr<'a>(lines: &[&'a str], prefix: &str) -> Option<&'a str> {
 
 fn validate_track(
     lines: &[&str],
+    transport: Ipv4Addr,
     required: &[&str],
     extra: impl Fn(&str) -> bool,
 ) -> Result<(), String> {
-    const COMMON: &[&str] = &["c=IN IP4 127.0.0.1", "a=rtcp-mux", "a=sendrecv"];
+    let connection = format!("c=IN IP4 {transport}");
+    let common = [connection.as_str(), "a=rtcp-mux", "a=sendrecv"];
     let prefixes = ["a=ssrc:", "a=msid:", "a=ice-ufrag:", "a=ice-pwd:"];
-    if COMMON
+    if common
         .iter()
         .chain(required)
         .any(|need| lines.iter().filter(|line| *line == need).count() != 1)
         || lines.iter().any(|&line| {
-            !COMMON.contains(&line)
+            !common.contains(&line)
                 && !required.contains(&line)
                 && !extra(line)
                 && !matches!(
@@ -406,7 +482,7 @@ fn validate_track(
         })
     {
         return Err(
-            "SDP needs one bidirectional Opus and one bidirectional H264 track on loopback".into(),
+            "SDP needs one bidirectional Opus and one bidirectional H264 track on the transport address".into(),
         );
     }
     Ok(())

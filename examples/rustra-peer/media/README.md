@@ -1,4 +1,4 @@
-# Linux loopback WebRTC media peer
+# Linux WebRTC media peer
 
 `Peer` opens bidirectional Opus audio and H.264 video tracks on one bundled libdatachannel connection (ICE, DTLS, and SRTP). Pass `offer()` to a second `Peer`'s `accept()`, then pass the returned SDP to the first peer's `answer()`. Both descriptions include the completed ICE candidate; there is no trickle signaling. `connected()` requires an open WebRTC connection and both tracks. It can become true after `answer()` returns, so poll it from the adapter's worker rather than blocking the app's JS thread. Drop the peer to hang up. A new call needs a new peer.
 
@@ -48,4 +48,4 @@ unshare -Urn sh -ec 'ip link set lo up; "$1" --nocapture' sh /absolute/path/to/t
 
 ## Limits
 
-This same-host SDP profile accepts one IPv4 loopback UDP host candidate shared by both tracks. It is intended for trusted local signaling between these peers, not arbitrary SDP or inbound network requests. It does not configure STUN/TURN servers or open a signaling connection. LAN and cross-machine calls, camera and audio devices, jitter buffering, A/V synchronization, bitrate adaptation, and device permissions are outside this module.
+The SDP profile accepts one UDP host candidate shared by both tracks: loopback by default, or the explicitly paired IPv4 address in VPN mode. The session origin remains loopback; both track connection addresses must match the candidate. No STUN/TURN servers are configured. The caller provides trusted signaling and device access. See [paired Linux sessions](../../../docs/rustra-plugins.md#linux-두-대에서-수동-참가-실험).

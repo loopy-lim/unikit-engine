@@ -80,7 +80,12 @@ impl Session {
     }
 
     fn activate(&mut self) -> Outcome<()> {
-        let peer = media::Peer::new()?;
+        let (local, remote) = signaling::endpoints()?;
+        let peer = if local.is_loopback() {
+            media::Peer::new()?
+        } else {
+            media::Peer::paired(local, remote)?
+        };
         let audio = Audio::open(self.server.is_some())?;
         if self.camera.is_none() {
             self.camera = Some(Camera::open()?);
@@ -206,10 +211,12 @@ impl Session {
         let port = u16::try_from(input.port)?;
         match input.operation.as_str() {
             "source" => return Ok(json!(devices::mode())),
+            "endpoints" => return Ok(json!(signaling::endpoints()?)),
             "code" => return Ok(json!(signaling::room_code()?)),
             "listen" if self.server.is_none() && self.link.is_none() => {
                 let server = Server::start(port, &input.room, &input.name)?;
-                let info = describe(&server.room);
+                let mut info = describe(&server.room);
+                info["ip"] = json!(signaling::endpoints()?.0);
                 self.server = Some(server);
                 return Ok(info);
             }

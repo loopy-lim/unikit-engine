@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 
-function fixture() {
+function fixture(endpoints = ['127.0.0.1', '127.0.0.1']) {
   const events = [];
   const module = {};
   const source = readFileSync(new URL('../examples/rustra-peer/adapter.js', import.meta.url), 'utf8');
@@ -16,6 +16,7 @@ function fixture() {
   const attempts = [];
   const api = module.exports((name, {operation, room}) => {
     assert.equal(name, 'linuxPeer');
+    if (operation === 'endpoints') return {json: JSON.stringify(endpoints)};
     if (operation === 'connect') attempts.push(room);
     if (operation === 'connect' && room === 'BAD-ABC') throw new Error('Wrong room');
     return {json: JSON.stringify(operation === 'poll' ? queue : null)};
@@ -38,6 +39,18 @@ test('PeerCall reports immediate and delayed join failures even for fire-and-for
     ['PeerCall:connectionState', 'failed'], ['PeerCall:error', 'Timed out'],
   ]);
   await assert.rejects(api.connectToHost('127.0.0.1', 8888, 'BAD-ABC'), /Wrong room/);
+});
+
+test('paired sessions use the configured remote address and reject other destinations', async () => {
+  const {api, attempts, poll, events} = fixture(['100.64.0.1', '100.64.0.2']);
+  assert.equal(await api.getLocalIpAddress(), '100.64.0.1');
+  await assert.rejects(api.connectToHost('100.64.0.3', 8888, 'ABC-234'), /configured peer/);
+  assert.deepEqual(attempts, []);
+  await api.connectToHost('100.64.0.2', 8888, 'ABC-234');
+  poll(['connected', {deviceName: 'Remote', roomId: 'ABC-234'}], ['incoming']);
+  assert.equal(events.at(-2)[1].peerIp, '100.64.0.2');
+  assert.equal(events.at(-1)[1].callerIp, '100.64.0.2');
+  assert.deepEqual(attempts, ['ABC-234']);
 });
 
 test('duplicate room taps preserve the pending connection, polling and retry', async () => {

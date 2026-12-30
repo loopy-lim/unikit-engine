@@ -107,6 +107,40 @@ impl Audio {
     }
 }
 
+#[test]
+#[ignore = "run with test/clay/peer-devices.py in an isolated ALSA environment"]
+fn isolated_devices() {
+    use std::io::Write;
+    let root = PathBuf::from(std::env::var_os("UNIKIT_ENGINE_APP_DATA").unwrap());
+    assert_eq!(
+        std::env::var_os("ALSA_CONFIG_PATH").unwrap(),
+        root.join("alsa.conf")
+    );
+    assert_eq!(mode(), Some("alsa-rgb"));
+    let mut audio = Audio::open(true).unwrap();
+    let expected: Vec<i16> = (0..FRAME_SAMPLES as i16).map(|n| n - 480).collect();
+    assert_eq!(audio.capture().unwrap().unwrap(), expected);
+    audio.play(&expected).unwrap();
+    drop(audio);
+    assert_eq!(
+        std::fs::read(root.join("out.raw")).unwrap(),
+        std::fs::read(root.join("in.raw")).unwrap()
+    );
+    let mut camera = Camera::open().unwrap();
+    let mut writer = OpenOptions::new()
+        .write(true)
+        .open(root.join("camera.rgb"))
+        .unwrap();
+    let expected = [30, 181, 62].repeat(WIDTH * HEIGHT);
+    for chunk in expected.chunks(1024) {
+        writer.write_all(chunk).unwrap();
+        if chunk.len() == 1024 {
+            assert!(camera.read(false).unwrap().is_none());
+        }
+    }
+    assert_eq!(camera.read(false).unwrap().unwrap(), expected);
+}
+
 pub struct Camera {
     pipe: Option<File>,
     pending: Vec<u8>,

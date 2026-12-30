@@ -15,6 +15,53 @@ pub struct Room {
     secret: String,
 }
 
+pub fn endpoints() -> io::Result<(Ipv4Addr, Ipv4Addr)> {
+    match (
+        std::env::var_os("UNIKIT_PEER_LOCAL"),
+        std::env::var_os("UNIKIT_PEER_REMOTE"),
+    ) {
+        (None, None) => Ok((Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST)),
+        (Some(local), Some(remote)) => {
+            vpn_pair(&local.to_string_lossy(), &remote.to_string_lossy())
+        }
+        _ => Err(io::ErrorKind::InvalidInput.into()),
+    }
+}
+
+fn vpn_pair(local: &str, remote: &str) -> io::Result<(Ipv4Addr, Ipv4Addr)> {
+    let parse = |s: &str| {
+        s.parse::<Ipv4Addr>()
+            .ok()
+            .filter(|ip| matches!(ip.octets(), [100, 64..=127, _, _]))
+            .ok_or(io::ErrorKind::InvalidInput)
+    };
+    let pair = (parse(local)?, parse(remote)?);
+    if pair.0 == pair.1 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(pair)
+}
+
+#[test]
+fn only_explicit_vpn_pairs() {
+    assert!(vpn_pair("100.64.1.1", "100.127.2.2").is_ok());
+    for other in ["100.64.1.1", "127.0.0.1", "100.128.1.1", "192.168.1.2", ""] {
+        assert!(vpn_pair("100.64.1.1", other).is_err());
+    }
+}
+
+pub(crate) fn vpn_socket(
+    local: Ipv4Addr,
+    port: u16,
+    kind: socket2::Type,
+) -> io::Result<socket2::Socket> {
+    use socket2::{Domain, Socket};
+    let socket = Socket::new(Domain::IPV4, kind, None)?;
+    socket.bind_device(Some(b"tailscale0"))?;
+    socket.bind(&std::net::SocketAddr::from((local, port)).into())?;
+    Ok(socket)
+}
+
 fn registry() -> io::Result<PathBuf> {
     let path = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").ok_or(io::ErrorKind::NotFound)?);
     let info = fs::symlink_metadata(&path)?;
@@ -56,6 +103,9 @@ fn lookup(port: u16) -> io::Result<Room> {
 
 pub fn discover() -> io::Result<Vec<Room>> {
     let mut rooms = Vec::new();
+    if !endpoints()?.0.is_loopback() {
+        return Ok(rooms);
+    }
     for entry in fs::read_dir(registry()?)?.take(1024) {
         let name = entry?.file_name();
         if let Some(port) = name
@@ -104,7 +154,8 @@ fn generated_rooms_fit_the_join_form() {
 pub struct Server {
     pub room: Room,
     listener: TcpListener,
-    _registration: File,
+    registration: Option<File>,
+    remote: Ipv4Addr,
 }
 
 impl Server {
@@ -112,13 +163,20 @@ impl Server {
         if (port != 0 && port < 1024) || room_id.len() > 64 || device_name.len() > 64 {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+        let (local, remote) = endpoints()?;
+        let listener = if local.is_loopback() {
+            TcpListener::bind((local, port))?
+        } else {
+            let socket = vpn_socket(local, port, socket2::Type::STREAM)?;
+            socket.listen(4)?;
+            socket.into()
+        };
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
         let mut bytes = [0; 16];
         getrandom::fill(&mut bytes).map_err(|_| io::ErrorKind::Other)?;
         let secret = format!("{:032x}", u128::from_le_bytes(bytes));
-        let room = Room {
+        let mut room = Room {
             port,
             room_id: if room_id.is_empty() {
                 room_code()?
@@ -128,6 +186,15 @@ impl Server {
             device_name: device_name.into(),
             secret,
         };
+        if !local.is_loopback() {
+            room.secret.clone_from(&room.room_id);
+            return Ok(Self {
+                listener,
+                room,
+                registration: None,
+                remote,
+            });
+        }
         let mut tmp = tempfile::NamedTempFile::new_in(registry()?)?;
         tmp.as_file().try_lock().map_err(io::Error::from)?;
         serde_json::to_writer(&mut tmp, &room)?;
@@ -135,13 +202,17 @@ impl Server {
         Ok(Self {
             room,
             listener,
-            _registration: registration,
+            registration: Some(registration),
+            remote,
         })
     }
 
     pub fn accept(&self) -> io::Result<Option<Link>> {
         match self.listener.accept() {
-            Ok((socket, _)) => Link::new(socket, self.room.clone(), false).map(Some),
+            Ok((socket, addr)) if addr.ip() == self.remote => {
+                Link::new(socket, self.room.clone(), false).map(Some)
+            }
+            Ok(_) => Ok(None),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(None),
             Err(error) => Err(error),
         }
@@ -150,7 +221,9 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        if let Ok(path) = record(self.room.port) {
+        if self.registration.is_some()
+            && let Ok(path) = record(self.room.port)
+        {
             let _ = fs::remove_file(path);
         }
     }
@@ -194,16 +267,46 @@ impl Link {
     }
 
     pub fn connect(port: u16, room_id: &str, device: &str) -> io::Result<Self> {
-        let room = lookup(port)?;
+        let (local, remote) = endpoints()?;
+        let room = if local.is_loopback() {
+            lookup(port)?
+        } else {
+            if port < 1024 || room_id.is_empty() || room_id.len() > 64 {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            Room {
+                port,
+                room_id: room_id.into(),
+                device_name: remote.to_string(),
+                secret: room_id.into(),
+            }
+        };
         if room.room_id != room_id || device.len() > 64 {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        let socket = TcpStream::connect_timeout(
-            &(Ipv4Addr::LOCALHOST, port).into(),
-            Duration::from_millis(100),
-        )?;
+        let endpoint = std::net::SocketAddr::from((remote, port));
+        let timeout = Duration::from_millis(100);
+        let socket = if local.is_loopback() {
+            TcpStream::connect_timeout(&endpoint, timeout)?
+        } else {
+            let socket = vpn_socket(local, 0, socket2::Type::STREAM)?;
+            socket.set_nonblocking(true)?;
+            if let Err(error) = socket.connect(&endpoint.into())
+                && error.raw_os_error() != Some(rustix::io::Errno::INPROGRESS.raw_os_error())
+            {
+                return Err(error);
+            }
+            socket.into()
+        };
+        if socket.local_addr()?.ip() != local {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         let mut link = Self::new(socket, room, true)?;
-        link.send(Signal::Hello(link.room.secret.clone(), device.into()))?;
+        serde_json::to_writer(
+            &mut link.outgoing,
+            &Signal::Hello(link.room.secret.clone(), device.into()),
+        )?;
+        link.outgoing.push(b'\n');
         Ok(link)
     }
 
@@ -235,6 +338,16 @@ impl Link {
         if !self.established && self.started.elapsed() > Duration::from_secs(3) {
             return Err(io::ErrorKind::TimedOut.into());
         }
+        if self.client && !self.established {
+            if let Some(error) = self.socket.take_error()? {
+                return Err(error);
+            }
+            match self.socket.peer_addr() {
+                Err(error) if error.kind() == io::ErrorKind::NotConnected => return Ok(None),
+                Err(error) => return Err(error),
+                Ok(_) => (),
+            }
+        }
         self.flush()?;
         if !self.incoming.contains(&b'\n') {
             let mut bytes = [0; 8192];
@@ -255,7 +368,7 @@ impl Link {
         self.incoming.drain(..=end);
         match (&signal, self.established, self.client) {
             (Signal::Hello(secret, device), false, false)
-                if *secret == self.room.secret && device.len() <= 64 =>
+                if device.len() <= 64 && *secret == self.room.secret =>
             {
                 self.room.device_name.clone_from(device);
                 self.send(Signal::Welcome)?;

@@ -65,6 +65,72 @@ fn check_pixels(decoded: &[u8], expected: &[u8]) {
 }
 
 #[test]
+#[ignore = "run via test/clay/peer-netns.sh"]
+fn isolated_pair() {
+    use crate::signaling::{Link, Server, Signal, endpoints};
+    let (local, remote) = endpoints().unwrap();
+    let host = local < remote;
+    let server = host.then(|| Server::start(8888, "ABC-234", "Host").unwrap());
+    let sync =
+        std::path::PathBuf::from(std::env::var_os("UNIKIT_TEST_SYNC").unwrap()).join("ready");
+    let mut link = if let Some(server) = &server {
+        std::fs::File::create_new(sync).unwrap();
+        wait_for(|| server.accept().unwrap())
+    } else {
+        wait_for(|| sync.exists().then_some(()));
+        Link::connect(8888, "ABC-234", "Client").unwrap()
+    };
+    wait_for(|| link.poll().unwrap());
+    assert!(link.established);
+    let mut peer = Peer::paired(local, remote).unwrap();
+    if host {
+        link.send(Signal::Offer(peer.offer().unwrap())).unwrap();
+        let Signal::Answer(sdp) = wait_for(|| link.poll().unwrap()) else {
+            panic!()
+        };
+        peer.answer(&sdp).unwrap();
+    } else {
+        let Signal::Offer(sdp) = wait_for(|| link.poll().unwrap()) else {
+            panic!()
+        };
+        assert!(
+            peer.accept(&sdp.replace(&remote.to_string(), "100.64.0.3"))
+                .is_err()
+        );
+        link.send(Signal::Answer(peer.accept(&sdp).unwrap()))
+            .unwrap();
+    }
+    wait_for(|| peer.connected().then_some(()));
+    link.send(Signal::Invite).unwrap();
+    assert!(matches!(
+        wait_for(|| {
+            peer.connected();
+            link.poll().unwrap()
+        }),
+        Signal::Invite
+    ));
+    peer.send_test_frame().unwrap();
+    peer.send_video(&pattern(usize::from(host))).unwrap();
+    assert_eq!(
+        wait_for(|| {
+            peer.connected();
+            peer.receive_frame().unwrap()
+        })
+        .len(),
+        FRAME_SAMPLES
+    );
+    check_pixels(
+        &wait_for(|| {
+            peer.connected();
+            peer.receive_video().unwrap()
+        }),
+        &pattern(usize::from(!host)),
+    );
+    link.send(Signal::End).unwrap();
+    assert!(matches!(wait_for(|| link.poll().unwrap()), Signal::End));
+}
+
+#[test]
 fn two_peers_exchange_opus_and_h264_in_both_directions() {
     let mut caller = Peer::new().unwrap();
     let mut callee = Peer::new().unwrap();
@@ -95,6 +161,10 @@ fn two_peers_exchange_opus_and_h264_in_both_directions() {
     assert!(!answer.contains("trickle"));
     assert!(answer.contains("127.0.0.1"));
     caller.answer(&answer).unwrap();
+    exchange(caller, callee);
+}
+
+fn exchange(mut caller: Peer, mut callee: Peer) {
     wait_for(|| (caller.connected() && callee.connected()).then_some(()));
     assert!(caller.receive_frame().unwrap().is_none());
     assert!(callee.receive_test_frame().unwrap().is_none());

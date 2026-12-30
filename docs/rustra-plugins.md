@@ -65,9 +65,24 @@ Linux 호스트가 `UNIKIT_ENGINE_APP_DATA`에 지정한 앱 저장소에서 `No
 `scope: "app"`인 플러그인은 선택적으로 `appBinding`에 `{source, sha256, replacement}` 하나 또는 배열을 선언한다. Metro가 `src/` 아래의 지정 JS·TS·JSX·TSX 모듈을 해석할 때만 플러그인의 `.js` 어댑터를 대신 번들에 넣는다. 원본 파일을 덮어쓰지 않는다. 소스 경로의 심볼릭 링크, `node_modules`, 해시 불일치와 중복 바인딩은 거부한다. 버전이 같아도 앱의 권한 로직이나 뷰 계약이 달라지면 다시 검토해야 한다. `unikitRustra` 자체가 배열이면 앱 이름에 맞는 `scope: "app"` 항목이 정확히 하나여야 한다. `linuxLibraries`에는 최종 C++ 링크에 필요한 시스템 라이브러리 이름만 적는다. 이 라이브러리는 배포물에 자동으로 포함되지 않는다.
 
 - [Gallery](../examples/rustra-gallery/)는 `AdFreeGallery@0.0.1`에서 Android 권한 분기와 `GalleryModule`을 연결한다. 앱 데이터 폴더에 `Photos`가 없으면 `denied`, 사용자가 직접 만들고 파일을 넣으면 그 디렉터리에 한해 `limited`다. 갤러리에서 접근 허용을 누르면 다시 검사한다. 홈의 사진 폴더를 검색하지 않는다. 첫 512개 항목에서 일반 PNG·JPEG만 최대 32장 읽으며 파일당 4 MiB, 4096픽셀/변, 8,388,608픽셀까지다. 256픽셀 이내의 축소판을 PNG 합계 1 MiB까지 표시한다. 즐겨찾기는 파일명으로 저장한다. 고해상도 원본 열기, 삭제, 공유, 편집, 위젯은 지원하지 않는다.
-- [Peer](../examples/rustra-peer/)는 `com.devanshu.peercall@0.0.1`의 `PeerCall`과 `AssignmentApp@0.0.1`의 `LocalPeerCall` 중 하나를 연결한다. `--rustra-plugin unikit-rustra-peer`로 빌드한다. libdatachannel 0.24(libjuice·미디어 활성화), Opus, ALSA와 FFmpeg(libavcodec의 libx264, libavutil, libswscale) 개발 파일·공유 라이브러리가 필요하다. 권한과 영상 뷰 외에 AssignmentApp의 `src/utils/roomId.ts`도 해시로 고정해 PeerCall에서 직접 입력할 수 있는 `ABC-234` 형식의 코드를 만든다. 같은 계정의 비공개 `XDG_RUNTIME_DIR`에서만 방을 검색하고 `127.0.0.1`에서만 TCP로 연결한다. 원본 화면에 표시되는 Wi-Fi, Android NSD, WebSocket 안내와 달리 이 예제의 시그널링은 로컬 전용이다. Android 기기나 다른 컴퓨터와 상호 운용되지 않는다.
+- [Peer](../examples/rustra-peer/)는 `com.devanshu.peercall@0.0.1`의 `PeerCall`과 `AssignmentApp@0.0.1`의 `LocalPeerCall` 중 하나를 연결한다. `--rustra-plugin unikit-rustra-peer`로 빌드한다. libdatachannel 0.24(libjuice·미디어 활성화), Opus, ALSA와 FFmpeg(libavcodec의 libx264, libavutil, libswscale) 개발 파일·공유 라이브러리가 필요하다. 권한과 영상 뷰 외에 AssignmentApp의 `src/utils/roomId.ts`도 해시로 고정해 PeerCall에서 직접 입력할 수 있는 `ABC-234` 형식의 코드를 만든다. 기본값은 같은 계정의 비공개 `XDG_RUNTIME_DIR`에서 방을 검색하고 `127.0.0.1`에서만 TCP로 연결한다. 원본 화면의 Wi-Fi·Android NSD·WebSocket 안내와 달리 Android와 호환되지 않는다.
 - 통화용 미디어는 기본적으로 비활성이다. `UNIKIT_PEER_SOURCE=test`는 서로 다른 합성 음과 이동하는 테스트 영상을 쓴다. `UNIKIT_PEER_SOURCE=alsa-rgb`는 **실제 기본 ALSA 입력·출력**을 사용하고 앱 데이터 폴더의 `camera.rgb` FIFO에서 160×120 RGB24 프레임을 읽는다. 별도 영상 공급자가 필요하며 실제 장치로는 검증하지 않았다. 두 모드 모두 [WebRTC 전송](../examples/rustra-peer/media/README.md)은 Opus 48 kHz 모노와 H.264, 영상은 최대 5 fps다. 카메라 전환·스피커 경로 변경은 지원하지 않는다. 실시간 품질, 장시간 연결과 백그라운드 통화는 보장하지 않는다.
 
+실제 카메라를 직접 선택하려면 앱을 한 번 실행해 데이터 디렉터리를 만든 뒤 해당 디렉터리에서 `mkfifo -m 600 camera.rgb`를 실행한다. `UNIKIT_PEER_SOURCE=alsa-rgb`로 실행하고 사용자가 선택한 영상 장치의 경로를 `CAMERA`로 지정한다. 아래 명령은 본인이 사용을 허가한 장치에만 실행한다. 송출을 끝낼 때 공급자도 종료한다.
+
+```sh
+test -p camera.rgb && test ! -L camera.rgb && ffmpeg -nostdin -f v4l2 -i "$CAMERA" -vf 'fps=5,scale=160:120' -pix_fmt rgb24 -f rawvideo pipe:1 > camera.rgb
+```
+
+### Linux 두 대에서 수동 참가 (실험)
+
+두 Linux 호스트에서 같은 버전의 플러그인과 신뢰하는 Tailscale 네트워크를 사용한다. 실행 시 `UNIKIT_PEER_LOCAL`에는 자신의 Tailscale IPv4, `UNIKIT_PEER_REMOTE`에는 상대의 주소를 지정한다. 상대 쪽은 두 값을 반대로 설정한다. 두 주소는 서로 다른 `100.64.0.0/10` 주소여야 한다. 처음에는 양쪽 모두 `UNIKIT_PEER_SOURCE=test`를 사용한다. 호스트가 방을 연 뒤 상대가 호스트의 IP·포트·방 코드를 직접 입력한다. 자동 검색은 끈다.
+
+TCP 시그널링은 `tailscale0`에 바인딩하며 지정한 상대만 받는다. 방 코드는 VPN 인증을 대체하지 않는다. WebRTC 라이브러리는 루프백에만 바인딩한다. 플러그인이 ICE·DTLS·SRTP 데이터그램을 `tailscale0`에 바인딩된 UDP 소켓으로 전달한다. 상대의 후보 주소와 두 트랙의 연결 주소가 지정한 상대와 일치해야 한다. VPN이 없으면 일반 LAN으로 전환하지 않는다. 두 기기 사이의 TCP 서버 포트와 동적 UDP 포트가 허용돼야 한다. 공용 인터넷에 포트를 열지 않는다. 실제 두 기기의 VPN 연결은 미검증이다.
+
 ## 검사
+
+- `bash test/clay/peer-netns.sh`: 사용자·네트워크 네임스페이스를 지원하는 Linux에서 서로 다른 두 프로세스를 격리된 가상 링크에 연결한다. 실제 Tailscale 데몬이 아닌 가상 인터페이스로 TCP 협상과 양방향 Opus·H.264를 검사한다.
+- `python3 -B test/clay/peer-devices.py`: 임시 ALSA 파일 장치에서 PCM 읽기·쓰기와 `camera.rgb` FIFO의 분할 프레임 복원을 검사한다. 실물 마이크·스피커·카메라는 사용하지 않는다.
 
 저장소 루트에서 `node --test test/clay-rustra-plugins.test.mjs`는 탐색, 선택, 거부 조건과 크레이트 생성을 검사한다. `node test/clay/rustra-plugins.mjs`는 별도의 임시 RN 앱에 실제 패키지와 예제를 설치하고, `doctor`, 패키지 빌드, 잘못된 `run` 옵션 거부, 패키지의 `unikit-hermes`가 반환한 Fabric 커밋을 검사한다. 개발용 `build` 뒤에는 플러그인 캐시의 실행 파일을 지우고 `run`이 번들에 고정된 Hermes를 실행하는지도 확인한다. 창 픽셀이나 난수의 통계적 품질을 검사하는 테스트는 아니다.

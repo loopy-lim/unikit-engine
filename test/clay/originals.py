@@ -176,7 +176,7 @@ def call_pair(packages, manual=False):
             env = dict(os.environ, DISPLAY=stack.enter_context(virtual_display(out)), UNIKIT_PEER_SOURCE='test', OMP_THREAD_LIMIT='1',
                        XDG_RUNTIME_DIR=folder, XDG_DATA_HOME=str(out/'data'), XDG_CACHE_HOME=str(out/'cache'),
                        XDG_CONFIG_HOME=str(out/'config'), LANG='en_US.UTF-8', LC_ALL='en_US.UTF-8')
-            for key in ['WAYLAND_DISPLAY', 'WAYLAND_SOCKET', 'UNIKIT_DESKTOP_HOST']:
+            for key in ['WAYLAND_DISPLAY', 'WAYLAND_SOCKET', 'UNIKIT_DESKTOP_HOST', 'UNIKIT_PEER_LOCAL', 'UNIKIT_PEER_REMOTE']:
                 env.pop(key, None)
             peers.append(stack.enter_context(session(packages[name], env, out)))
             logs.append(out/'host.log')
@@ -356,7 +356,8 @@ def check(project, name, scenarios, cycles, rounds, tab_stress, plugin, keep_pee
             elif plugin == 'gallery':
                 scenarios = [imported_gallery]
             elif plugin == 'peer':
-                env.pop('UNIKIT_PEER_SOURCE', None)
+                for key in ['UNIKIT_PEER_SOURCE', 'UNIKIT_PEER_LOCAL', 'UNIKIT_PEER_REMOTE']:
+                    env.pop(key, None)
                 env['XDG_RUNTIME_DIR'] = str(tmp)
                 if name == 'assignmentapp':
                     scenarios = [denied_media, peer]

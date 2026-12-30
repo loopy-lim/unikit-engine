@@ -1,4 +1,3 @@
-const ip = '127.0.0.1';
 const names = {
   serverState: 'onServerStateChanged', hostFound: 'onPeerDiscovered', hostLost: 'onPeerLost',
   connectionState: 'onConnectionStateChanged', callState: 'onCallStateChanged', incomingCall: 'onIncomingCall',
@@ -7,6 +6,7 @@ const names = {
 
 module.exports = (invoke, local) => {
   const run = (operation, port = 0, room = '', name = '') => JSON.parse(invoke('linuxPeer', {operation, port, room, name}).json);
+  const [ip, remoteIp] = run('endpoints');
   const device = run('source') === 'test' ? 'Linux test pattern' : 'Linux';
   const listeners = new Map();
   const api = {};
@@ -31,7 +31,7 @@ module.exports = (invoke, local) => {
   let media = initialMedia();
   function connect(state, reason = '') {
     connection = state;
-    emit('connectionState', {state, reason, peerName: peer?.deviceName ?? '', peerIp: peer ? ip : '',
+    emit('connectionState', {state, reason, peerName: peer?.deviceName ?? '', peerIp: peer ? remoteIp : '',
       port: peer?.port ?? 0, roomId: peer?.roomId ?? server?.roomId ?? '', reconnectAttempt: 0});
   }
   function change(state) {
@@ -68,7 +68,7 @@ module.exports = (invoke, local) => {
           break;
         case 'incoming':
           call = 'incoming';
-          emit('incomingCall', {peerName: peer.deviceName, callerName: peer.deviceName, roomId: peer.roomId, ip, callerIp: ip});
+          emit('incomingCall', {peerName: peer.deviceName, callerName: peer.deviceName, roomId: peer.roomId, ip: remoteIp, callerIp: remoteIp});
           break;
         case 'accepted': emit('callAccepted', {}); change('connecting'); break;
         case 'active': change('active'); break;
@@ -121,7 +121,7 @@ module.exports = (invoke, local) => {
     async getDeviceName() { return device; },
     async startLocalServer(port = 0, room = '', name = device) {
       const info = run('listen', port, room, name);
-      server = {...info, nsdServiceName: '', isRunning: true, nsdRegistered: false, message: 'Local sessions only'};
+      server = {...info, nsdServiceName: '', isRunning: true, nsdRegistered: false, message: ip === remoteIp ? 'Local sessions only' : 'Paired VPN session'};
       updateTimer(); emit('serverState', {...server, state: 'started', status: 'running'});
       return server;
     },
@@ -134,7 +134,7 @@ module.exports = (invoke, local) => {
         return rejected(new Error('Disconnect before joining another room'));
       }
       try {
-        if (address !== ip) throw new Error('Only registered loopback peers are supported');
+        if (address !== remoteIp) throw new Error('Address does not match the configured peer');
         run('connect', port, room, name);
       } catch (error) {
         failure(error.message);
@@ -162,7 +162,7 @@ module.exports = (invoke, local) => {
     async getDiagnostics() {
       return {...run('stats'), mode: server ? 'host' : target ? 'client' : 'idle', connectionState: connection, callState: call,
         localIp: ip, port: (server ?? peer)?.port ?? 0, roomId: (server ?? peer)?.roomId ?? '', peerName: peer?.deviceName ?? '',
-        peerIp: peer ? ip : '', isMuted: !media.mic, isCameraEnabled: media.camera, isFrontCamera: true, isSpeakerOn: false,
+        peerIp: peer ? remoteIp : '', isMuted: !media.mic, isCameraEnabled: media.camera, isFrontCamera: true, isSpeakerOn: false,
         iceConnectionState: call === 'active' ? 'CONNECTED' : 'NEW', isNetworkAvailable: true};
     },
   });
