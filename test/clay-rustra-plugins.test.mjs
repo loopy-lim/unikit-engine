@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -8,7 +8,7 @@ import {digest, json} from '../src/project.mjs';
 import {generateRustraCrate, rustraPlugins} from '../src/rustra-plugins.mjs';
 
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), 'unikit-plugin-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'unikit-plugin-')));
   t.after(() => rmSync(root, {recursive: true, force: true}));
   const name = 'unikit-rustra-random';
   const target = 'react-native-get-random-values';

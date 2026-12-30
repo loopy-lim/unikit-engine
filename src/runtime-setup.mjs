@@ -11,12 +11,12 @@ const manifest = join(root, 'runtime/rust/Cargo.toml');
 const archive = join(root, '.build/clay-mobile-sdk/android-arm64');
 const run = (file, args) => execFileSync(file, args, {cwd: root, stdio: ['ignore', 2, 2]});
 
-function prepareSDK(android) {
+function prepareSDK(android, desktopFabric = false) {
   const dir = android ? archive : join(CLAY_DIR, 'clay-sdk');
   const verify = () => {
     if (android) return androidClaySDK(dir);
     const sdk = claySDK(CLAY_DIR);
-    if (sdk.platform === 'linux-x64' && !sdk.cachePatch) throw new Error('Clay SDK needs the desktop cache patch');
+    if (sdk.platform === 'linux-x64' && (desktopFabric || sdk.source) && !sdk.cachePatch) throw new Error('Clay SDK needs the desktop cache patch');
     return sdk;
   };
   const needsBuild = () => {
@@ -65,7 +65,7 @@ export async function prepareRuntime(target, clay, desktopFabric = false, projec
       args.push(project.pluginKey);
     }
     run('bash', args);
-    return prepareSDK(false);
+    return prepareSDK(false, true);
   }
   run('cargo', ['build', '--locked', '--quiet', '--manifest-path', manifest,
     '--target-dir', join(root, 'runtime/rust/target'), '-p', clay ? 'unikit-clay' : 'unikit-engine', '-p', 'unikit-network']);
