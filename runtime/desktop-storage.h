@@ -54,10 +54,14 @@ class Storage final : public TurboModule {
     std::memcpy(value.data(), text, bytes);
     return value;
   }
-  jsi::Array allKeys(jsi::Runtime &rt) {
+  static void bindText(sqlite3_stmt *stmt, int index, const std::string &value) {
+    check(sqlite3_bind_text64(stmt, index, value.data(), value.size(), SQLITE_TRANSIENT, SQLITE_UTF8));
+  }
+  jsi::Array allKeys(jsi::Runtime &rt, const std::optional<std::string> &name) {
     std::vector<std::u16string> keys;
     transaction([&] {
-      auto stmt = prepare("SELECT key FROM entries");
+      auto stmt = prepare(name ? "SELECT key FROM named_entries WHERE db=?" : "SELECT key FROM entries");
+      if (name) bindText(stmt.get(), 1, *name);
       int rc;
       while ((rc = sqlite3_step(stmt.get())) == SQLITE_ROW)
         keys.push_back(column(stmt.get()));
@@ -69,7 +73,7 @@ class Storage final : public TurboModule {
       result.setValueAtIndex(rt, i, jsi::String::createFromUtf16(rt, keys[i]));
     return result;
   }
-  jsi::Value batch(jsi::Runtime &rt, const jsi::Array &items, Operation op) {
+  jsi::Value batch(jsi::Runtime &rt, const jsi::Array &items, Operation op, const std::optional<std::string> &name) {
     struct Read {
       jsi::Value key;
       std::optional<std::u16string> value;
@@ -94,16 +98,18 @@ class Storage final : public TurboModule {
     if (op == Operation::Remove && keys.empty())
       return jsi::Value::undefined();
     transaction([&] {
-      auto stmt = prepare(op == Operation::Get ? "SELECT value FROM entries WHERE key=?"
-                          : op == Operation::Set ? "INSERT OR REPLACE INTO entries(key,value) VALUES (?,?)"
-                                                 : "DELETE FROM entries WHERE key=?");
-      auto bind = [&](int index, const std::string &s) {
-        check(sqlite3_bind_text64(stmt.get(), index, s.data(), s.size(), SQLITE_TRANSIENT, SQLITE_UTF8));
-      };
+      const char *sql = op == Operation::Get ? "SELECT value FROM entries WHERE key=?"
+                      : op == Operation::Set ? "INSERT OR REPLACE INTO entries(key,value) VALUES (?,?)"
+                                             : "DELETE FROM entries WHERE key=?";
+      if (name) sql = op == Operation::Get ? "SELECT value FROM named_entries WHERE key=? AND db=?"
+                    : op == Operation::Set ? "INSERT OR REPLACE INTO named_entries(key,value,db) VALUES (?,?,?)"
+                                           : "DELETE FROM named_entries WHERE key=? AND db=?";
+      auto stmt = prepare(sql);
+      if (name) bindText(stmt.get(), op == Operation::Set ? 3 : 2, *name);
       for (size_t i = 0; i < size; ++i) {
-        bind(1, keys[i]);
+        bindText(stmt.get(), 1, keys[i]);
         if (op == Operation::Set)
-          bind(2, values[i]);
+          bindText(stmt.get(), 2, values[i]);
         int rc = sqlite3_step(stmt.get());
         if (op == Operation::Get && rc == SQLITE_ROW)
           reads[i].value = column(stmt.get());
@@ -124,9 +130,9 @@ class Storage final : public TurboModule {
     }
     return rows;
   }
-  template <Operation op> static MethodMetadata method() {
+  template <Operation op, bool named = false> static MethodMetadata method() {
     constexpr bool batch = op != Operation::Keys && op != Operation::Clear;
-    constexpr size_t arity = batch ? 2 : 1;
+    constexpr size_t arity = (batch ? 2 : 1) + named;
     return {arity, [](jsi::Runtime &rt, TurboModule &module, const jsi::Value *args, size_t count) {
       auto &storage = static_cast<Storage &>(module);
       if (&rt != storage.owner || std::this_thread::get_id() != storage.thread)
@@ -137,12 +143,20 @@ class Storage final : public TurboModule {
       jsi::Value result;
       std::string message;
       try {
-        if constexpr (op == Operation::Clear)
-          storage.transaction([&] { storage.execute("DELETE FROM entries"); });
-        else if constexpr (op == Operation::Keys)
-          result = storage.allKeys(rt);
+        std::optional<std::string> name;
+        if constexpr (named) name = encode(rt, args[0]);
+        if constexpr (op == Operation::Clear) {
+          storage.transaction([&] {
+            if (!name) return storage.execute("DELETE FROM entries");
+            auto stmt = storage.prepare("DELETE FROM named_entries WHERE db=?");
+            bindText(stmt.get(), 1, *name);
+            int rc = sqlite3_step(stmt.get());
+            if (rc != SQLITE_DONE) check(rc);
+          });
+        } else if constexpr (op == Operation::Keys)
+          result = storage.allKeys(rt, name);
         else
-          result = storage.batch(rt, args[0].asObject(rt).asArray(rt), op);
+          result = storage.batch(rt, args[named ? 1 : 0].asObject(rt).asArray(rt), op, name);
       } catch (const Failure &e) {
         message = e.what();
       } catch (const jsi::JSIException &) {
@@ -177,6 +191,12 @@ public:
     check(rc);
     check(sqlite3_busy_timeout(db.get(), 100));
     execute("CREATE TABLE IF NOT EXISTS entries(key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    execute("CREATE TABLE IF NOT EXISTS named_entries(db TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(db,key))");
+    methodMap_["getNamed"] = method<Operation::Get, true>();
+    methodMap_["setNamed"] = method<Operation::Set, true>();
+    methodMap_["removeNamed"] = method<Operation::Remove, true>();
+    methodMap_["keysNamed"] = method<Operation::Keys, true>();
+    methodMap_["clearNamed"] = method<Operation::Clear, true>();
     methodMap_["multiGet"] = method<Operation::Get>();
     methodMap_["multiSet"] = method<Operation::Set>();
     methodMap_["multiRemove"] = method<Operation::Remove>();

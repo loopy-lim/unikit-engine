@@ -40,6 +40,16 @@ test('project discovery finds hoisted packages without executing native configs 
   assert.ok(!existsSync(join(app, 'node_modules')));
 });
 
+test('Linux reports the AsyncStorage module used by the installed RN package', t => {
+  const {root, put} = fixture(t);
+  const name = '@react-native-async-storage/async-storage';
+  put('package.json', JSON.stringify({dependencies: {[name]: '*'}}));
+  for (const [version, expected] of [['2.2.0', 'RNCAsyncStorage'], ['3.2.1', 'RNAsyncStorage']]) {
+    put(`node_modules/${name}/package.json`, JSON.stringify({name, version}));
+    assert.equal(nativePackages(root, 'linux', 'hermes-fabric')[0].adapter, expected);
+  }
+});
+
 test('Linux reports only linked adapters and checks the actual bundled Worklets versions', t => {
   const {root, put} = fixture(t);
   put('package.json', JSON.stringify({dependencies: {

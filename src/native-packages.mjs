@@ -58,6 +58,7 @@ export function nativePackages(root, platform, engine) {
     if (engine === 'hermes-fabric') {
       if (!['RNCAsyncStorage', 'RNCSafeAreaContext', 'IntlLocalize', 'RNCClipboard'].includes(adapter)) adapter = undefined;
       if (pin && dep.version === pin.version) adapter = pin.adapter;
+      if (adapter === 'RNCAsyncStorage' && dep.version === '3.2.1') adapter = 'RNAsyncStorage';
     } else if (engine !== 'clay' && ['RNSVGSvgView', 'RNSScreen'].includes(adapter)) adapter = undefined;
     result.push({name, version: dep.version, codegen, android, apple, adapter: adapter ?? null,
       ...(pin && {requiredVersion: pin.version}),

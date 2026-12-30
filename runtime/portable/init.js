@@ -8,6 +8,30 @@
     Object.defineProperty(nativeModuleProxy, 'RNCAsyncStorage', {
       get() { return storage ??= __openStorage(); },
     });
+    const storageCall = method => (...args) => new Promise((resolve, reject) => {
+      nativeModuleProxy.RNCAsyncStorage[method](...args, (error, value) => {
+        if (error) reject(new Error((Array.isArray(error) ? error[0] : error).message));
+        else resolve(value);
+      });
+    });
+    nativeModuleProxy.RNAsyncStorage = {
+      legacy_multiGet: storageCall('multiGet'),
+      legacy_multiSet: storageCall('multiSet'),
+      legacy_multiRemove: storageCall('multiRemove'),
+      legacy_getAllKeys: storageCall('getAllKeys'),
+      legacy_clear: storageCall('clear'),
+      async getValues(name, keys) {
+        const rows = await storageCall('getNamed')(name, keys);
+        return rows.map(([key, value]) => ({key, value}));
+      },
+      async setValues(name, entries) {
+        await storageCall('setNamed')(name, entries.map(({key, value}) => [key, value]));
+        return entries;
+      },
+      removeValues: storageCall('removeNamed'),
+      getKeys: storageCall('keysNamed'),
+      clearStorage: storageCall('clearNamed'),
+    };
   }
   globalThis.__appState = next => {
     if (state === next) return;
