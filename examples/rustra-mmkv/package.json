@@ -1,0 +1,14 @@
+{
+  "name": "unikit-rustra-mmkv",
+  "version": "1.0.0",
+  "private": true,
+  "unikitRustra": {
+    "platforms": ["linux-x64"],
+    "target": "react-native-mmkv",
+    "versions": ["4.3.2"],
+    "module": "UniKitMMKV",
+    "cargo": "unikit-rustra-mmkv",
+    "adapter": "adapter.js",
+    "packageEntry": "mmkv.js"
+  }
+}

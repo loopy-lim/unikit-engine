@@ -1,0 +1,13 @@
+{
+  "name": "unikit-rustra-picker",
+  "version": "1.0.0",
+  "private": true,
+  "unikitRustra": {
+    "platforms": ["linux-x64"],
+    "target": "react-native-image-picker",
+    "versions": ["8.3.0", "8.3.1"],
+    "module": "ImagePicker",
+    "cargo": "unikit-rustra-picker",
+    "adapter": "adapter.js"
+  }
+}

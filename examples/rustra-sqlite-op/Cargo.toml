@@ -1,0 +1,9 @@
+[package]
+name = "unikit-rustra-sqlite-op"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+unikit-bridge = "=0.13.1"
+unikit-rustra-sqlite = { path = "../rustra-sqlite" }

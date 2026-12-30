@@ -1,0 +1,14 @@
+{
+  "name": "unikit-rustra-keychain",
+  "version": "1.0.0",
+  "private": true,
+  "unikitRustra": {
+    "platforms": ["linux-x64"],
+    "target": "react-native-keychain",
+    "versions": ["11.0.0"],
+    "module": "RNKeychainManager",
+    "cargo": "unikit-rustra-keychain",
+    "adapter": "adapter.js",
+    "linuxLibraries": ["dbus-1"]
+  }
+}

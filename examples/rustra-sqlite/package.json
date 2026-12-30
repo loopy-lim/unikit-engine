@@ -1,0 +1,14 @@
+{
+  "name": "unikit-rustra-sqlite",
+  "version": "1.0.0",
+  "private": true,
+  "unikitRustra": {
+    "platforms": ["linux-x64"],
+    "target": "react-native-sqlite-storage",
+    "versions": ["6.0.1"],
+    "module": "UniKitSQLite",
+    "cargo": "unikit-rustra-sqlite",
+    "adapter": "adapter.js",
+    "packageEntry": "sqlite.js"
+  }
+}

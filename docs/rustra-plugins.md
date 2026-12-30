@@ -18,9 +18,9 @@ unikit doctor --rustra-plugin unikit-rustra-random
 unikit dev --rustra-plugin unikit-rustra-random
 ```
 
-`doctor`는 직접 의존성에서 `unikitRustra`를 발견해도 `rustraPlugins[].status`에 `disabled`로 표시한다. `--rustra-plugin 패키지명`을 지정하면 설치 경로, 대상 패키지의 실제 버전, 플랫폼과 필수 파일을 검사한다. `selected`와 `nativePackages[].support: "plugin"`은 연결 대상이라는 뜻이다. `hostBuilt`는 해당 실행 파일의 존재 여부이며, Rust 컴파일·JS 실행·API 전체의 호환성을 보증하지 않는다. `doctor`는 어댑터나 Cargo를 실행하지 않는다.
+`doctor`는 직접 의존성에서 `unikitRustra`를 발견해도 `rustraPlugins[].status`에 `disabled`로 표시한다. 대상 이름·버전·플랫폼과 현재 선택한 모듈의 충돌을 검사해 `metadataMatch`와 선택 인수 `selectArgs` 또는 불일치 사유 `reason`을 제공한다. 후보별 결과이며 여러 후보의 동시 호환성이나 파일 검증 결과는 아니다. `--rustra-plugin 패키지명`을 지정하면 설치 경로, 대상 패키지의 실제 버전, 플랫폼과 필수 파일을 검사한다. `selected`와 `nativePackages[].support: "plugin"`은 연결 대상이라는 뜻이다. `hostBuilt`는 해당 실행 파일의 존재 여부이며, Rust 컴파일·JS 실행·API 전체의 호환성을 보증하지 않는다. `doctor`는 어댑터나 Cargo를 실행하지 않는다.
 
-**검토한 패키지만 명시적으로 선택한다.** 선택 후 빌드하면 Cargo 의존성, 빌드 스크립트, 스키마 생성기와 네이티브 코드가 사용자 권한으로 실행된다. 샌드박스가 아니다. 여러 플러그인은 옵션을 반복하며, `build`, `run`, `package`에도 같은 순서로 전달한다. 앱 위치와 선택 목록·설치 경로·버전으로 구분한 `.build/rustra-plugins/<키>/`에 생성 크레이트와 Cargo 잠금 파일, 코덱, CMake 빌드, 실행 파일을 둔다. 기본 호스트를 덮어쓰지 않는다. 플러그인 `build` 결과에는 번들과 짝을 이룬 실행 파일과 SDK도 보관한다. `run`은 로컬 플러그인의 소스가 바뀌어도 새 네이티브 코드만 따로 빌드하지 않는다. 변경을 반영하려면 `build`를 다시 실행한다. 최초 빌드 시 RN C++ 코어도 별도로 컴파일한다. 배포 폴더의 `start`는 빌드 때 선택한 네이티브 코드와 번들을 포함하므로 앱의 `node_modules`나 CLI 옵션이 필요 없다. 배포자는 추가한 플러그인과 의존성의 라이선스도 확인해야 한다.
+**검토한 패키지만 명시적으로 선택한다.** 선택 후 빌드하면 Cargo 의존성, 빌드 스크립트, 스키마 생성기와 네이티브 코드가 사용자 권한으로 실행된다. 샌드박스가 아니다. 여러 플러그인은 옵션을 반복하거나 `--rustra-plugin unikit-rustra-fs,unikit-rustra-netinfo`처럼 공백 없이 쉼표로 구분한다. 두 표기법은 같은 순서에서 동일한 호스트 키를 만든다. `build`, `run`, `package`에도 같은 순서로 전달한다. 앱 위치와 선택 목록·설치 경로·버전으로 구분한 `.build/rustra-plugins/<키>/`에 생성 크레이트와 Cargo 잠금 파일, 코덱, CMake 빌드, 실행 파일을 둔다. 기본 호스트를 덮어쓰지 않는다. 플러그인 `build` 결과에는 번들과 짝을 이룬 실행 파일과 SDK도 보관한다. `run`은 로컬 플러그인의 소스가 바뀌어도 새 네이티브 코드만 따로 빌드하지 않는다. 변경을 반영하려면 `build`를 다시 실행한다. 최초 빌드 시 RN C++ 코어도 별도로 컴파일한다. 배포 폴더의 `start`는 빌드 때 선택한 네이티브 코드와 번들을 포함하므로 앱의 `node_modules`나 CLI 옵션이 필요 없다. 배포자는 추가한 플러그인과 의존성의 라이선스도 확인해야 한다.
 
 기존 앱은 다음과 같이 원래 패키지 API를 쓴다.
 
@@ -31,9 +31,26 @@ const bytes = crypto.getRandomValues(new Uint8Array(32));
 
 [예제](../examples/rustra-random)는 `RNGetRandomValues.getRandomBase64(size)`를 `linuxRandom` 명령에 연결한다. Rust는 요청당 최대 65,536바이트를 `/dev/urandom`에서 읽는다. OS 오류를 가짜 값으로 대체하지 않는다.
 
+[사진 선택 예제](../examples/rustra-picker)는 `react-native-image-picker` 8.3.0·8.3.1의 `launchImageLibrary`를 `--rustra-plugin unikit-rustra-picker`로 연결한다. XDG Desktop Portal에서 사용자가 고른 PNG 또는 JPEG 한 장만 읽고 앱에는 경로 대신 PNG 데이터 URI를 반환한다. 입력은 4 MiB, 한 변 4,096픽셀, 총 8,388,608픽셀까지다. `maxWidth`, `maxHeight`로 축소할 수 있고 변환 후 PNG는 700 KiB까지 허용한다. `includeBase64`를 사용할 수 있다. 동영상·복수 선택·카메라 촬영·원본 메타데이터는 지원하지 않는다. `--picker` 통합 검사는 `dbus-run-session`, Python D-Bus·GLib, ImageMagick, Xvfb가 필요하다. 개인 세션 대신 전용 버스의 모의 포털과 생성한 이미지를 사용한다.
+
+[네트워크 상태 예제](../examples/rustra-netinfo)는 `@react-native-community/netinfo` 11.5.2·12.1.2·12.1.5·12.1.6에 `RNCNetInfo`를 연결한다. Linux 기본 경로와 동작 중인 인터페이스 주소를 확인하고, 구독 중에는 1초마다 변경을 검사한다. IPv4 기본 경로를 우선하며 정책 라우팅·기본 경로가 없는 로컬망은 판별하지 않는다. 요금 정보가 없어 데이터 사용을 제한하는 쪽으로 `isConnectionExpensive: true`를 반환한다. SSID와 신호 강도는 제공하지 않는다. 연결과 인터넷 도달 가능성은 별개다. 후자는 패키지의 `reachabilityUrl`과 `reachabilityTest` 설정을 따른다. 기본값을 쓰면 패키지가 외부 요청을 할 수 있다.
+
+[앱 문서 예제](../examples/rustra-fs)는 `react-native-fs@2.20.0`과 `--rustra-plugin unikit-rustra-fs`를 사용한다. `DocumentDirectoryPath`는 사용자 홈이 아닌 앱 전용 `Documents`를 가리키는 가상 경로다. 바로 아래 일반 파일에만 `writeFile`, `readFile`, `exists`, `unlink`를 제공한다. 한 파일은 최대 512 KiB이고 심볼릭 링크·하드 링크·하위 폴더는 거부한다. 쓰기는 임시 파일을 동기화한 뒤 교체한다. Promise API지만 Rust 호출은 동기식이므로 대용량 전송이나 반복 스트리밍 용도가 아니다. 다운로드와 업로드는 지원하지 않는다.
+
 [메모리 조회 예제](../examples/rustra-device-info)는 `react-native-device-info@15.0.2`의 `getTotalMemory[Sync]`와 `getUsedMemory[Sync]`를 `linuxMemory` 명령에 연결한다. `/proc/meminfo`의 시스템 전체 메모리와 `/proc/self/status`의 Hermes 프로세스 RSS를 바이트로 반환한다. 창 프로세스나 시스템 전체의 사용량을 나타내지 않는다. 장치 이벤트 구독은 지원하지 않는다. 두 예제를 모두 설치했다면 `--rustra-plugin unikit-rustra-random --rustra-plugin unikit-rustra-device-info`로 함께 선택한다.
 
+## 추가 패키지
+
+| RN 패키지 | Linux x64에서 연결한 기능 | 제한 |
+| --- | --- | --- |
+| [react-native-mmkv 4.3.2](rustra-mmkv.md) | 앱·ID별 값, 타입, 변경 구독 | SQLite 기반이다. 모바일 MMKV 파일·암호화·다중 프로세스 미지원 |
+| [react-native-sqlite-storage 6.0.1, @op-engineering/op-sqlite 19.0.8](rustra-sqlite.md) | 바인딩된 SQL과 원자적 배치 | BLOB·사용자 지정 경로·콜백 트랜잭션 미지원 |
+| [react-native-keychain 11.0.0](rustra-keychain.md) | Secret Service의 일반 사용자 이름·암호 저장, 조회, 삭제 | 생체 인증과 접근 제어 옵션 미지원 |
+| [react-native-webview 13.16.0](rustra-webview.md) | 격리한 WebKitGTK로 정적 HTML을 그려 RN Image로 표시 | URL, 스크립트, 입력, 탐색 미지원. 대화형 브라우저가 아니다 |
+
 ## 새 패키지 작성
+
+네이티브 객체를 직접 요구하는 패키지는 `unikitRustra.packageEntry`로 플러그인 내 상대 경로의 `.js` 파일을 지정할 수 있다. 명시적으로 선택했을 때만 Metro가 해석한 대상이 설치된 패키지 안인지 확인한 뒤 정확한 패키지 이름의 import를 바꾼다. 하위 경로는 바꾸지 않는다. 앱 자체의 바인딩과 함께 쓸 수 없다. 이 경우 원래 모듈의 JS 구현이 아니라 플러그인이 공개 API를 제공한다.
 
 예제처럼 패키지 루트에 `package.json`, `Cargo.toml`, `src/lib.rs`, `adapter.js`를 둔다. npm 배포물에 이 파일들을 모두 포함한다. `package.json`의 필드 예시는 다음과 같다.
 
@@ -85,4 +102,4 @@ TCP 시그널링은 `tailscale0`에 바인딩하며 지정한 상대만 받는�
 - `bash test/clay/peer-netns.sh`: 사용자·네트워크 네임스페이스를 지원하는 Linux에서 서로 다른 두 프로세스를 격리된 가상 링크에 연결한다. 실제 Tailscale 데몬이 아닌 가상 인터페이스로 TCP 협상과 양방향 Opus·H.264를 검사한다.
 - `python3 -B test/clay/peer-devices.py`: 임시 ALSA 파일 장치에서 PCM 읽기·쓰기와 `camera.rgb` FIFO의 분할 프레임 복원을 검사한다. 실물 마이크·스피커·카메라는 사용하지 않는다.
 
-저장소 루트에서 `node --test test/clay-rustra-plugins.test.mjs`는 탐색, 선택, 거부 조건과 크레이트 생성을 검사한다. `node test/clay/rustra-plugins.mjs`는 별도의 임시 RN 앱에 실제 패키지와 예제를 설치하고, `doctor`, 패키지 빌드, 잘못된 `run` 옵션 거부, 패키지의 `unikit-hermes`가 반환한 Fabric 커밋을 검사한다. 개발용 `build` 뒤에는 플러그인 캐시의 실행 파일을 지우고 `run`이 번들에 고정된 Hermes를 실행하는지도 확인한다. 창 픽셀이나 난수의 통계적 품질을 검사하는 테스트는 아니다.
+저장소 루트에서 `node --test test/clay-rustra-plugins.test.mjs`는 탐색, 선택, 거부 조건과 크레이트 생성을 검사한다. `node test/clay/rustra-plugins.mjs`는 별도의 임시 RN 앱에 실제 패키지와 예제를 설치하고, `doctor`, 패키지 빌드, 잘못된 `run` 옵션 거부, 패키지의 `unikit-hermes`가 반환한 Fabric 커밋을 검사한다. 개발용 `build` 뒤에는 플러그인 캐시의 실행 파일을 지우고 `run`이 번들에 고정된 Hermes를 실행하는지도 확인한다. `npm run test:clay:plugins -- --window --netns`는 Xvfb에서 패키지의 `start`를 실행한다. 원본 앱을 옮기고 호스트 빌드 캐시를 지운 뒤 데이터 경로 A → B → A 순으로 실행한다. 마지막 실행은 같은 앱 ID의 다른 JS 번들이다. RNFS의 저장된 횟수가 1 → 1 → 2인지, AsyncStorage 3.2.1 기본·이름별 저장값이 유지되는지 확인한다. `--netns`는 별도 사용자·네트워크 네임스페이스에서 가상 기본 경로를 추가하고 제거하며, 도달 가능성은 루프백 HEAD 요청의 204 응답으로 검사한다. 창 픽셀이나 난수의 통계적 품질을 검사하는 테스트는 아니다.

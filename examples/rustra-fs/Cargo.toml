@@ -1,0 +1,13 @@
+[package]
+name = "unikit-rustra-fs"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+unikit-bridge = "=0.13.1"
+serde = { version = "1", features = ["derive"] }
+schemars = "0.8"
+rustix = { version = "1", features = ["fs"] }
+tempfile = "3"
+base64 = "0.22"

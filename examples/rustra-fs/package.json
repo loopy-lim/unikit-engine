@@ -1,0 +1,13 @@
+{
+  "name": "unikit-rustra-fs",
+  "version": "1.0.0",
+  "private": true,
+  "unikitRustra": {
+    "platforms": ["linux-x64"],
+    "target": "react-native-fs",
+    "versions": ["2.20.0"],
+    "module": "RNFSManager",
+    "cargo": "unikit-rustra-fs",
+    "adapter": "adapter.js"
+  }
+}

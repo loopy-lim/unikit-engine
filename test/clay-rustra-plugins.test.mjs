@@ -27,15 +27,38 @@ function fixture(t) {
   return {root, name, plugin, dep, plan};
 }
 
+test('package entry substitution requires an approved package-local JS file', t => {
+  const {name, plugin, dep, plan} = fixture(t);
+  const path = join(plugin, 'package.json');
+  const pkg = json(path);
+  const update = packageEntry => writeFileSync(path, JSON.stringify({...pkg, unikitRustra: {...pkg.unikitRustra, packageEntry}}));
+  const original = plan(name).pluginKey;
+  update('adapter.js');
+  assert.equal(plan().rustraPlugins[0].packageEntry, undefined);
+  assert.equal(plan(name).rustraPlugins[0].packageEntry, join(plugin, 'adapter.js'));
+  assert.notEqual(plan(name).pluginKey, original);
+  for (const entry of ['../adapter.js', '/adapter.js', 'entry.json', 'a/../b.js', null]) {
+    update(entry);
+    assert.throws(() => plan(name), /invalid packageEntry/);
+  }
+  symlinkSync(join(dep, 'package.json'), join(plugin, 'escape.js'));
+  update('escape.js');
+  assert.throws(() => plan(name), /Path outside/);
+});
+
 test('Rustra metadata is inert until explicitly selected; generated crate retains the engine commands', t => {
   const {root, name, plugin, plan} = fixture(t);
   const disabled = plan();
   assert.equal(disabled.rustraPlugins[0].status, 'disabled');
+  assert.equal(disabled.rustraPlugins[0].metadataMatch, true);
+  assert.deepEqual(disabled.rustraPlugins[0].selectArgs, ['--rustra-plugin', name]);
   assert.equal(disabled.pluginKey, undefined);
   assert.equal(disabled.nativePackages[0].adapter, null);
   const active = plan(name);
   assert.equal(active.nativePackages[0].plugin, name);
   assert.equal(active.pluginKey, plan(name).pluginKey);
+  assert.throws(() => plan(`${name},${name}`), /Duplicate --rustra-plugin/);
+  assert.throws(() => plan(`${name},`), /Invalid --rustra-plugin/);
   assert.notEqual(active.pluginKey, fixture(t).plan(name).pluginKey);
   assert.ok(!existsSync(active.pluginDir));
   generateRustraCrate({...active, pluginDir: join(root, 'build')});
@@ -64,6 +87,10 @@ test('App-scoped Rustra modules match the app itself, not an installed dependenc
   assert.equal(app.rustraPlugins[0].scope, 'app');
   assert.equal(app.nativePackages.find(item => item.plugin === name).scope, 'app');
   writeFileSync(manifest, JSON.stringify({...json(manifest), version: '1.10.0'}));
+  const mismatch = plan().rustraPlugins[0];
+  assert.equal(mismatch.metadataMatch, false);
+  assert.match(mismatch.reason, /found 1.10.0/);
+  assert.equal(mismatch.selectArgs, undefined);
   assert.throws(() => plan(name), /found 1.10.0/);
   writeFileSync(manifest, JSON.stringify({name: target, version: '1.11.0'}));
   assert.throws(() => plan(name), /installed direct dependency/);

@@ -1,0 +1,15 @@
+[package]
+name = "unikit-rustra-webview"
+version = "1.0.0"
+edition = "2024"
+
+[dependencies]
+unikit-bridge = "0.13.1"
+serde = { version = "1", features = ["derive"] }
+schemars = "0.8"
+base64 = "0.22"
+roxmltree = "0.21"
+tempfile = "3"
+
+[dev-dependencies]
+png = "0.18"

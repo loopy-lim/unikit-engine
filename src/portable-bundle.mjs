@@ -25,7 +25,7 @@ export async function bundlePortableApp(p, dir, engine = 'jsc') {
   if (p.desktopFabric) {
     const name = '@react-navigation/native-stack';
     const manifest = require.resolve.paths(name)?.map(base => join(base, name, 'package.json')).find(existsSync);
-    if (manifest && json(manifest).version === '7.21.2') {
+    if (manifest && ['7.21.2', '7.21.3', '7.22.0'].includes(json(manifest).version)) {
       const root = dirname(realpathSync(manifest));
       for (const file of ['lib/module/views/NativeStackView.native.js', 'src/views/NativeStackView.native.tsx']) {
         overrides.set(join(root, file), stackAdapter);
@@ -80,6 +80,9 @@ require('unikit:original');
     if (context.originModulePath.startsWith(components) && name === 'unikit:fabric') {
       return {type: 'sourceFile', filePath: join(libraries, 'ReactNative/FabricUIManager.js')};
     }
+    if ((name === 'react-native' || name === 'react') && plugins.some(plugin => context.originModulePath.startsWith(plugin.dir + '/'))) {
+      context = {...context, originModulePath: app};
+    }
     if (context.originModulePath === stackAdapter) {
       if (name === 'unikit:native-stack') return {type: 'sourceFile', filePath: stackView};
       context = {...context, originModulePath: stackView};
@@ -92,6 +95,7 @@ require('unikit:original');
       if (plugin.scope === 'app' || (name !== plugin.target && !name.startsWith(`${plugin.target}/`))) continue;
       if (!result.filePath) throw new Error(`${plugin.name}: cannot verify Metro resolution for ${name}`);
       inside(plugin.targetDir, realpathSync(result.filePath));
+      if (name === plugin.target && plugin.packageEntry) return {type: 'sourceFile', filePath: plugin.packageEntry};
     }
     const replacement = overrides.get(result.filePath);
     if (replacement === stackAdapter) stackView = result.filePath;

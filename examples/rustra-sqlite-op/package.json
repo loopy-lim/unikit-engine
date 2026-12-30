@@ -1,0 +1,14 @@
+{
+  "name": "unikit-rustra-sqlite-op",
+  "version": "1.0.0",
+  "private": true,
+  "unikitRustra": {
+    "platforms": ["linux-x64"],
+    "target": "@op-engineering/op-sqlite",
+    "versions": ["19.0.8"],
+    "module": "UniKitOpSQLite",
+    "cargo": "unikit-rustra-sqlite-op",
+    "adapter": "adapter.js",
+    "packageEntry": "sqlite.js"
+  }
+}

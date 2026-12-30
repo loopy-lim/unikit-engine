@@ -25,18 +25,14 @@ export function rustraPlugins(p, selected = []) {
     const path = require.resolve.paths(name)?.map(base => join(base, name, 'package.json')).find(existsSync);
     if (path) return {dir: dirname(realpathSync(path)), pkg: json(path)};
   }
-  const names = new Set(selected);
-  if (names.size !== selected.length) throw new Error('Duplicate --rustra-plugin');
+  const choices = selected.flatMap(group => group.split(','));
+  if (choices.includes('')) throw new Error('Invalid --rustra-plugin package name');
+  const names = new Set(choices);
+  if (names.size !== choices.length) throw new Error('Duplicate --rustra-plugin');
   const plugins = [];
   const bound = new Set();
-  for (const name of new Set([...selected, ...Object.keys(dependencies)])) {
-    const enabled = names.has(name);
-    const dep = installed(name);
+  function match(name, dep) {
     const metadata = dep?.pkg.unikitRustra;
-    if (!enabled) {
-      if (metadata) plugins.push({name, version: dep.pkg.version, status: 'disabled'});
-      continue;
-    }
     if (!metadata || dep.pkg.name !== name) throw new Error(`${name}: expected an installed direct dependency with unikitRustra metadata`);
     const matches = Array.isArray(metadata) ? metadata.filter(item => item?.scope === 'app' && item.target === pkg.name) : [metadata];
     if (matches.length !== 1) throw new Error(`${name}: expected exactly one app binding for ${pkg.name}`);
@@ -45,6 +41,8 @@ export function rustraPlugins(p, selected = []) {
     if (!Array.isArray(platforms) || !platforms.includes('linux-x64')) throw new Error(`${name}: unsupported platform linux-x64`);
     const local = scope === 'app';
     const validTarget = typeof target === 'string' && (npmName.test(target) || (local && /^[A-Za-z0-9][\w.-]*$/.test(target)));
+    if (spec.packageEntry !== undefined && (local || typeof spec.packageEntry !== 'string' ||
+        !/^(?:[\w-]+\/)*[\w.-]+\.js$/.test(spec.packageEntry))) throw new Error(`${name}: invalid packageEntry`);
     if ((!local && scope !== 'package') || !validTarget ||
         !Array.isArray(versions) || !versions.length ||
         !versions.every(v => typeof v === 'string' && v) || typeof module !== 'string' || !/^[A-Za-z][\w]*$/.test(module) ||
@@ -56,8 +54,27 @@ export function rustraPlugins(p, selected = []) {
       throw new Error(`${name}: expected ${target} ${versions.join(' or ')}, found ${actual?.pkg.version ?? 'not installed'}`);
     }
     const native = !local && p.nativePackages?.find(dep => dep.name === target && dep.scope !== 'app');
-    if (native?.adapter || plugins.some(plugin => (!local && plugin.scope !== 'app' && plugin.target === target) || plugin.module === module) ||
+    if (native?.adapter || plugins.some(plugin => plugin.status === 'selected' && ((!local && plugin.scope !== 'app' && plugin.target === target) || plugin.module === module)) ||
         p.nativePackages?.some(dep => dep.adapter === module)) throw new Error(`${name}: conflicting adapter for ${target} / ${module}`);
+    return {spec, actual, native, local};
+  }
+  for (const name of new Set([...names, ...Object.keys(dependencies)])) {
+    const dep = installed(name);
+    if (!names.has(name)) {
+      if (!dep?.pkg.unikitRustra) continue;
+      const entry = {name, version: dep.pkg.version, status: 'disabled'};
+      try {
+        const {spec, actual} = match(name, dep);
+        Object.assign(entry, {target: spec.target, targetVersion: actual.pkg.version, module: spec.module,
+          metadataMatch: true, selectArgs: ['--rustra-plugin', name]});
+      } catch (error) {
+        Object.assign(entry, {metadataMatch: false, reason: error.message});
+      }
+      plugins.push(entry);
+      continue;
+    }
+    const {spec, actual, native, local} = match(name, dep);
+    const {target, module, cargo, adapter, scope} = spec;
     const bindings = (Array.isArray(spec.appBinding) ? spec.appBinding : spec.appBinding === undefined ? [] : [spec.appBinding]).map(item => {
       const {source, sha256, replacement} = item ?? {};
       if (!local || typeof source !== 'string' || !/^src\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.[jt]sx?$/.test(source) ||
@@ -76,6 +93,7 @@ export function rustraPlugins(p, selected = []) {
     }
     file(dep.dir, 'Cargo.toml');
     plugins.push({name, version: dep.pkg.version, status: 'selected', target, targetVersion: actual.pkg.version, ...(bindings.length && {bindings}),
+      ...(spec.packageEntry && {packageEntry: file(dep.dir, spec.packageEntry)}),
       ...(libraries.length && {libraries}), ...(local ? {scope} : {targetDir: actual.dir}), module, cargo, dir: dep.dir, adapter: file(dep.dir, adapter)});
     const link = {adapter: module, support: 'plugin', plugin: name, ...(local && {scope})};
     if (native) Object.assign(native, link);

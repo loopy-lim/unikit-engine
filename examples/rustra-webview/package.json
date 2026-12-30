@@ -1,0 +1,14 @@
+{
+  "name": "unikit-rustra-webview",
+  "version": "1.0.0",
+  "private": true,
+  "unikitRustra": {
+    "platforms": ["linux-x64"],
+    "target": "react-native-webview",
+    "versions": ["13.16.0"],
+    "module": "UniKitStaticWebView",
+    "cargo": "unikit-rustra-webview",
+    "adapter": "adapter.js",
+    "packageEntry": "webview.js"
+  }
+}
