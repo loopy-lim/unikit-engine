@@ -19,6 +19,7 @@ def build(tmp):
     shutil.copy(ROOT/'test/reanimated/babel.config.js', app)
     (app/'marker@2x.jpg').write_bytes(base64.b64decode(
         '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/2wBDAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAARCAAEAAgDAREAAhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAACP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAUAQEAAAAAAAAAAAAAAAAAAAAK/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AaA75HD//2Q=='))
+    (app/'marker.webp').write_bytes(base64.b64decode('UklGRiIAAABXRUJQVlA4TBYAAAAvB0ABAAdQxEq0tf8BgCD8b5uI6H8I'))
     (app/'assets/fonts').mkdir(parents=True)
     shutil.copy('/usr/share/fonts/liberation/LiberationMono-Regular.ttf', app/'assets/fonts/MonoAlias.ttf')
     sp.run(['bun', 'install', '--ignore-scripts', '--frozen-lockfile'], cwd=app, check=True)
@@ -57,8 +58,8 @@ def exercise(tmp, display, bundle):
         xt.XTestFakeButtonEvent(conn, 1, down, 0)
         lib.XSync(conn, 0)
 
-    def click(y):
-        move(80, y)
+    def click(y, x=80):
+        move(x, y)
         press(1)
         press(0)
 
@@ -91,10 +92,27 @@ def exercise(tmp, display, bundle):
             wait(lambda: 'EVENT=cancelled' in log.read_text() and pixel(150, 120) == 0xffbb11, 'pan interrupts timing')
             press(0)
             wait(lambda: 'EVENT=spring' in log.read_text() and pixel(290, 120) == 0xffbb11, 'pan spring')
+            click(420)
+            wait(lambda: pixel(250, 120) == 0xffbb11, 'reverse timing')
             click(250)
-            wait(lambda: pixel(10, 40) == 0x0099ee, 'push')
+
+            def details():
+                return (pixel(160, 12) == 0xffffff and pixel(10, 90) == 0x0099ee
+                        and any(pixel(x, 20) == 0x6622aa for x in range(370, 430))
+                        and any(pixel(x, 20) == 0x6622aa for x in range(30, 80))
+                        and any(pixel(x, 16) == 0x6622aa for x in range(10, 27)))
+
+            wait(details, 'UI gesture pushes default header during timing')
+            wait(lambda: pixel(100, 16) == 0xba3311, 'custom left button')
+            click(16, 100)
+            wait(lambda: 'EVENT=left' in log.read_text() and details(), 'left action alongside back')
+            click(90)
+            wait(lambda: pixel(10, 40) == 0xdd6622, 'custom header')
             click(40)
-            wait(lambda: pixel(10, 40) == 0x009955 and pixel(290, 120) == 0xffbb11, 'pop preserves state')
+            wait(details, 'custom back')
+            click(20, 45)
+            wait(lambda: pixel(10, 40) == 0x009955 and pixel(10, 120) == 0xffbb11
+                 and 'EVENT=returned' in log.read_text(), 'default back preserves state and animation')
             wait(lambda: [pixel(x, 320) for x in (40, 120, 220)] == [0xcc3355, 0x1144cc, 0x339966], 'SVG')
             assert any(pixel(x, y) == 0xffffff for y in range(362, 386) for x in range(125, 150)), 'bundled font'
             def jpeg():
@@ -103,6 +121,13 @@ def exercise(tmp, display, bundle):
                         and pixel(317, 320) == 0x223344)
 
             wait(jpeg, 'centered @2x JPEG')
+            wait(lambda: pixel(670, 315) == 0x1288ad, 'static WebP')
+            def gradients():
+                red, purple, blue, green, edge = [pixel(x, 320) for x in (385, 440, 495, 560, 616)]
+                return (red >> 16 > 225 and blue & 255 > 225 and 110 < purple >> 16 < 145
+                        and 110 < purple & 255 < 145 and green & 0xff00 > 0xe000 and edge < 0x2000
+                        and pixel(560, 340) == 0 and pixel(630, 320) == 0xcf1055)
+            wait(gradients, 'linear and radial gradients')
             wait(lambda: pixel(10, 565) == 0x1122aa and pixel(130, 565) == 0x223344, 'clipped SVG')
             move(50, 520)
             press(1)
@@ -118,7 +143,7 @@ def exercise(tmp, display, bundle):
             move(160, 460)
             press(0)
             wait(lambda: pixel(50, 530) == 0x994411, 'scroll wins before manual activation')
-            for event in ['hold', 'cancelled', 'spring', 'manual', 'scroll']:
+            for event in ['hold', 'cancelled', 'spring', 'left', 'returned', 'manual', 'scroll']:
                 assert log.read_text().count('EVENT=' + event) == 1
             move(80, 180)
             press(1)
@@ -136,4 +161,4 @@ with tempfile.TemporaryDirectory(prefix='unikit-compat-') as directory:
     bundle = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else build(tmp)
     with virtual_display(tmp) as display:
         exercise(tmp, display, bundle)
-print('Hermes Fabric: gestures, Worklet cancellation and spring, navigation push/pop, @2x JPEG, SVG and font passed')
+print('Hermes Fabric: gestures, Worklet cancellation and spring, native-stack default/custom back, @2x JPEG, SVG and font passed')

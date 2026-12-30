@@ -9,12 +9,44 @@ if (!globalThis.HermesInternal || !globalThis.nativeFabricUIManager || info.os !
   throw new Error('Expected Linux RN Fabric on Hermes with Rustra');
 }
 
+const rate = new Intl.NumberFormat('en-US', {minimumFractionDigits: 2}).format(12345.5);
+const exact = new Intl.NumberFormat('en-US');
+for (const value of ['9007199254740993', BigInt('9007199254740993')]) {
+  if (exact.format(value) !== '9,007,199,254,740,993' ||
+      exact.formatToParts(value).map(part => part.value).join('') !== '9,007,199,254,740,993') {
+    throw new Error('Lost precision formatting an exact integer');
+  }
+}
+const date = new Intl.DateTimeFormat('en-US', {timeZone: 'UTC', year: 'numeric'}).format(0);
+const euros = new Intl.NumberFormat('de-DE', {style: 'currency', currency: 'EUR'});
+const parts = euros.formatToParts(12345.5);
+if (rate !== '12,345.50' || date !== '1970' || !euros.format(12345.5).startsWith('12.345,50') ||
+    parts.map(part => part.value).join('') !== euros.format(12345.5) || !parts.some(part => part.type === 'currency' && part.value === '€') ||
+    (0.125).toLocaleString('en-US', {style: 'percent'}) !== '13%') throw new Error(`Unexpected Intl output: ${rate} ${date} ${JSON.stringify(parts)}`);
+
+const remote = 'http://127.0.0.1:TEST_PORT/image.png';
+const https = 'TEST_HTTPS';
+function RemoteImages() {
+  React.useEffect(() => {
+    Image.getSize(remote).then(({width, height}) => console.log(`REMOTE_SIZE=${width}x${height}`));
+  }, []);
+  return <View style={{position: 'absolute', left: 580, top: 260}}>
+    <Image source={{uri: remote}} style={{width: 40, height: 40}}
+      onLoad={() => Image.getSize(remote).then(({width}) => console.log('CACHED_WIDTH=' + width))}
+      onLoadEnd={() => console.log('REMOTE_END')} />
+    <Image source={{uri: remote + '?invalid'}} style={{width: 40, height: 40}}
+      onError={() => console.log('REMOTE_ERROR')} onLoadEnd={() => console.log('ERROR_END')} />
+    {https ? <Image source={{uri: https}} style={{width: 96, height: 96}}
+      onLoad={({nativeEvent: {source}}) => console.log(`HTTPS=${source.width}x${source.height}`)} /> : null}
+  </View>;
+}
 const storage = TurboModuleRegistry.getEnforcing('RNCAsyncStorage');
 const clipboard = TurboModuleRegistry.getEnforcing('Clipboard');
 function finished() { console.log('WORKLET_FINISHED'); }
 function Counter() {
   const [count, setCount] = useState(0);
   const [text, setText] = useState('');
+  const [formatted, setFormatted] = useState('');
   const [offset, setOffset] = useState(0);
   const opacity = useRef(new Animated.Value(1)).current;
   const list = useRef(null);
@@ -73,6 +105,9 @@ function Counter() {
     <TextInput style={{position: 'absolute', top: 180, left: 500, width: 120, height: 40}} value="abc"
       selection={{start: 1, end: 1}} onKeyPress={e => console.log('KEY=' + e.nativeEvent.key)}
       onChangeText={value => console.log('EDIT=' + value)} />
+    <TextInput style={{position: 'absolute', top: 180, left: 625, width: 70, height: 40,
+      backgroundColor: formatted === '🟢a' ? '#357a46' : 'white'}} value={formatted}
+      onChangeText={value => { console.log('FORMATTED=' + value); setFormatted(value === 'a' ? '🟢a' : value); }} />
     <View style={{position: 'absolute', top: 180, left: 700, width: 40, height: 50, overflow: 'hidden'}}>
       <Image source={require('./stripe.png')} resizeMode="stretch"
         style={{position: 'absolute', top: -50, width: 40, height: 100}} />
@@ -83,6 +118,8 @@ function Counter() {
       <View style={{height: 1200, backgroundColor: '#2255aa'}} />
       <View style={{height: 100, backgroundColor: '#339955'}} />
     </Reanimated.ScrollView>
+    {count > 0 && <RemoteImages />}
+    {count > 1 && <Image source={{uri: remote + '?pending'}} style={{position: 'absolute', width: 16, height: 16}} />}
   </View>;
 }
 AppRegistry.registerComponent('Counter', () => Counter);
