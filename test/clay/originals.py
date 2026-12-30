@@ -2,6 +2,7 @@ import argparse
 import ctypes as c
 from contextlib import ExitStack, contextmanager
 import json
+from itertools import count
 import os
 from pathlib import Path
 import re
@@ -33,7 +34,7 @@ def memory_kib(pid):
 
 
 @contextmanager
-def session(package, env, output, scenario=None, rounds=0, tab_stress=0):
+def session(package, env, output, scenario=None, rounds=0, tab_stress=0, soak_seconds=0):
     lib, xt = c.CDLL('libX11.so.6'), c.CDLL('libXtst.so.6')
     lib.XOpenDisplay.restype = c.c_void_p
     conn = c.c_void_p(lib.XOpenDisplay(env['DISPLAY'].encode()))
@@ -54,8 +55,8 @@ def session(package, env, output, scenario=None, rounds=0, tab_stress=0):
         lib.XDestroyImage(image)
         return color == 0xd6f36a
 
-    def click(x, y, text=''):
-        measure = scenario is rider and y == 567 and (rounds or tab_stress)
+    def click(x, y, text='', *, wheel=0):
+        measure = scenario is rider and y == 567 and (rounds or tab_stress or soak_seconds)
         if measure and selected(x):
             raise RuntimeError('RiderApp tab was already selected')
         start = time.monotonic()
@@ -63,8 +64,12 @@ def session(package, env, output, scenario=None, rounds=0, tab_stress=0):
         lib.XSync(conn, 0)
         if text:
             focus_window(lib, conn)
-        for down in [1, 0]:
-            xt.XTestFakeButtonEvent(conn, 1, down, 0)
+        for _ in range(wheel or 1):
+            for down in [1, 0]:
+                xt.XTestFakeButtonEvent(conn, 5 if wheel else 1, down, 0)
+            if wheel:
+                lib.XSync(conn, 0)
+                time.sleep(.02)
         for char in text:
             key = lib.XKeysymToKeycode(conn, 0xff08 if char == '\b' else ord(char))
             for down in [1, 0]:
@@ -128,14 +133,21 @@ def session(package, env, output, scenario=None, rounds=0, tab_stress=0):
                 sp.run(['magick', '-size', '64x64', 'xc:#358adc', photos/'sample.png'], check=True)
                 (photos/'link.png').symlink_to(photos/'sample.png')
             yield click, expect, video_pixels
-            if scenario is rider and (rounds or tab_stress):
+            if scenario is rider and (rounds or tab_stress or soak_seconds):
                 samples = []
                 tab_delays.clear()
-                for n in range(1, (rounds or tab_stress) + 1):
+                started = time.monotonic()
+                for n in count(1):
+                    if soak_seconds and n > 1:
+                        time.sleep(2)
                     click(100, 567)
-                    if tab_stress:
+                    done = n == (rounds or tab_stress)
+                    if tab_stress or soak_seconds:
                         click(300, 567)
-                        if n % 25 and n != tab_stress:
+                        elapsed = time.monotonic() - started
+                        if soak_seconds:
+                            done = elapsed >= soak_seconds
+                        if n % 25 and not done and not (soak_seconds and n == 1):
                             continue
                         time.sleep(.3)
                         expect('Upcoming rides')
@@ -143,8 +155,10 @@ def session(package, env, output, scenario=None, rounds=0, tab_stress=0):
                         rider(click, expect)
                     sample = memory_kib(app.pid)
                     samples.append(sample)
-                    if tab_stress:
-                        print(f'RiderApp tabs={n} host RSS/PSS, Hermes RSS/PSS (KiB): {sample}', flush=True)
+                    if tab_stress or soak_seconds:
+                        print(f'RiderApp tabs={n} host RSS/PSS, Hermes RSS/PSS (KiB): {sample} elapsed={elapsed:.1f}s', flush=True)
+                    if done:
+                        break
                 print(f'RiderApp: {len(tab_delays)} XTest to selected-tab pixels (ms) '
                       f'median={median(tab_delays):.1f}, range={min(tab_delays):.1f}..{max(tab_delays):.1f}')
                 for metric, values in zip(('host RSS', 'host PSS', 'Hermes RSS', 'Hermes PSS'), zip(*samples)):
@@ -313,7 +327,25 @@ def peer(click, expect):
     expect('Join a call|Join as Client')
 
 
+def log_visit(click, expect):
+    expect('No visits yet', absent='Storage issue')
+    click(400, 555)
+    expect('SHOP NAME')
+    click(200, 205, 'sunmarket')
+    click(166, 402)
+    click(440, 340, wheel=22)
+    expect(r'Save\s*visit')
+    click(400, 510)
+    restored_visit(click, expect)
+
+
+def restored_visit(click, expect):
+    expect('sunmarket', absent='Storage issue|No visits yet')
+    expect('1 total')
+
+
 additional = {
+    'FieldVisit': ('6fbbb950c5876f49431ef916e0275f4d59b37aa1b5e0210d003f116ae5072083', log_visit),
     'ReactNativeBootcamp': ('75174b0eeb885e4e1a739f636ed1077e3a8ba520edbc4a55c6f6cd4f7df6c64a', products),
     'PaymentTrackerApp': ('b9c01d72c0832fb443d34703f77d117bf902bcb8606f0210f456a1a9adb889e5', payments),
     'AdFreeGallery': ('7908a5a62513a3dedb810c92d6de7f641fd51b4b1e4e9ab5c90907aee94db641', gallery),
@@ -324,7 +356,7 @@ additional = {
 }
 
 
-def check(project, name, scenarios, cycles, rounds, tab_stress, plugin, keep_peer):
+def check(project, name, scenarios, cycles, rounds, tab_stress, soak_seconds, plugin, keep_peer):
     with tempfile.TemporaryDirectory(prefix='unikit-original-') as folder:
         tmp = Path(folder)
         env = dict(os.environ, XDG_DATA_HOME=str(tmp/'data'),
@@ -337,22 +369,31 @@ def check(project, name, scenarios, cycles, rounds, tab_stress, plugin, keep_pee
         notes_plugin = plugin == 'notes'
         if plugin:
             project = shutil.copytree(project, tmp/'app', symlinks=True)
-            package_name = 'unikit-rustra-' + plugin
+            packages = plugin.split(',')
             if (project/'node_modules').is_symlink():
                 raise RuntimeError('Expected a local node_modules directory')
-            shutil.copytree(ROOT/'examples'/('rustra-' + plugin), project/'node_modules'/package_name,
-                            ignore=shutil.ignore_patterns('target', 'Cargo.lock'))
+            for item in packages:
+                source = ROOT/'examples'/('rustra-' + item)
+                dest = project/'node_modules'/('unikit-rustra-' + item)
+                if item == 'sqlite-op':
+                    dest.symlink_to(source)
+                else:
+                    shutil.copytree(source, dest, ignore=shutil.ignore_patterns('target', 'Cargo.lock'))
             manifest = project/'package.json'
             if manifest.is_symlink():
                 raise RuntimeError('Expected a local package.json')
             pkg = json.loads(manifest.read_text())
-            pkg.setdefault('devDependencies', {})[package_name] = '1.0.0'
+            names = ['unikit-rustra-' + item for item in packages]
+            for item in names:
+                pkg.setdefault('devDependencies', {})[item] = '1.0.0'
             manifest.write_text(json.dumps(pkg))
-            options = ['--rustra-plugin', package_name]
+            options = ['--rustra-plugin', ','.join(names)]
             if notes_plugin:
                 with (project/'notes-check.js').open('xb') as entry:
                     entry.write((ROOT/'test/clay/notes-check.js').read_bytes())
                 scenarios = [voice, save_note, restored_note]
+            elif plugin == 'netinfo' and name == 'fieldvisit':
+                scenarios = [log_visit, restored_visit]
             elif plugin == 'gallery':
                 scenarios = [imported_gallery]
             elif plugin == 'peer':
@@ -381,7 +422,7 @@ def check(project, name, scenarios, cycles, rounds, tab_stress, plugin, keep_pee
                     run_env = dict(env, DISPLAY=display, XDG_CACHE_HOME=str(tmp/'cache'))
                     if scenario is peer and plugin == 'peer':
                         run_env['UNIKIT_PEER_SOURCE'] = 'test'
-                    with session(target, run_env, tmp, scenario, rounds, tab_stress) as (click, expect, _):
+                    with session(target, run_env, tmp, scenario, rounds, tab_stress, soak_seconds) as (click, expect, _):
                         scenario(click, expect)
                 print(f'{name} {cycle + 1}/{cycles}: {scenario.__name__} passed', flush=True)
         if keep_peer:
@@ -389,7 +430,8 @@ def check(project, name, scenarios, cycles, rounds, tab_stress, plugin, keep_pee
 
 
 parser = argparse.ArgumentParser()
-parser.add_argument('projects', type=Path, nargs=3, metavar='APP')
+parser.add_argument('projects', type=Path, nargs='*', metavar='APP')
+parser.add_argument('--corpus', type=Path, help='JSON mapping of pinned additional cases to installed project paths')
 parser.add_argument('--additional', type=Path, nargs='+', default=[], metavar='APP')
 parser.add_argument('--notes-plugin', action='store_true')
 parser.add_argument('--app-plugins', action='store_true')
@@ -397,11 +439,14 @@ parser.add_argument('--cycles', type=int, default=1)
 trips = parser.add_mutually_exclusive_group()
 trips.add_argument('--round-trips', type=int, default=0)
 trips.add_argument('--tab-stress', type=int, default=0)
+trips.add_argument('--soak-seconds', type=int, default=0)
 args = parser.parse_args()
-if args.cycles < 1 or min(args.round_trips, args.tab_stress) < 0:
+if args.cycles < 1 or min(args.round_trips, args.tab_stress, args.soak_seconds) < 0 or args.soak_seconds > 86400:
     parser.error('Expected positive cycles and non-negative round trips')
 projects = [p.resolve(strict=True) for p in args.projects]
-cases = [(projects[0], 'hello', [hello]), (projects[1], 'rider', [rider]), (projects[2], 'rates', [rates, restored])]
+if len(projects) != 3 and (projects or not args.corpus or args.additional):
+    parser.error('Provide the three reference apps or --corpus')
+cases = [(projects[0], 'hello', [hello]), (projects[1], 'rider', [rider]), (projects[2], 'rates', [rates, restored])] if projects else []
 for project in args.additional:
     project = project.resolve(strict=True)
     name = json.loads((project/'app.json').read_text())['name']
@@ -410,10 +455,23 @@ for project in args.additional:
     cases.append((project, name, [additional[name][1]]))
 
 
+extra = {}
+if args.corpus:
+    from originals_extra import corpus, verify_source
+    if not args.app_plugins:
+        parser.error('--corpus requires explicit --app-plugins approval')
+    extra = corpus(args.corpus)
+    cases.extend((case['project'], name, case['tests']) for name, case in extra.items())
+
+
 def verify_inputs():
-    verify_apps(*projects)
-    for project, name, _ in cases[3:]:
-        verify(project, additional[name][0])
+    if projects:
+        verify_apps(*projects)
+    for project, name, _ in cases:
+        if name in extra:
+            verify_source(project, extra[name]['sha256'])
+        elif name in additional:
+            verify(project, additional[name][0])
 
 
 verify_inputs()
@@ -423,9 +481,11 @@ peers = {name: Path(peer_dir.name)/name for _, name, _ in cases if args.app_plug
 try:
     for project, name, scenarios in cases:
         try:
-            plugins = {'AdFreeGallery': 'gallery', 'VoiceNote': 'notes', 'PeerCall': 'peer', 'AssignmentApp': 'peer'}
+            plugins = {'FieldVisit': 'netinfo', 'AdFreeGallery': 'gallery', 'VoiceNote': 'notes', 'PeerCall': 'peer', 'AssignmentApp': 'peer'}
             selected = plugins.get(name) if args.app_plugins else 'notes' if args.notes_plugin and name == 'VoiceNote' else None
-            check(project, name.lower(), scenarios, args.cycles, args.round_trips, args.tab_stress, selected, peers.get(name))
+            if name in extra:
+                selected = extra[name].get('plugins')
+            check(project, name.lower(), scenarios, args.cycles, args.round_trips, args.tab_stress, args.soak_seconds, selected, peers.get(name))
         except (RuntimeError, sp.SubprocessError) as error:
             print(f'{name} FAILED: {error}', file=sys.stderr, flush=True)
             failures.append(name)

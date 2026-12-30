@@ -18,14 +18,17 @@ iOS는 Xcode 26에서 RN 0.89.1 템플릿을 사용했다. CocoaPods가 AsyncSto
 
 - Reanimated 4.8.1과 Worklets 0.14.1: `withTiming`으로 이동하는 뷰의 중간·마지막 픽셀, UI Worklet에서 `scheduleOnRN`으로 보낸 완료 콜백, 스크롤 핸들러, 애니메이션 도중 창 종료를 확인했다. 별도 UI 스레드에서의 독립 실행과 레이아웃 애니메이션은 검증하지 않았다.
 - `npm run test:clay:compat`: Gesture Handler 3.5.1에서 탭·롱프레스·팬, `withTiming` 중단과 `withSpring` 완료, 수동 활성화와 스크롤 경쟁을 확인했다. React Navigation의 native-stack 7.21.2와 Screens 4.31.0에서 전환 효과를 끄고 기본 헤더의 제목·뒤로 가기 아이콘·색상과 사용자 지정·숨김 헤더를 검사했다. 애니메이션 중 화면 이동과 복귀 후 상태 유지도 확인했다. SVG 15.16.2의 원·경로·사각형·뷰박스·잘림, `Defs`의 선형·방사형 그라데이션, 정적 WebP와 번들 TTF 별칭을 픽셀로 검사했다.
-- [외부 Rustra 플러그인](docs/rustra-plugins.md): `--rustra-plugin`으로 선택한 패키지로 별도 Linux 호스트를 빌드했다. `react-native-get-random-values@1.11.0`과 `react-native-device-info@15.0.2`를 함께 연결해 난수, 전체 메모리와 Hermes RSS 조회 및 Fabric 커밋을 확인했다. 플러그인 옵션이 다른 `run`은 거부한다.
+- [외부 Rustra 플러그인](docs/rustra-plugins.md): `--rustra-plugin`으로 선택한 패키지로 별도 Linux 호스트를 빌드했다. `react-native-get-random-values@1.11.0`, `react-native-device-info@15.0.2`, `react-native-fs@2.20.0`을 함께 연결해 난수, 전체 메모리와 Hermes RSS 조회, 앱 문서의 한글·이모지 쓰기·읽기·삭제 및 Fabric 커밋을 확인했다. 플러그인 옵션이 다른 `run`은 거부한다. `--netns`에서는 NetInfo 12.1.6으로 가상 기본 경로 추가·제거와 루프백 HEAD 응답을 확인했다. `--picker`에서는 `react-native-image-picker@8.3.1`과 전용 D-Bus 모의 포털로 취소, 링크·비파일 URI 거부와 선택한 PNG의 축소·표시 픽셀을 확인했다. 실제 사용자 파일이나 카메라를 사용하지 않았다.
 - 이미지: 위쪽이 빨강, 아래쪽이 파랑인 PNG의 위쪽 절반을 가렸을 때 파랑만 남고 부모 영역 밖은 배경색을 유지하는지 확인했다. `@2x` JPEG는 `resizeMode="center"`에서 배율을 반영한 중앙 픽셀과 바깥 배경색을 검사했다.
 - 원격 이미지: `npm run test:clay:hermes -- --ime --https`에서 외부 HTTPS PNG의 크기와 표시 픽셀, 루프백 PNG의 요청 공유·캐시·실패 이벤트를 검사했다. Rust가 PNG·JPEG·정적 WebP를 검증하고 WebP는 PNG로 바꿔 인라인으로 전달한다. 애니메이션 WebP, 인증 헤더, 리디렉션은 지원하지 않는다.
+- [Linux 사용자별 설치 파일](docs/linux-installer.md): `unikit installer DIR --output App.run`으로 만든 두 버전을 격리된 HOME/XDG에 설치하고 실행했다. 같은 ID의 업데이트 후 저장값과 제거 후 데이터 보존을 확인했다. 서명·자동 업데이트·다른 배포판 검증은 별도다.
+- [추가 Rustra 패키지](docs/rustra-plugins.md#추가-패키지): MMKV 4.3.2 호환 저장소, SQLite Storage 6.0.1, OP-SQLite 19.0.8에서 각각 다른 앱의 방문 기록이 복원됐다. Keychain 11.0.0의 일반 암호 API는 사설 GNOME Keyring에서, WebView 13.16.0은 WebKitGTK의 정적 HTML 스냅샷과 최종 Clay 창의 픽셀로 확인했다. MMKV 원본 파일과 브라우저 상호작용은 지원하지 않는다.
+- AsyncStorage 3.2.1: 기존 `RNCAsyncStorage`의 SQLite 데이터를 기본 저장소에서 읽고, `createAsyncStorage(name)`은 이름별 테이블 키로 분리한다. 같은 ID의 새 패키지로 교체한 후 기본·이름별 저장소와 RNFS 데이터를 다시 읽었다. 기존 Android·iOS 저장 파일을 가져오는 기능은 아니다.
 - 입력: 앱이 지정한 UTF-16 커서 위치에 문자가 들어가고 `onKeyPress`가 `onChangeText`보다 먼저 한 번 호출되는지 확인했다. Backspace와 Enter도 검사했다. X11에서 RN `Clipboard`와 `@react-native-clipboard/clipboard@1.17.2`의 텍스트 읽기·쓰기, Rustra를 통한 한글·이모지 왕복, Shift 선택과 복사·잘라내기·붙여넣기를 확인했다. 복합 이모지 삭제와 비밀번호 마스킹은 호스트 메시지로 검사했다. `npm run test:clay:hermes -- --ime`로 격리된 Fcitx5에서 두벌식 조합 표시, 확정 전 변경 이벤트 억제와 `한글` 확정을 확인했다.
 
 `npm run test:clay:originals`로 HelloWorld, RiderApp, UzRatesApp의 입력 해시를 대조하고 이동한 패키지를 실행했다. 원본 UzRatesApp에서 CBU의 USD 환율을 ICU `Intl.NumberFormat`으로 표시하고 Converter·Settings 이동과 재실행 후 다크 모드 복원을 확인했다. RiderApp에서 Ride → Activity → JFK Airport 화면 전환을 반복했다. RiderApp 탭 왕복 중 Hermes 힙 용량은 초반에 커졌다가 줄었다. Lynx의 비활성 백그라운드 JS 기록, 소멸한 뷰의 커서 캐시와 불필요한 노출 추적을 수정했다. [4,000회 왕복 검사](docs/clay.md#원본-앱-회귀-검사)에서는 수정 전과 달리 1,500회 이후 호스트 RSS가 계속 증가하지 않았다. 다른 앱의 장시간 안정성은 미확인이다. 외부 SVG 리소스, 접근성, 클립보드 변경 구독은 지원하지 않는다. macOS·Windows의 소스 체크아웃 Clay 경로는 아래 독립 호스트다. 이전 Linux 독립 호스트는 `--standalone`으로 선택한다.
 
-[원본 앱 10개 검사](docs/clay.md#원본-앱-회귀-검사)는 `--app-plugins`로 **지정 시나리오 10개 통과**다. 원본 파일의 해시를 대조했고 네 앱은 사본에 [앱별 플러그인](docs/rustra-plugins.md#앱별-바인딩)을 설치했다. 세 앱에서는 해시로 고정한 플랫폼별 JS 모듈도 Metro에서 대체한다. 플러그인 없는 기본 호환성이나 전체 기능 통과를 뜻하지 않는다.
+Linux x64에서 **원본 RN 프로젝트 30개의 지정 시나리오를 통과**했다. [기존 11개](docs/clay.md#원본-앱-회귀-검사)와 [추가 19개](docs/clay.md#추가-원본-앱-19개)를 나눠 검사했다. 예제·재현 앱도 포함하며 앱 전체 기능을 인증한 것은 아니다. 추가 검사에서 NestGst의 가입 화면 클릭 위치를 보정한 뒤 해당 앱을 별도로 세 번 재검사했다. 원본 파일의 해시를 대조했고 네 앱은 사본에 [앱별 플러그인](docs/rustra-plugins.md#앱별-바인딩)을 설치했다. FieldVisit 사본에는 범용 NetInfo 플러그인을 연결해 native-stack 7.22.0 화면 이동과 AsyncStorage 3.2.1 방문 기록 저장·재실행 복원을 확인했다. 세 앱에서는 해시로 고정한 플랫폼별 JS 모듈도 Metro에서 대체한다. 플러그인 없는 기본 호환성이나 전체 기능 통과를 뜻하지 않는다.
 
 - ReactNativeBootcamp의 원격 상품 썸네일·검색, PaymentTrackerApp의 거래 내역 이동, videoCallApp의 호스트 설정 화면을 확인했다. 결제 쓰기와 videoCallApp의 통화는 검증하지 않았다.
 - VoiceNote는 테스트 진입점에서 저장한 메모를 원본 진입점에서 복원했다. 녹음은 제외했다. AdFreeGallery는 접근 거부 후 앱 전용 폴더로 가져온 PNG의 픽셀과 사진 탭 이동을 확인했다. 시스템 사진 전체에 접근하지 않는다.
@@ -38,6 +41,8 @@ iOS는 Xcode 26에서 RN 0.89.1 템플릿을 사용했다. CocoaPods가 AsyncSto
 Linux에서 두 조합의 ReactCommon C++ 헤더로 공통 어댑터를 컴파일했다. 픽셀 검사는 별도로 Linux의 RN 0.89.1 테스트 트랜잭션과 Clay SDK를 사용해 뷰 추가·색상 변경·스크롤 오프셋·부모 영역 잘림·삭제를 확인했다. 프로세스 내 렌더러의 RGB 콜백, ARGB 레이어에서 네이티브 영역의 투명 처리와 이동, 분리·재부착과 다른 스레드에서의 해제도 Linux에서 검사했다. 현재 한 번에 한 surface만 오프스크린으로 렌더링한다. Intel macOS VM에서 실제 RN macOS 마운트 소스의 Xcode 컴파일과 Rust 부분 링크를 확인했다. 화면이 없는 AppKit 세션에서는 변경된 장면마다 새 Clay 뷰로 한 프레임을 그려 후속 색상 갱신, 크기 변경, 뷰 삭제, 분리·재부착과 정상 종료를 검증했다.
 
 실물 Apple Silicon Mac에서 비활성 오프스크린 패널의 React Native 앱을 실행했다. 테스트용 RGB 합성 경로에서 AppKit 클릭 뒤 Clay 색 변경, 네이티브 입력란 포커스와 `kit` 입력 후 RN 상태 변경, 리사이즈·재클릭을 확인했다. 공식 SDK에서 실행당 2회 발생하던 `destroyed thread host` 진단은 `shutdown.patch`로 빌드한 SDK에서 사라졌다. JS의 `onEndEditing` 수신 후 종료도 두 번 확인했다. 새 ARGB AppKit 도우미의 투명 영역과 입력 통과는 별도로 검사했다. 생성 훅의 `--present`가 두 플랫폼의 레이어를 연결한다. `3038ea4`의 `--present`로 Apple Silicon Retina 실화면에서 RN 검증 앱의 ARGB 합성·투명 영역·클릭·합성 키 입력과 리사이즈를 확인했다. 마우스 포커스 이후 재클릭은 합성 이벤트 큐를 보정한 화면 밖 창에서만 재확인했다. 물리 입력·한글 IME와 Windows WinUI Composition 컴파일·실행은 미검증이다. 일반 `unikit dev`는 아직 아래 독립 호스트를 사용한다.
+
+Apple Silicon에서 `Animated.timing`의 너비를 연속으로 바꿀 때 RN의 중간 변경은 있었지만 Clay 레이어에는 처음과 끝만 표시됐다. 마운트가 갱신돼도 표면·뷰포트·네이티브 가림 영역이 같으면 완성된 프레임을 표시하도록 수정했다. 화면 밖 RN 창에서 `useNativeDriver: false`로 고정 TextInput이 있는 경우와 없는 경우를 각각 두 번 실행해 중간 너비와 최종 완료 표시, 입력란 투명 영역, 레이어 제거 및 정상 종료를 확인했다. 이전 구현은 고정 입력란 뒤에 겹치지 않는 불투명 뷰가 계속 바뀌어도 프레임을 버려 같은 검사에서 실패했다. 이동하는 위젯과의 동시 애니메이션은 미검증이다.
 
 ## Clay 독립 실행 경로
 

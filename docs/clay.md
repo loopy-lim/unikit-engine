@@ -122,13 +122,14 @@ SDK 자동 준비는 Android APK나 NDK를 거치지 않는다. `.build/clay-ios
 
 ```sh
 npm run test:clay:originals -- "$HELLO" "$RIDER" "$RATES" \
-  --additional "$SHOP" "$PAYMENTS" "$GALLERY" "$VIDEO" "$PEER" "$ASSIGNMENT" "$VOICE" --app-plugins
+  --additional "$SHOP" "$PAYMENTS" "$GALLERY" "$VIDEO" "$PEER" "$ASSIGNMENT" "$VOICE" "$FIELD" --app-plugins
 ```
 
-`--additional` 뒤에는 필요한 앱 경로만 나열할 수 있다. `--app-plugins`는 앱 사본에 [Gallery·Peer·Notes 플러그인](rustra-plugins.md#앱별-바인딩)을 설치한다. PeerCall과 AssignmentApp을 모두 지정해야 모드 선택 화면 외에 두 앱 간 통화도 검사한다. 통화에는 격리된 두 Xvfb와 공통 비공개 런타임 디렉터리, 합성 미디어를 쓴다. `--notes-plugin`은 VoiceNote 사본에만 [Notes 플러그인](rustra-plugins.md)을 설치한다. 원본 진입점으로 빈 목록을 확인하고 테스트 진입점에서 저장한 뒤 원본 진입점으로 재실행한다. 옵션이 없으면 `Notes`가 연결되지 않는다. 실행 전후에 `test/original_inputs.py`가 진입점·설정·잠금 파일과 `src` 등 지정한 입력의 해시를 대조한다. HelloWorld는 `App.tsx`, `app.json`, `index.js`만 검사한다. 실패해도 나머지 앱을 검사하고 마지막에 0이 아닌 상태로 종료한다.
+`--additional` 뒤에는 필요한 앱 경로만 나열할 수 있다. `--app-plugins`는 앱 사본에 [Gallery·Peer·Notes 플러그인](rustra-plugins.md#앱별-바인딩)을 설치한다. FieldVisit에는 앱 이름이나 소스 치환에 의존하지 않는 NetInfo 플러그인을 연결한다. PeerCall과 AssignmentApp을 모두 지정해야 모드 선택 화면 외에 두 앱 간 통화도 검사한다. 통화에는 격리된 두 Xvfb와 공통 비공개 런타임 디렉터리, 합성 미디어를 쓴다. `--notes-plugin`은 VoiceNote 사본에만 [Notes 플러그인](rustra-plugins.md)을 설치한다. 원본 진입점으로 빈 목록을 확인하고 테스트 진입점에서 저장한 뒤 원본 진입점으로 재실행한다. 옵션이 없으면 `Notes`가 연결되지 않는다. 실행 전후에 `test/original_inputs.py`가 진입점·설정·잠금 파일과 `src` 등 지정한 입력의 해시를 대조한다. HelloWorld는 `App.tsx`, `app.json`, `index.js`만 검사한다. 실패해도 나머지 앱을 검사하고 마지막에 0이 아닌 상태로 종료한다.
 
 | 변수 | 원본 | 검사 대상 |
 | --- | --- | --- |
+| `FIELD` | [FieldVisit](https://github.com/karanthakur4999/FieldVisit/tree/e7d29fd09c5f5949eb57f613f79e2eb6f392b9b9) | `sunmarket` 입력, 방문 결과 선택, 스크롤·저장, 앱 재실행 후 매장명과 건수 확인. 서버 동기화 검증은 아님 |
 | `SHOP` | [ReactNativeBootcamp](https://github.com/cespanag/react-native-bootcamp/tree/d8b00b715c7d27d7fff2f5ef39b87396175a5969) | 첫 상품의 원격 WebP 썸네일 픽셀과 `chanel` 입력 후 목록 필터링 |
 | `PAYMENTS` | [PaymentTrackerApp](https://github.com/shubhtiwariup72-hash/PaymentTrackerrontend/tree/b111d214f5fcf874268b39d02da5291e2dfe3808) | 대시보드와 거래 내역 이동, 쓰기 요청 없음 |
 | `GALLERY` | [AdFreeGallery](https://github.com/code240/AdFreeGallery/tree/e313eb59764110c62b5eab04ef238290850711af) | 권한 거부 → 앱 전용 Photos 폴더에 샘플 추가 → 앨범 픽셀·사진 탭 확인 |
@@ -137,6 +138,8 @@ npm run test:clay:originals -- "$HELLO" "$RIDER" "$RATES" \
 | `ASSIGNMENT` | [AssignmentApp](https://github.com/dibenduCfcs/AssignmentApp/tree/9628a77807482c87c4032a02a674af6139774247) | 서버 시작·정지, 수신 거절·수락, 양쪽의 디코딩된 음과 영상 픽셀, 통화 종료 |
 | `VOICE` | [VoiceNote](https://github.com/rosjerry/voice-note-android/tree/f7ebb502397a8047e29c9243582392a638e2b02b) | 빈 목록, 저장·잘못된 JSON 거부, 재실행 후 메모 복원. 녹음 제외 |
 
+장시간 검사에는 `--soak-seconds 28800`을 사용한다. `--tab-stress`, `--round-trips`와 동시에 지정할 수 없고 상한은 86,400초다. RiderApp에서 탭 왕복 사이에 2초씩 대기하고, 매 전환의 픽셀과 첫 회·25회마다·마지막 회에 목록 문구와 두 프로세스의 RSS/PSS를 확인한다. 전체 명령이 끝난 뒤 종료 코드와 원본 해시를 확인해야 한다.
+
 `--round-trips`를 지정하면 XTest 탭 입력부터 선택 표시 픽셀이 바뀔 때까지의 시간도 기록한다. 800×600 Xvfb에서 약 2 ms 간격으로 확인한다. 뒤이어 OCR로 전환 결과를 검증하지만 OCR 시간은 포함하지 않는다. 애니메이션 완료 시각이나 물리 디스플레이 지연은 측정하지 않는다.
 
 RiderApp의 Ride·Activity 탭을 반복 전환해 메모리를 조사했다. Linux x64, 800×600 Xvfb에서 매 전환마다 탭 표시 픽셀을 검사했다. 별도 진단 빌드에서 1,200회 왕복 중 Hermes 힙 용량이 100회 시점 28 MiB에서 200회 시점 12 MiB로 줄었고 마지막에도 12 MiB였다. 다른 실행에서 100회마다 강제로 GC를 수행하자 600회까지 수집 직후 할당량이 약 2 MiB로 유지됐다. 이 진단용 GC는 제품에는 넣지 않았다.
@@ -144,6 +147,28 @@ RiderApp의 Ride·Activity 탭을 반복 전환해 메모리를 조사했다. Li
 `runtime/rust/clay/no-bts-cache.patch`는 백그라운드 JS가 꺼지면 갱신 기록 전달을 생략하고, 사라진 뷰를 커서 캐시에서 제거한다. 노출 관찰자가 없는 뷰는 노출 추적 집합에 넣지 않는다. `npm run clay:build -- --rebuild`로 데스크톱 SDK를 갱신한다. Linux x64에서 glibc 할당 호출자를 기록한 별도 진단 실행 중 `MouseCursorManager::AddCursorHolder`의 미해제 항목은 수정 전 6,335개에서 43,581개로 늘었다. 수정 후에는 활성 화면에 따라 137~207개였다. 진단 코드는 SDK와 호스트에 포함하지 않는다.
 
 같은 RiderApp 번들·호스트·Hermes에서 백그라운드 JS 수정만 적용한 SDK와 커서·노출 추적까지 수정한 SDK를 바꿔 가며 각 5회씩 250회 왕복했다. 100회부터 종료 직전까지 호스트 RSS 증가 중앙값은 기존 1,260 KiB(1,148~1,284), 수정 후 448 KiB(388~544)였다. 800×600 Xvfb에서 매 전환 탭 픽셀과 100회마다 현재 화면 문구를 확인했다. 별도 4,000회 왕복 검사에서 1,500회와 4,000회 시점의 호스트 RSS는 기존 84,988 → 92,220 KiB, 수정 후 75,444 → 75,452 KiB였다. 25회마다 측정한 수정 후 같은 구간의 범위는 74,548~75,452 KiB였다. 빌드·다른 검사를 병행했으며 모든 앱의 메모리 상한이나 장시간 누수 부재를 입증하는 결과는 아니다.
+
+#### 추가 원본 앱 19개
+
+[원본 목록](../test/clay/originals.json)에 저장소, 커밋, 프로젝트 하위 경로, 입력 해시와 시나리오를 기록한다. 테스트 앱과 재현 프로젝트가 포함돼 있다. 30개는 기존 11개와 이 19개에서 지정한 동작이 통과한 수다. 앱의 모든 기능이나 임의 RN 앱의 호환율을 뜻하지 않는다.
+
+Python 3.11 이상에서 검토한 원본을 별도로 준비하고 기존 잠금 파일로 의존성을 설치한다. 앱 코드나 설정에 패치를 적용하지 않는다. JSON 파일에 목록 키와 해당 앱 루트를 지정한다. 상대 경로는 이 파일 기준이다. 예를 들어 `{"fintrack":"./FinTrack", "fieldmmkv":"./FieldVisitTracker"}`로 두 앱만 실행할 수 있다. 19개 전체를 검사하려면 모든 키를 지정한다. 재현 프로젝트 `displaycontents`는 기존 `yarn.lock`을 유지한다. 소스 트리에 생성된 다른 잠금 파일이나 빌드 출력이 있으면 해시가 달라진다.
+
+```sh
+npm run test:clay:originals -- --corpus /path/to/roots.json --app-plugins
+```
+
+`--corpus`는 위 11개 검사 명령에도 추가할 수 있다. 테스트는 `.git`과 `node_modules` 외의 모든 파일을 시작과 종료 시 대조한다. 플러그인 선택은 앱 사본에서만 한다. `--app-plugins`는 목록에 지정한 예제의 네이티브 빌드도 허용한다. 제3자 앱의 Metro·Babel 설정과 앱 코드가 실행되므로 신뢰할 수 있는 소스만 준비한다.
+
+| 앱 키 | 확인한 동작 |
+| --- | --- |
+| `arroderead`, `mybusiness`, `namazsilent`, `ludo` | 테마 선택 화면, 스페인어 온보딩 이동, 설정 화면, 게임 인원 선택 화면 |
+| `fintrack`, `githubexplorer` | 지출 추가 및 복원, 다크 테마 변경 및 복원. SMS 수집이나 GitHub API 성공 검사는 아니다. |
+| `fieldlog`, `fieldmmkv`, `workswithoutsignal` | 독립된 세 프로젝트에서 각각 SQLite Storage, MMKV 호환 저장소, OP-SQLite로 방문 기록 작성·재실행 복원. 실제 서버 동기화는 확인하지 않았다. |
+| `shiftfeel`, `spotshield` | 엔진 시동 후 RPM 변경, 테마·CSS 설정 이동. Spotify 로그인이나 오디오 재생은 검사하지 않는다. |
+| `ipadinput`, `password`, `displaycontents` | 재현 앱에서 입력·삭제, 암호 가림, `display: contents` 1,000개 마운트·해제 완료 표시 |
+| `chatter`, `cove` | 게스트 모드 전환·입력, 사용자 이름 변경 후 카메라·마이크 권한 거부. 계정 생성·실제 통화는 하지 않는다. |
+| `apollorun`, `nestgst`, `wishlist` | 로컬 예제의 로그인 상태 전환, 가입 화면 이동, 로그인 화면 이동. 외부 계정을 사용하지 않는다. |
 
 #### Rustra로 기존 RN 모듈 연결하기: 클립보드
 
@@ -171,9 +196,9 @@ npm run clay:desktop-mount -- windows /path/to/windows-app
 cargo build --locked --manifest-path runtime/rust/Cargo.toml -p unikit-fabric-desktop
 ```
 
-이 명령은 앱을 빌드하거나 실행하지 않는다. 네이티브 빌드에 연결할 때는 출력된 `files`의 각 `original` 대신 해당 `replacement`만 컴파일하고 원본 디렉터리를 헤더 검색 경로에 넣는다. Windows는 `FabricUIManagerModule.cpp`와 `ReactNativeIsland.cpp` 두 파일을 모두 교체 대상으로 지정한다. macOS는 `React-RCTFabric` 소스 타깃, Windows는 `Shared/Shared.vcxitems`를 사용하는 RNW 소스 타깃이 필요하다. 미리 빌드한 프레임워크·NuGet 바이너리에는 적용되지 않는다. 해당 아키텍처의 `libunikit_fabric_desktop.a` 또는 `unikit_fabric_desktop.lib`를 링크해야 한다. [네이티브 빌드 훅](desktop-fabric.md)은 이 교체와 링크를 위한 CocoaPods·MSBuild 설정, UI 타이머와 오프스크린 픽셀 콜백을 생성한다. 빌드 훅 생성 시 `--present`를 명시하면 RN 루트와 ARGB 레이어를 연결하는 코드도 넣는다. Apple Silicon에서 이전 RGB 브리지를 실제 앱에 링크해 검사했지만, 이 옵션을 사용한 두 플랫폼의 앱 검증은 남아 있다.
+이 명령은 앱을 빌드하거나 실행하지 않는다. 네이티브 빌드에 연결할 때는 출력된 `files`의 각 `original` 대신 해당 `replacement`만 컴파일하고 원본 디렉터리를 헤더 검색 경로에 넣는다. Windows는 `FabricUIManagerModule.cpp`와 `ReactNativeIsland.cpp` 두 파일을 모두 교체 대상으로 지정한다. macOS는 `React-RCTFabric` 소스 타깃, Windows는 `Shared/Shared.vcxitems`를 사용하는 RNW 소스 타깃이 필요하다. 미리 빌드한 프레임워크·NuGet 바이너리에는 적용되지 않는다. 해당 아키텍처의 `libunikit_fabric_desktop.a` 또는 `unikit_fabric_desktop.lib`를 링크해야 한다. [네이티브 빌드 훅](desktop-fabric.md)은 이 교체와 링크를 위한 CocoaPods·MSBuild 설정, UI 타이머와 오프스크린 픽셀 콜백을 생성한다. 빌드 훅 생성 시 `--present`를 명시하면 RN 루트와 ARGB 레이어를 연결하는 코드도 넣는다. Apple Silicon에서는 `--present`로 RN 앱의 Retina 화면 표시와 입력란 합성을 검사했다. Windows의 실제 RNW 빌드·합성은 미검증이다.
 
-`runtime/fabric/desktop/UniKitMount.h`는 RN의 기존 트랜잭션을 다시 소비하지 않고 변경된 뷰 정보만 Rust로 보낸다. `unikit_desktop_snapshot`은 마운트 관리자와 surface ID로 지정한 장면을 콜백에 UTF-8 `commit`으로 전달한다. 바이트는 콜백 안에서만 유효하다. `View`의 위치·크기·배경색·투명도와 `Paragraph`의 일반 텍스트·첫 서식만 처리한다. 나머지 네이티브 컴포넌트와 하위 트리는 그리지 않는다. 실제 스크롤 위치와 애니메이션 중간값 반영, 네이티브 위젯 합성, 창에 픽셀 표시와 중복 그리기 방지는 아직 구현하지 않았다.
+`runtime/fabric/desktop/UniKitMount.h`는 RN의 기존 트랜잭션을 다시 소비하지 않고 변경된 뷰 정보만 Rust로 보낸다. `unikit_desktop_snapshot`은 마운트 관리자와 surface ID로 지정한 장면을 콜백에 UTF-8 `commit`으로 전달한다. 바이트는 콜백 안에서만 유효하다. `View`의 위치·크기·배경색·투명도와 `Paragraph`의 일반 텍스트·첫 서식만 처리한다. 나머지 네이티브 컴포넌트와 하위 트리는 그리지 않는다. 스크롤 오프셋과 클리핑, 네이티브 위젯 영역의 투명 처리는 Linux 공통 브리지에서 검사했다. Mac의 화면 밖 RN 창에서는 위젯이 없는 `Animated.timing`의 중간 픽셀을 확인했다. 움직이는 위젯 위로 반투명 콘텐츠를 겹치는 경우는 검증하지 않았다.
 
 Linux x64에서 SDK와 `npm run clay:hermes` 빌드를 준비한 뒤 `npm run test:clay:desktop-mount`로 공통 부분을 검사한다. RN C++ 테스트 트랜잭션의 뷰 추가·갱신·삭제를 Rust로 전달하고 Xvfb에서 Clay의 실제 픽셀을 읽는다. 이 검사는 macOS·Windows 앱의 Hermes 실행이나 입력을 검증하지 않는다.
 

@@ -1,0 +1,182 @@
+{
+  "arroderead": {
+    "repo": "ingeniousDeadWizard/ArrodeRead",
+    "commit": "102daa2cc1899d718b0e6e03105b5fd33f86f6db",
+    "subdir": "",
+    "sha256": "b296b74b04570b17329c8c7408da06ba56210ed0a68e1b697be8f0fc66c3740c",
+    "tests": [
+      "reader"
+    ]
+  },
+  "fintrack": {
+    "repo": "Ayush85/FinTrack",
+    "commit": "4778b2fe7375786bc16564a653bf2309216f1746",
+    "subdir": "",
+    "sha256": "45212bacd71c62f7513c3459440105d3a4fbc1cb8f048ba894a39a518699d849",
+    "tests": [
+      "expense",
+      "restored_expense"
+    ]
+  },
+  "mybusiness": {
+    "repo": "PaulGuillen/MyBusiness",
+    "commit": "c756f2002fd504e6726f54ec727c48c8a55497c8",
+    "subdir": "",
+    "sha256": "f22a335a72543997e0677e8ada22cc7c9a17eb06b50ab30872e05262ff06c629",
+    "tests": [
+      "onboarding"
+    ]
+  },
+  "namazsilent": {
+    "repo": "shaik210/NamazSilent",
+    "commit": "a7dfdc403317a9a8fd89ab68a718750db3b83308",
+    "subdir": "",
+    "sha256": "50491aba8a7bc13bff4864ba9b6c88a71904d7f4c61422725736bfd76b4d379a",
+    "tests": [
+      "settings"
+    ]
+  },
+  "ludo": {
+    "repo": "HassanJaved78/ReactNative-Ludo-Game",
+    "commit": "9e9e96e17a31adb96c1a5fe3f34b1188f6b1d81e",
+    "subdir": "",
+    "sha256": "8ec823ba439c23d43c4f75299a8cb10882a2b4784be91c98e3f8e999db0399c5",
+    "tests": [
+      "players"
+    ]
+  },
+  "ipadinput": {
+    "repo": "himself65/rn-ipad-keyboard-repro",
+    "commit": "3098e73070053d5e667594e06977fc5c0b62cd56",
+    "subdir": "",
+    "sha256": "b265a3fa1374266962bf38b841d818e12b9cf1f0488ab8e40bbd0e6f9bbaf128",
+    "tests": [
+      "keyboard"
+    ]
+  },
+  "shiftfeel": {
+    "repo": "internalforces/Shift-Feel",
+    "commit": "dfa7f293c83876904053bf6fd0194f8c4b6bda07",
+    "subdir": "",
+    "sha256": "82382af019eb1b1ee25cda54b24a0ba73a07e318e8f6e9d6c90ca78212aa2a26",
+    "tests": [
+      "shift"
+    ]
+  },
+  "githubexplorer": {
+    "repo": "duskload/GithubExplorer",
+    "commit": "db619c220353d79e16d559fe1a34f46cd8d1af54",
+    "subdir": "",
+    "sha256": "7d0abda92c06bfad18f6b8fe56de442b08d4bb9b7fa753897e54a6a2f6b27727",
+    "tests": [
+      "theme",
+      "restored_theme"
+    ],
+    "plugins": "netinfo"
+  },
+  "cove": {
+    "repo": "mohdzeeshan/cove-p2p-video-call",
+    "commit": "8f2063f14c8e74950ac369ea096a2347fcfd2fd5",
+    "subdir": "",
+    "sha256": "d234b8234b96fcdd0c7e612f365c2cf6396582cd11db13d6b28ac3e3909a5826",
+    "tests": [
+      "cove_permissions"
+    ]
+  },
+  "password": {
+    "repo": "NetiSade/rn-ios-strong-password-autofill-style",
+    "commit": "03289ac5cf52fbb5a7970a9f80ba1d2b8765fa92",
+    "subdir": "",
+    "sha256": "d049d309eb0a8fb9f118175241bcffc6fa0adc4eec6bc6afa233fae25f57b06f",
+    "tests": [
+      "edit_password"
+    ]
+  },
+  "fieldlog": {
+    "repo": "N-das/FieldVisitTracker",
+    "commit": "6240a7300bbf3773438f68699d3f230153960254",
+    "subdir": "",
+    "sha256": "20434667bf33dd6294461321055f98dd6b4022bcb6460dabbd673726aee62901",
+    "tests": [
+      "sqlite_visit",
+      "restored_sqlite"
+    ],
+    "plugins": "netinfo,sqlite"
+  },
+  "fieldmmkv": {
+    "repo": "shubhamfursule14/FieldVisitTracker",
+    "commit": "024d898d3003e2b964b6032d5ce374d691a3c2b1",
+    "subdir": "",
+    "sha256": "3bb90637f10d2c6b7dd11ec814662ed514dc291534229b4bcca933ea9ff5a27a",
+    "tests": [
+      "mmkv_visit",
+      "restored_mmkv"
+    ],
+    "plugins": "netinfo,mmkv,picker"
+  },
+  "workswithoutsignal": {
+    "repo": "prabhuvenkatesh-45/works-without-signal",
+    "commit": "2d55ae0f8f50d44347fbec3fcdde360d66dfdb41",
+    "subdir": "",
+    "sha256": "99d776fc3c18eb6f2dec6c9e7fd8de4b9bd3f667e034724d95c3f5107d3aa92e",
+    "tests": [
+      "offline_visit",
+      "restored_offline"
+    ],
+    "plugins": "netinfo,sqlite-op"
+  },
+  "chatter": {
+    "repo": "DharshanSP/3wtask2",
+    "commit": "db58b0ab8f4492c5d5238563f9b647ab2d29e246",
+    "subdir": "mobile",
+    "sha256": "77a6a50b809121f03d92ab9d7c7ab34d757968872cc2513d12f0f387851b2921",
+    "tests": [
+      "guest"
+    ]
+  },
+  "apollorun": {
+    "repo": "vvinogra/apollo-run",
+    "commit": "1ad70265bdf7450fccca292296832c5139c25013",
+    "subdir": "examples/react-native/app",
+    "sha256": "312c2654c9fae01b22c7e962f4986299cc8dbac3914829d64b61af446475bbd3",
+    "tests": [
+      "local_signin"
+    ]
+  },
+  "spotshield": {
+    "repo": "Prashant-stack-417/SpotShield",
+    "commit": "2a6e9925558a62950124052bad91a6885a674667",
+    "subdir": "react-native",
+    "sha256": "6208d69dda764934ad524dab45a2673f2ca4ed02369974c3adab776be446cbc5",
+    "tests": [
+      "palettes"
+    ]
+  },
+  "nestgst": {
+    "repo": "labyeye/gst-pixelate",
+    "commit": "e8048ce2abfd67bf812c65c5079c664e8fd23e26",
+    "subdir": "NestGst",
+    "sha256": "38cd59603f8709d291816c448e3467e99c630ead791125e47d3f98f395475742",
+    "tests": [
+      "registration"
+    ]
+  },
+  "wishlist": {
+    "repo": "ayishing/wishlist",
+    "commit": "5aa07729be223e8a8c2704cbd3e9e1bff637c3f8",
+    "subdir": "frontend",
+    "sha256": "b6b93a1bbaf91d914217f883ac717127efd24d71c0314ef3f1b80179752eff48",
+    "tests": [
+      "wishlist"
+    ]
+  },
+  "displaycontents": {
+    "repo": "cheeordie1pet/reproducer-rn-display-contents",
+    "commit": "da06e95f691e77630e3afb5e0a9dba23de3bb401",
+    "subdir": "ReproducerApp",
+    "sha256": "a9f528b3d1476c1082c2214bcb4cdef212e6794c4c866b700e3e0f2ac036b5d0",
+    "tests": [
+      "display_contents"
+    ]
+  }
+}
