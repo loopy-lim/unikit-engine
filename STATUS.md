@@ -29,7 +29,7 @@ iOS는 Xcode 26에서 RN 0.89.1 템플릿을 사용했다. CocoaPods가 AsyncSto
 
 - ReactNativeBootcamp의 원격 상품 썸네일·검색, PaymentTrackerApp의 거래 내역 이동, videoCallApp의 호스트 설정 화면을 확인했다. 결제 쓰기와 videoCallApp의 통화는 검증하지 않았다.
 - VoiceNote는 테스트 진입점에서 저장한 메모를 원본 진입점에서 복원했다. 녹음은 제외했다. AdFreeGallery는 접근 거부 후 앱 전용 폴더로 가져온 PNG의 픽셀과 사진 탭 이동을 확인했다. 시스템 사진 전체에 접근하지 않는다.
-- AssignmentApp과 PeerCall은 같은 Linux 계정에서 서버 시작, 자동 탐색과 수동 입력으로 각각 참가, 거절 후 재발신·수락, 양방향 Opus 음성·H.264 영상, 영상 끄기·켜기, 종료·연결 해제를 확인했다. 입력은 합성 미디어이며 실제 카메라·마이크, 다른 컴퓨터나 Android와의 통화는 검증하지 않았다.
+- AssignmentApp과 PeerCall은 같은 Linux 계정에서 서버 시작, 자동 탐색과 수동 입력으로 각각 참가, 거절 후 재발신·수락, 양방향 Opus 음성·H.264 영상, 영상 끄기·켜기, 종료·연결 해제를 확인했다. 입력은 합성 미디어다. 별도로 두 네트워크 네임스페이스에서 [고정 상대 VPN 모드](docs/rustra-plugins.md#linux-두-대에서-수동-참가-실험)의 TCP 협상과 양방향 미디어를 확인했다. ALSA 파일 장치와 RGB FIFO를 검사했지만 실제 카메라·마이크, 다른 컴퓨터나 Android와의 통화는 검증하지 않았다.
 
 ## macOS·Windows: 플랫폼 RN 마운트 브리지 실험
 
@@ -37,7 +37,7 @@ iOS는 Xcode 26에서 RN 0.89.1 템플릿을 사용했다. CocoaPods가 AsyncSto
 
 Linux에서 두 조합의 ReactCommon C++ 헤더로 공통 어댑터를 컴파일했다. 픽셀 검사는 별도로 Linux의 RN 0.89.1 테스트 트랜잭션과 Clay SDK를 사용해 뷰 추가·색상 변경·스크롤 오프셋·부모 영역 잘림·삭제를 확인했다. 프로세스 내 렌더러의 RGB 콜백, ARGB 레이어에서 네이티브 영역의 투명 처리와 이동, 분리·재부착과 다른 스레드에서의 해제도 Linux에서 검사했다. 현재 한 번에 한 surface만 오프스크린으로 렌더링한다. Intel macOS VM에서 실제 RN macOS 마운트 소스의 Xcode 컴파일과 Rust 부분 링크를 확인했다. 화면이 없는 AppKit 세션에서는 변경된 장면마다 새 Clay 뷰로 한 프레임을 그려 후속 색상 갱신, 크기 변경, 뷰 삭제, 분리·재부착과 정상 종료를 검증했다.
 
-실물 Apple Silicon Mac에서 비활성 오프스크린 패널의 React Native 앱을 실행했다. 테스트용 RGB 합성 경로에서 AppKit 클릭 뒤 Clay 색 변경, 네이티브 입력란 포커스와 `kit` 입력 후 RN 상태 변경, 리사이즈·재클릭을 확인했다. 공식 SDK에서 실행당 2회 발생하던 `destroyed thread host` 진단은 `shutdown.patch`로 빌드한 SDK에서 사라졌다. JS의 `onEndEditing` 수신 후 종료도 두 번 확인했다. 새 ARGB AppKit 도우미의 투명 영역과 입력 통과는 별도로 검사했다. 생성 훅의 `--present`가 두 플랫폼의 레이어를 연결한다. 이 옵션으로 빌드한 실제 RN 창과 물리 입력, Windows의 WinUI Composition 도우미 컴파일과 실행은 미검증이다. 일반 `unikit dev`는 아직 아래 독립 호스트를 사용한다.
+실물 Apple Silicon Mac에서 비활성 오프스크린 패널의 React Native 앱을 실행했다. 테스트용 RGB 합성 경로에서 AppKit 클릭 뒤 Clay 색 변경, 네이티브 입력란 포커스와 `kit` 입력 후 RN 상태 변경, 리사이즈·재클릭을 확인했다. 공식 SDK에서 실행당 2회 발생하던 `destroyed thread host` 진단은 `shutdown.patch`로 빌드한 SDK에서 사라졌다. JS의 `onEndEditing` 수신 후 종료도 두 번 확인했다. 새 ARGB AppKit 도우미의 투명 영역과 입력 통과는 별도로 검사했다. 생성 훅의 `--present`가 두 플랫폼의 레이어를 연결한다. `3038ea4`의 `--present`로 Apple Silicon Retina 실화면에서 RN 검증 앱의 ARGB 합성·투명 영역·클릭·합성 키 입력과 리사이즈를 확인했다. 마우스 포커스 이후 재클릭은 합성 이벤트 큐를 보정한 화면 밖 창에서만 재확인했다. 물리 입력·한글 IME와 Windows WinUI Composition 컴파일·실행은 미검증이다. 일반 `unikit dev`는 아직 아래 독립 호스트를 사용한다.
 
 ## Clay 독립 실행 경로
 

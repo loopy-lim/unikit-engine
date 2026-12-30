@@ -24,6 +24,7 @@ static bool waitFor(uint32_t expected) {
 
 static bool checkLayer() {
   UniKitAppKitLayer *overlay = [[UniKitAppKitLayer alloc] initWithFrame:NSMakeRect(0, 0, 2, 2)];
+  [overlay setFrameSize:[overlay convertRectFromBacking:NSMakeRect(0, 0, 2, 2)].size];
   uint32_t data[] = {0xff1234ab, 0, 0, 0xffc04020};
   if (![overlay presentPixels:data width:2 height:2] || [overlay hitTest:NSMakePoint(1, 1)] ||
       overlay.acceptsFirstResponder) return false;
@@ -85,6 +86,7 @@ int main() {
     [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
     if (frames != detached) return 7;
     NSView *container = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 160, 120)];
+    [container setFrameSize:[container convertRectFromBacking:NSMakeRect(0, 0, 160, 120)].size];
     NSView *root = [[NSView alloc] initWithFrame:container.bounds];
     [container addSubview:root];
     unikit_desktop_attach(&owner, 11);
