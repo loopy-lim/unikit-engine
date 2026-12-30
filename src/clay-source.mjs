@@ -5,11 +5,12 @@ import {availableParallelism} from 'node:os';
 import {delimiter, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
-import {CLAY_COMMIT, CLAY_DIR, CLAY_FONTCONFIG, CLAY_PATCH, CLAY_PLATFORMS, clayHost, claySDK, installBuiltClaySDK} from './clay-sdk.mjs';
+import {CLAY_CACHE_PATCH, CLAY_COMMIT, CLAY_DIR, CLAY_FONTCONFIG, CLAY_PATCH, CLAY_PLATFORMS, clayHost, claySDK, installBuiltClaySDK} from './clay-sdk.mjs';
 import {ANDROID_SOURCE as mobileSource, configureNDK, installAndroid, patchAndroid} from './clay-android.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const patch = join(root, 'runtime/rust/clay/shutdown.patch');
+const cachePatch = join(root, 'runtime/rust/clay/no-bts-cache.patch');
 const origin = 'https://github.com/lynx-family/lynx.git';
 const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex');
 const windows = process.platform === 'win32';
@@ -64,9 +65,15 @@ function checkout(work, env, commit) {
 }
 
 function patchDesktop(src, env) {
-  const changes = run(src, env, 'git', ['diff', '--no-color', '--no-ext-diff', '--abbrev=7', 'HEAD'], true);
-  if (!changes) run(src, env, 'git', ['apply', patch]);
-  else if (changes !== readFileSync(patch, 'utf8')) throw new Error(`Unexpected edits in ${src}; choose a fresh --work-dir`);
+  if (hash(cachePatch) !== CLAY_CACHE_PATCH) throw new Error('Unexpected Clay cache patch');
+  const changes = run(src, env, 'git', ['diff', '--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/', '--abbrev=7', 'HEAD'], true);
+  const shutdown = readFileSync(patch, 'utf8');
+  const cache = readFileSync(cachePatch, 'utf8');
+  const previous = cache.slice(cache.indexOf('diff --git a/core/renderer/template_assembler.cc '));
+  if (!changes) run(src, env, 'git', ['apply', patch, cachePatch]);
+  else if (changes === shutdown) run(src, env, 'git', ['apply', cachePatch]);
+  else if (changes === shutdown + previous) run(src, env, 'git', ['apply', '--include=clay/ui/*', cachePatch]);
+  else if (changes !== shutdown + cache) throw new Error(`Unexpected edits in ${src}; choose a fresh --work-dir`);
 }
 
 function linuxFontconfig(src) {
@@ -132,6 +139,7 @@ function main(argv) {
   if (!values.android && !values.rebuild && existsSync(join(CLAY_DIR, 'clay-sdk', 'shutdown.patch'))) {
     const sdk = claySDK(CLAY_DIR);
     if (!sdk.source) throw new Error('Expected a locally built Clay SDK');
+    if (!sdk.cachePatch) throw new Error('Clay SDK predates the cache fix; run npm run clay:build -- --rebuild');
     verify(CLAY_DIR);
     return console.log(JSON.stringify(sdk));
   }
@@ -152,7 +160,7 @@ function main(argv) {
     : ['tools/env.sh', '--', `buildtools/${name}/${name}`, ...args]);
   tool('gn', 'gen', out, `--root-target=//${target}`);
   tool('ninja', '-j', String(jobs), '-C', out, target);
-  const sdk = android ? installAndroid(src, join(src, out, asset), commit, env) : installBuiltClaySDK(join(src, out, asset), patch, {verify});
+  const sdk = android ? installAndroid(src, join(src, out, asset), commit, env) : installBuiltClaySDK(join(src, out, asset), patch, {verify, cachePatch});
   console.log(JSON.stringify(sdk));
 }
 

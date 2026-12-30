@@ -8,6 +8,7 @@ import {crc32, inflateRawSync} from 'node:zlib';
 
 export const CLAY_RELEASE = '4.3.0';
 export const CLAY_COMMIT = 'd2e1ad34870e694e823666276824ead235e904bf';
+export const CLAY_CACHE_PATCH = '8bcc9b9ba2c99bc549eeeb2fc0c26436a53e1f022a24d2bdde9ed6f9a9512b48';
 export const CLAY_PATCH = '7dce54ad23e4f2d1ba86794e6764e0db2ed23ad00ca720f2820ea3e5838b2d09';
 export const CLAY_FONTCONFIG = '0f7b48a07589035e7d6bcf5231a528815dbf4764ed32b05974a2dd1e3b941ea7';
 const sha256 = file => createHash('sha256').update(readFileSync(file)).digest('hex');
@@ -137,11 +138,15 @@ export function claySDK(root, platform = clayHost()) {
   const paths = {};
   const files = {library: spec.library, icu: spec.icu, core: spec.core[0], debug: spec.core[1]};
   if (built) files.patch = 'shutdown.patch';
+  if (built && (info.cachePatch !== undefined || lstatSync(join(dir, 'no-bts-cache.patch'), {throwIfNoEntry: false}))) {
+    if (info.cachePatch !== CLAY_CACHE_PATCH) throw new Error(`Invalid Clay cache patch: ${rebuild}`);
+    files.cachePatch = 'no-bts-cache.patch';
+  }
   if (built && platform === 'linux-x64') {
     if (info.fontconfig !== CLAY_FONTCONFIG) throw new Error(`Missing or invalid Clay Fontconfig support: ${rebuild}`);
     files.fontconfig = 'fontconfig.gn';
   }
-  const pinned = {patch: CLAY_PATCH, fontconfig: CLAY_FONTCONFIG};
+  const pinned = {patch: CLAY_PATCH, cachePatch: CLAY_CACHE_PATCH, fontconfig: CLAY_FONTCONFIG};
   for (const [field, file] of Object.entries(files)) {
     let path = dir;
     for (const part of file.split('/')) {
@@ -158,6 +163,7 @@ export function claySDK(root, platform = clayHost()) {
   checkBinary(paths.library, platform);
   return {library: paths.library, icu: paths.icu, core: paths.core, dir, platform, version: CLAY_RELEASE,
     ...(built && {source: CLAY_COMMIT, patch: CLAY_PATCH, sha256: info.sha256}),
+    ...(paths.cachePatch && {cachePatch: CLAY_CACHE_PATCH}),
     ...(paths.fontconfig && {fontconfig: CLAY_FONTCONFIG})};
 }
 
@@ -234,13 +240,14 @@ export async function installClaySDK({platform = clayHost(), dir = CLAY_DIR, cac
   return installArchive(zip, dir, {release: CLAY_RELEASE, platform, asset: spec.asset, sha256: spec.sha256, size: spec.size});
 }
 
-export function installBuiltClaySDK(zip, patch, {platform = clayHost(), dir = CLAY_DIR, verify} = {}) {
+export function installBuiltClaySDK(zip, patch, {platform = clayHost(), dir = CLAY_DIR, verify, cachePatch} = {}) {
   if (sha256(patch) !== CLAY_PATCH) throw new Error('Unexpected Clay shutdown patch');
+  if (cachePatch && sha256(cachePatch) !== CLAY_CACHE_PATCH) throw new Error('Unexpected Clay cache patch');
   layout(platform);
-  return installArchive(zip, resolve(dir), {release: CLAY_RELEASE, platform, source: CLAY_COMMIT, sha256: sha256(zip)}, patch, verify);
+  return installArchive(zip, resolve(dir), {release: CLAY_RELEASE, platform, source: CLAY_COMMIT, sha256: sha256(zip)}, patch, verify, cachePatch);
 }
 
-function installArchive(zip, dir, info, patch, verify) {
+function installArchive(zip, dir, info, patch, verify, cachePatch) {
   const {platform} = info;
   mkdirSync(dir, {recursive: true});
   const staging = mkdtempSync(join(dir, '.clay-sdk-'));
@@ -252,6 +259,11 @@ function installArchive(zip, dir, info, patch, verify) {
       info.files = Object.fromEntries([spec.library, spec.icu, ...spec.core].map(file => [file, sha256(join(sdk, file))]));
       writeFileSync(join(sdk, 'shutdown.patch'), readFileSync(patch), {flag: 'wx'});
       let changes = `UniKit modified Lynx ${info.source}: release Clay services and drain callbacks before destroying task runners. See shutdown.patch.\n`;
+      if (cachePatch) {
+        info.cachePatch = CLAY_CACHE_PATCH;
+        writeFileSync(join(sdk, 'no-bts-cache.patch'), readFileSync(cachePatch), {flag: 'wx'});
+        changes += 'Limit background JS caching, release cursor entries and skip unobserved exposure bookkeeping. See no-bts-cache.patch.\n';
+      }
       if (platform === 'linux-x64') {
         info.fontconfig = CLAY_FONTCONFIG;
         writeFileSync(join(sdk, 'fontconfig.gn'), readFileSync(new URL('../runtime/rust/clay/fontconfig.gn', import.meta.url)), {flag: 'wx'});

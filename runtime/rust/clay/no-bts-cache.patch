@@ -1,0 +1,42 @@
+diff --git a/clay/ui/component/intersection_observer_manager.cc b/clay/ui/component/intersection_observer_manager.cc
+index be573c6..09631f1 100644
+--- a/clay/ui/component/intersection_observer_manager.cc
++++ b/clay/ui/component/intersection_observer_manager.cc
+@@ -265,7 +265,7 @@ void IntersectionObserverManager::NotifyTargetDetached(BaseView* view) {
+ }
+ 
+ void IntersectionObserverManager::ReconcileExposureForTarget(BaseView* view) {
+-  if (view) {
++  if (view && HasExposeObserver(view)) {
+     layout_fast_path_candidate_views_.erase(view);
+     layout_fast_path_attempted_views_.insert(view);
+   }
+diff --git a/clay/ui/gesture/mouse_region_manager.cc b/clay/ui/gesture/mouse_region_manager.cc
+index 839e786..bb12d44 100644
+--- a/clay/ui/gesture/mouse_region_manager.cc
++++ b/clay/ui/gesture/mouse_region_manager.cc
+@@ -49,6 +49,9 @@ void MouseRegionManager::RegisterHoverCallback(BaseView* target,
+ void MouseRegionManager::UnregisterCallback(BaseView* target) {
+   // TODO(yangliu): support multi callbacks
+   mouse_region_routes_.erase(target);
++  if (mouse_cursor_manager_) {
++    mouse_cursor_manager_->DeleteHolder(target);
++  }
+ }
+ 
+ void MouseRegionManager::HandleEvents(BaseView* root,
+diff --git a/core/renderer/template_assembler.cc b/core/renderer/template_assembler.cc
+index fb60834..7a1b9ee 100644
+--- a/core/renderer/template_assembler.cc
++++ b/core/renderer/template_assembler.cc
+@@ -2550,7 +2550,9 @@ bool TemplateAssembler::UpdateGlobalDataInternal(
+ 
+ void TemplateAssembler::OnDataUpdatedByNative(tasm::TemplateData value,
+                                               const bool reset) {
+-  delegate_.OnDataUpdatedByNative(std::move(value), reset);
++  if (enable_bts_runtime_) {
++    delegate_.OnDataUpdatedByNative(std::move(value), reset);
++  }
+ }
+ 
+ void TemplateAssembler::NotifyGlobalPropsChanged(const lepus::Value& value) {

@@ -13,7 +13,12 @@ const run = (file, args) => execFileSync(file, args, {cwd: root, stdio: ['ignore
 
 function prepareSDK(android) {
   const dir = android ? archive : join(CLAY_DIR, 'clay-sdk');
-  const verify = () => android ? androidClaySDK(dir) : claySDK(CLAY_DIR);
+  const verify = () => {
+    if (android) return androidClaySDK(dir);
+    const sdk = claySDK(CLAY_DIR);
+    if (sdk.platform === 'linux-x64' && !sdk.cachePatch) throw new Error('Clay SDK needs the desktop cache patch');
+    return sdk;
+  };
   const needsBuild = () => {
     const existing = lstatSync(dir, {throwIfNoEntry: false});
     if (!existing) return true;
