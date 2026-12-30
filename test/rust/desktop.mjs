@@ -20,12 +20,19 @@ function flatten(nodes, parent) {
   });
 }
 
+function requireWindowSession() {
+  if (process.platform !== 'darwin') return;
+  const session = spawnSync('/bin/launchctl', ['print', `gui/${process.getuid()}`], {encoding: 'utf8'});
+  assert.equal(session.status, 0, `Rust window checks need a macOS GUI session for uid ${process.getuid()}: ${(session.stderr || '').trim() || session.error}`);
+}
+
 async function verify(code, imageRoot) {
+  requireWindowSession();
   const child = spawn(rustHost(), ['Counter', join(root, 'assets'), '--hidden'], {stdio: ['pipe', 'pipe', 'inherit'], timeout: 30000,
     env: {...process.env, UNIKIT_IMAGE_CACHE: imageRoot}});
   const exit = once(child, 'close');
   const send = message => child.stdin.write(JSON.stringify(message) + '\n');
-  let latest, clipboard;
+  let latest, clipboard, events = 0, last;
   const shortcut = key => send({type: 'key', key, ctrl: process.platform !== 'darwin', meta: process.platform === 'darwin'});
   const surface = createSurface('Counter', code, message => {
     if (message.type === 'commit') latest = message;
@@ -34,6 +41,8 @@ async function verify(code, imageRoot) {
   try {
     for await (const line of createInterface({input: child.stdout})) {
       const event = JSON.parse(line);
+      events++;
+      last = event.type;
       surface.receive(event);
       if (event.type !== 'layout' || event.revision !== latest.revision) continue;
       const nodes = flatten(latest.tree);
@@ -127,7 +136,9 @@ async function verify(code, imageRoot) {
           break;
       }
     }
-    assert.deepEqual(await exit, [0, null], `Rust window stopped at ${steps[step]}`);
+    const closed = await exit;
+    assert.equal(closed[1], null, `Rust window host ended by ${closed[1]} at ${steps[step]} after ${events} events; last ${last || 'none'}`);
+    assert.deepEqual(closed, [0, null], `Rust window stopped at ${steps[step]}`);
     assert.equal(step, steps.length);
     console.log('Rust desktop: RN press, scrollTo, wheel, scrollToEnd, FlatList scrollToIndex, DOM, resize, switch, modal, alert, Korean IME prompt and clipboard shortcuts passed');
   } finally {
