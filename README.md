@@ -25,7 +25,7 @@ UniKit Engine은 기존 React Native 앱을 macOS와 Linux에서 웹뷰 없이 �
 
 | 환경 | 실행할 수 있는 범위 |
 | --- | --- |
-| Linux x86_64 | Metro 개발 모드, Fast Refresh, AOT 빌드·재실행, 앱 폴더 패키징 |
+| Linux x86_64 | Metro 개발 모드, Fast Refresh, AOT 빌드·재실행, 앱 폴더 패키징, [Hermes Fabric 앱용 `.run` 설치 파일](docs/linux-installer.md) |
 | Linux ARM64 | 네이티브 ABI 검사, 실험용 빌드 경로와 교차 패키징. 앱 검사는 QEMU에서 수행 |
 | macOS | [C++ Fabric·Skia·Metal 호스트](docs/macos.md)로 로컬 npm 설치, `.app` 빌드와 DMG 설치 확인. 번들·HTTPS 이미지와 한글 두벌식 입력 지원 |
 | Windows | x64·ARM64 네이티브 ABI 검사, x64 Win32 카운터 예제. 실험용 Rust 호스트는 x64 교차 빌드 확인 |

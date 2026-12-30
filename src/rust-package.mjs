@@ -1,5 +1,5 @@
 import {execFileSync} from 'node:child_process';
-import {copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {homedir, tmpdir} from 'node:os';
 import {basename, dirname, isAbsolute, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -121,6 +121,8 @@ async function make(p, target, id, output, packaging) {
       if (p.desktopFabric) copyFileSync(new URL('../runtime/portable/init.js', import.meta.url), join(file, 'init.js'));
       if (packaging || p.pluginKey) await stageRuntime(file, p, packaging ? id : undefined);
       writeFileSync(join(file, 'runtime.json'), JSON.stringify({app: p.app, id, target, arch: process.arch, packaging, engine: p.engine,
+        ...(p.desktopFabric && packaging && target === 'linux' && {files: readdirSync(file, {recursive: true})
+          .filter(path => lstatSync(join(file, path)).isFile()).sort()}),
         ...(p.desktopFabric && {runtime: 'hermes-fabric', pluginKey: p.pluginKey})}));
     }
     if (exists(output)) throw new Error('Rust destination already exists');
@@ -152,10 +154,11 @@ export async function rustCommand(command, directory, values, target, host) {
       (values.output && (values.output.length !== 1 || !values.output[0].trim())) || (packaging && (!values.output || (!fabric && !values.id)))) {
     throw new Error(`${engine}: doctor|dev|build|run|package; package requires ${fabric ? '' : '--id ID '}--output PATH`);
   }
-  const p = project(directory, {...values, platform: [target], nativeBuild: fabric});
+  const desktopFabric = clay && target === 'linux' && !values.standalone;
+  const p = project(directory, {...values, platform: [target], nativeBuild: fabric, desktopFabric});
   p.platform = target;
   if (clay) p.engine = 'clay';
-  if (clay && target === 'linux' && !values.standalone) p.desktopFabric = true;
+  if (desktopFabric) p.desktopFabric = true;
   if (fabric) {
     p.fabric = (await import('./fabric-mobile.mjs')).fabricProject(p.root, target);
     p.nativeId = values.id?.[0];

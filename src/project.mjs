@@ -113,7 +113,8 @@ export function project(directory, options = {}, env = process.env) {
   for (const [name, expected] of Object.entries(pins)) {
     const resolver = name === 'metro' ? metro : require;
     const installed = json(resolver.resolve(`${name}/package.json`)).version;
-    if (installed !== expected) throw new Error(`${name}: expected ${expected}, found ${installed}`);
+    const compatiblePatch = options.desktopFabric && name === 'react' && installed === '19.3.1';
+    if (installed !== expected && !compatiblePatch) throw new Error(`${name}: expected ${expected}, found ${installed}`);
     versions[name] = installed;
   }
   const id = digest(JSON.stringify([root, app]));

@@ -21,13 +21,14 @@ const help = `${name} [project]    Run a React Native app here or at ./path/to/a
 ${name} build        Build the app
 ${name} run          Open the last build
 ${name} package      ${mac ? 'Create a DMG (--engine legacy) or a Clay app folder' : 'Create an app folder with --id ID --output DIR'}
+${name} installer    Create a Linux x64 installer from a package: DIR --output FILE.run
 ${name} doctor       Check the project and runtime
 
 Defaults: dev, current folder, current OS. No UniKit config file.
 Overrides: --platform macos|linux|windows|ios|android, --entry FILE, --app NAME
 Clay: default in the source checkout on macOS arm64/x64, Linux x64 and Windows x64
 Linux x64 Clay: RN Fabric on Hermes with Rustra. Mobile Clay: builds the app's own React Native project.
---rustra-plugin PACKAGE enables a trusted installed plugin on Linux x64 Clay (repeatable).
+--rustra-plugin PACKAGE[,PACKAGE...] enables trusted installed plugins on Linux x64 Clay (repeatable).
 --standalone selects the comparison Clay host on Linux x64, Android or iOS.
 Android ARM64: Clay on supported macOS and Linux build hosts. Set ANDROID_SERIAL for dev/run.
 First dev/build/package prepares missing hosts and Clay SDKs automatically. doctor is read-only.
@@ -61,6 +62,10 @@ function queuedURL(value) {
 }
 
 async function main() {
+  if (process.argv[2] === 'installer') {
+    const {buildInstaller} = await import('../src/linux-installer.mjs');
+    return buildInstaller(process.argv.slice(3));
+  }
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     standalone: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, aot: { type: 'boolean' }, entry: { type: 'string' }, app: { type: 'string' },
     platform: { type: 'string', multiple: true }, inspect: { type: 'boolean', multiple: true },
