@@ -1,5 +1,5 @@
 import React, {useRef, useState} from 'react';
-import {Animated, AppRegistry, Image, Pressable, Text, TextInput, TurboModuleRegistry, View} from 'react-native';
+import {Animated, AppRegistry, Image, Pressable, ScrollView, Text, TextInput, TurboModuleRegistry, View} from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import Reanimated, {useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withTiming} from 'react-native-reanimated';
 import {isUIRuntime, scheduleOnRN} from 'react-native-worklets';
@@ -48,6 +48,7 @@ function Counter() {
   const [text, setText] = useState('');
   const [formatted, setFormatted] = useState('');
   const [offset, setOffset] = useState(0);
+  const [innerHeight, setInnerHeight] = useState(90);
   const opacity = useRef(new Animated.Value(1)).current;
   const list = useRef(null);
   const left = useSharedValue(120);
@@ -118,6 +119,16 @@ function Counter() {
       <View style={{height: 1200, backgroundColor: '#2255aa'}} />
       <View style={{height: 100, backgroundColor: '#339955'}} />
     </Reanimated.ScrollView>
+    <ScrollView style={{position: 'absolute', top: 460, left: 640, width: 100, height: 100}}
+      onScroll={e => {
+        console.log('OUTER=' + e.nativeEvent.contentOffset.y);
+        setInnerHeight(82);
+      }}>
+      <ScrollView style={{height: 80, flexGrow: 0}} onScroll={e => console.log('INNER=' + e.nativeEvent.contentOffset.y)}>
+        <View style={{height: innerHeight, backgroundColor: '#996633'}} />
+      </ScrollView>
+      <View style={{height: 120, backgroundColor: '#338855'}} />
+    </ScrollView>
     {count > 0 && <RemoteImages />}
     {count > 1 && <Image source={{uri: remote + '?pending'}} style={{position: 'absolute', width: 16, height: 16}} />}
   </View>;

@@ -400,14 +400,27 @@ std::optional<fb_scroll> Scene::setOffset(int tag, float offset, bool programmat
   return event;
 }
 
-std::optional<fb_scroll> Scene::scroll(float x, float y, float dx, float dy) {
+std::vector<fb_scroll> Scene::scroll(float x, float y, float dx, float dy) {
   auto target = hit(x, y);
   if (!target) return {};
+  std::vector<fb_scroll> events;
   for (int tag = target->tag; tag != 1; tag = nodes.at(tag).parent) {
-    auto &node = nodes.at(tag);
-    if (auto event = setOffset(tag, node.offset + (node.props.horizontal ? dx : dy))) return event;
+    const auto &node = nodes.at(tag);
+    if (node.props.kind != 5) continue;
+    float &remaining = node.props.horizontal ? dx : dy;
+    if (!remaining || node.props.scroll_disabled) continue;
+    const auto start = metrics(tag);
+    const float maximum = node.props.horizontal ? start.content_width - start.width : start.content_height - start.height;
+    const float before = std::clamp(node.offset, 0.f, maximum);
+    if (auto event = setOffset(tag, before + remaining)) {
+      events.push_back(*event);
+      remaining -= node.offset - before;
+      if (std::abs(remaining) < 0.001f) break;
+      if (node.props.horizontal) dy = 0;
+      else dx = 0;
+    }
   }
-  return {};
+  return events;
 }
 
 #ifndef UNIKIT_CLAY

@@ -158,7 +158,7 @@ void WindowHost::cancelGesture() {
 
 void WindowHost::scroll(float x, float y, float dx, float dy) {
   cancelGesture();
-  if (auto event = scene.scroll(x, y, dx, dy)) dispatchScroll(*event);
+  for (const auto &event : scene.scroll(x, y, dx, dy)) dispatchScroll(event);
 }
 
 void WindowHost::tick(double time) {

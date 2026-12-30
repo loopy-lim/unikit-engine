@@ -66,11 +66,23 @@ struct RenderPass {
 }
 
 impl Renderer {
-    fn attached(&self, require_clean: bool) -> bool {
+    fn attached(&self, layer_viewport: Option<[f32; 3]>) -> bool {
         SURFACES.lock().is_ok_and(|surfaces| {
-            surfaces
-                .get(&self.key)
-                .is_some_and(|s| s.ticket == self.ticket && (!require_clean || !s.dirty))
+            let Some(surface) = surfaces.get(&self.key).filter(|s| s.ticket == self.ticket) else {
+                return false;
+            };
+            let Some([_, _, scale]) = layer_viewport else {
+                return true;
+            };
+            if surface.viewport != layer_viewport {
+                return false;
+            }
+            if !surface.dirty {
+                return true;
+            }
+            let mut coverage = Vec::new();
+            surface.scene(self.key.1, &mut coverage).is_some()
+                && mask_regions(&coverage, scale).eq(mask_regions(&self.native, scale))
         })
     }
 
@@ -124,7 +136,7 @@ impl Renderer {
         if one_shot && frame.is_some() {
             self.pass.take();
         }
-        if !current || !self.attached(layer) {
+        if !current || frame.is_none() || !self.attached(if layer { viewport } else { None }) {
             return Ok(None);
         }
         if !layer {
@@ -142,21 +154,54 @@ impl Renderer {
     }
 }
 
+fn mask_regions(areas: &[Coverage], scale: f32) -> impl Iterator<Item = (bool, [usize; 4])> + '_ {
+    let mut bounds = [usize::MAX, usize::MAX, 0, 0];
+    areas.iter().filter_map(move |area| {
+        let (hidden, [x, y, right, bottom]) = pixel_region(area, scale);
+        if hidden {
+            bounds = [
+                bounds[0].min(x),
+                bounds[1].min(y),
+                bounds[2].max(right),
+                bounds[3].max(bottom),
+            ];
+            return Some((true, [x, y, right, bottom]));
+        }
+        let rect = [
+            bounds[0].max(x),
+            bounds[1].max(y),
+            bounds[2].min(right),
+            bounds[3].min(bottom),
+        ];
+        (rect[0] < rect[2] && rect[1] < rect[3]).then_some((false, rect))
+    })
+}
+
+fn pixel_region(area: &Coverage, scale: f32) -> (bool, [usize; 4]) {
+    let (rect, hidden) = match area {
+        Coverage::Native(rect) => (rect, true),
+        Coverage::Opaque(rect) => (rect, false),
+    };
+    (
+        hidden,
+        [
+            (rect.left * scale).floor() as usize,
+            (rect.top * scale).floor() as usize,
+            (rect.right * scale).ceil() as usize,
+            (rect.bottom * scale).ceil() as usize,
+        ],
+    )
+}
+
 fn masked(frame: sdk::Frame, native: &[Coverage], scale: f32) -> sdk::Frame {
     let sdk::Frame {
         width,
         height,
         mut pixels,
     } = frame;
-    for area in native {
-        let (rect, hidden) = match area {
-            Coverage::Native(rect) => (rect, true),
-            Coverage::Opaque(rect) => (rect, false),
-        };
-        let x = ((rect.left * scale).floor() as usize).min(width);
-        let y = ((rect.top * scale).floor() as usize).min(height);
-        let end = ((rect.right * scale).ceil() as usize).min(width);
-        let bottom = ((rect.bottom * scale).ceil() as usize).min(height);
+    for (hidden, [x, y, end, bottom]) in mask_regions(native, scale) {
+        let (x, end) = (x.min(width), end.min(width));
+        let (y, bottom) = (y.min(height), bottom.min(height));
         for row in pixels[y * width..bottom * width].chunks_exact_mut(width) {
             for pixel in &mut row[x..end] {
                 *pixel = (*pixel & 0xffffff) | if hidden { 0xff000000 } else { 0 };
@@ -228,7 +273,7 @@ impl RenderPass {
 pub(super) fn retire_detached() {
     let _ = ACTIVE.try_with(|slot| {
         if let Ok(mut active) = slot.try_borrow_mut()
-            && active.as_ref().is_some_and(|r| !r.attached(false))
+            && active.as_ref().is_some_and(|r| !r.attached(None))
         {
             active.take();
         }
@@ -336,7 +381,7 @@ fn tick(ticket: u64, receive: extern "C" fn(i32, *const u32, usize, usize), laye
     let result = ACTIVE.with(|slot| {
         let mut active = slot.try_borrow_mut().ok()?;
         let renderer = active.as_mut().filter(|r| r.ticket == ticket)?;
-        if renderer.attached(false) {
+        if renderer.attached(None) {
             match renderer.tick(layer) {
                 Ok(frame) => return Some((renderer.key.1, frame)),
                 Err(err) => eprintln!("UniKit desktop Clay: {err}"),

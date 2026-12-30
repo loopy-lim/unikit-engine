@@ -106,7 +106,7 @@ struct Scene {
   void paintSvg(SkCanvas &canvas, int tag) const;
 #endif
   std::optional<fb_input> hit(float x, float y) const;
-  std::optional<fb_scroll> scroll(float x, float y, float dx, float dy);
+  std::vector<fb_scroll> scroll(float x, float y, float dx, float dy);
   fb_scroll metrics(int tag) const;
   std::optional<fb_scroll> setOffset(int tag, float offset, bool programmatic = false);
 };

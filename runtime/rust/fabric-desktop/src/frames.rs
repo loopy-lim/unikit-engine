@@ -158,6 +158,41 @@ fn mounted_frames() {
         ];
         assert!(unsafe { unikit_desktop_mount(owner, 11, batch.as_ptr(), batch.len()) });
         wait(ticket, 0, true);
+        let mut sibling = Change {
+            tag: 5,
+            kind: 1,
+            index: 1,
+            x: 55.,
+            width: 10.,
+            opacity: 1.,
+            background: 0xff3366ff,
+            ..widget
+        };
+        let batch = [
+            Change {
+                op: CREATE,
+                ..sibling
+            },
+            sibling,
+        ];
+        assert!(unsafe { unikit_desktop_mount(owner, 11, batch.as_ptr(), batch.len()) });
+        sibling.op = UPDATE;
+        PIXEL.store(u32::MAX, Ordering::Relaxed);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut step = 0;
+        while PIXEL.load(Ordering::Relaxed) != 0 {
+            assert!(
+                Instant::now() < deadline,
+                "continuous mounts starved the layer"
+            );
+            view.width = 90. + (step % 20) as f32;
+            sibling.x = 55. + (step % 10) as f32;
+            step += 1;
+            let batch = [view, sibling];
+            assert!(unsafe { unikit_desktop_mount(owner, 11, batch.as_ptr(), batch.len()) });
+            assert!(unikit_desktop_tick_layer(ticket, layer));
+            std::thread::sleep(Duration::from_millis(4));
+        }
         let front = Change {
             tag: 4,
             kind: 1,
@@ -174,6 +209,11 @@ fn mounted_frames() {
             front,
         ];
         assert!(unsafe { unikit_desktop_mount(owner, 11, batch.as_ptr(), batch.len()) });
+        ACTIVE.with(|slot| {
+            let active = slot.borrow();
+            let renderer = active.as_ref().unwrap();
+            assert!(!renderer.attached(Some([160., 120., 1.])));
+        });
         wait(ticket, 0xff994488, true);
         let hide = Change {
             op: UPDATE,
@@ -185,7 +225,22 @@ fn mounted_frames() {
         widget.op = UPDATE;
         widget.y = 0.;
         assert!(unsafe { unikit_desktop_mount(owner, 11, &widget, 1) });
+        ACTIVE.with(|slot| {
+            let active = slot.borrow();
+            let renderer = active.as_ref().unwrap();
+            assert!(!renderer.attached(Some([160., 120., 1.])));
+        });
         wait(ticket, 0xff0b1e50, true);
+        unikit_desktop_viewport(owner, 11, 160., 120., 2.);
+        ACTIVE.with(|slot| {
+            assert!(
+                !slot
+                    .borrow()
+                    .as_ref()
+                    .unwrap()
+                    .attached(Some([160., 120., 1.]))
+            )
+        });
         if detach {
             unikit_desktop_detach(owner, 11);
         } else {

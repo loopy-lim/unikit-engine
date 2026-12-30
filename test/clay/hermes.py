@@ -47,9 +47,13 @@ def check_worker(package, env):
     messages = [dict(type='size', width=800, height=600, scale=1, dark=False),
                 dict(type='pointer', phase='down', x=10, y=130), dict(type='pointer', phase='up', x=10, y=130),
                 dict(type='ime', text='서울🚆👍🏽é👨‍👩‍👧'), *[dict(type='key', key='Backspace', text='')] * 4,
+                dict(type='wheel', x=660, y=490, dx=0, dy=32),
+                dict(type='wheel', x=660, y=490, dx=0, dy=-6),
                 dict(type='wheel', x=20, y=350, dx=0, dy=90), dict(type='size', width=600, height=450, scale=1, dark=False)]
     output, errors = child.communicate(''.join(json.dumps(m) + '\n' for m in messages), timeout=15)
     assert child.returncode == 0, errors
+    assert 'INNER=10' in errors and 'OUTER=22' in errors, errors
+    assert 'INNER=0' in errors and 'OUTER=18' in errors, errors
     assert 'secret-token' not in output and '•' in output
     commits = [json.loads(line) for line in output.splitlines()]
     assert all(m['type'] in ('commit', 'keyboard') for m in commits)
@@ -295,6 +299,10 @@ def exercise(tmp, display, server, ime):
                         for char in 'abc':
                             key(char)
                         wait(lambda: pixel(200, 120) == 0x44bbcc, 'replace Hangul selection')
+                    wait(lambda: pixel(660, 525) == 0x996633, 'nested scroll initial position')
+                    button(660, 490, 5)
+                    wait(lambda: pixel(660, 525) == 0x338855 and 'INNER=10' in log.read_text() and
+                         'OUTER=' in log.read_text(), 'nested wheel remainder')
                     button(80, 380, 5)
                     button(80, 380, 5)
                     wait(lambda: pixel(220, 260) == 0x2255aa, 'ScrollView wheel')
