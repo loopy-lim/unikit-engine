@@ -17,18 +17,27 @@ iOS는 Xcode 26에서 RN 0.89.1 템플릿을 사용했다. CocoaPods가 AsyncSto
 `npm run test:clay:hermes`로 RN 0.89.1의 AppRegistry 자동 선택, Hermes와 Fabric 초기화, Rustra `runtimeInfo`, Yoga의 창 크기별 배치, Rust 네트워크의 루프백 XHR·`fetch` 응답을 확인했다. Xvfb에서 이동한 패키지의 `start`와 CLI `run`을 실행해 클릭, RN 네이티브 투명도 애니메이션, 번들 PNG와 `Image.getSize`, 휠과 영역 잘림, 즉시 `scrollTo`, 애니메이션 `scrollToEnd`, 재실행 후 저장값 복원을 검사했다.
 
 - Reanimated 4.8.1과 Worklets 0.14.1: `withTiming`으로 이동하는 뷰의 중간·마지막 픽셀, UI Worklet에서 `scheduleOnRN`으로 보낸 완료 콜백, 스크롤 핸들러, 애니메이션 도중 창 종료를 확인했다. 별도 UI 스레드에서의 독립 실행과 레이아웃 애니메이션은 검증하지 않았다.
-- `npm run test:clay:compat`: Gesture Handler 3.5.1에서 탭·롱프레스·팬, `withTiming` 중단과 `withSpring` 완료, 수동 활성화와 스크롤 경쟁을 확인했다. React Navigation의 native-stack 7.21.2와 Screens 4.31.0에서 헤더·전환 효과를 끄고 화면 이동과 복귀 후 상태 유지를 확인했다. SVG 15.16.2의 원·경로·사각형·뷰박스·잘림과 번들 TTF 별칭을 픽셀로 검사했다.
-- [외부 Rustra 플러그인](docs/rustra-plugins.md): `--rustra-plugin`으로 선택한 패키지로 별도 Linux 호스트를 빌드했다. `react-native-get-random-values@1.11.0` 호출, Rust 난수 응답과 Hermes 앱의 Fabric 커밋을 확인했다. 플러그인 옵션이 다른 `run`은 거부한다.
+- `npm run test:clay:compat`: Gesture Handler 3.5.1에서 탭·롱프레스·팬, `withTiming` 중단과 `withSpring` 완료, 수동 활성화와 스크롤 경쟁을 확인했다. React Navigation의 native-stack 7.21.2와 Screens 4.31.0에서 전환 효과를 끄고 기본 헤더의 제목·뒤로 가기 아이콘·색상과 사용자 지정·숨김 헤더를 검사했다. 애니메이션 중 화면 이동과 복귀 후 상태 유지도 확인했다. SVG 15.16.2의 원·경로·사각형·뷰박스·잘림, `Defs`의 선형·방사형 그라데이션, 정적 WebP와 번들 TTF 별칭을 픽셀로 검사했다.
+- [외부 Rustra 플러그인](docs/rustra-plugins.md): `--rustra-plugin`으로 선택한 패키지로 별도 Linux 호스트를 빌드했다. `react-native-get-random-values@1.11.0`과 `react-native-device-info@15.0.2`를 함께 연결해 난수, 전체 메모리와 Hermes RSS 조회 및 Fabric 커밋을 확인했다. 플러그인 옵션이 다른 `run`은 거부한다.
 - 이미지: 위쪽이 빨강, 아래쪽이 파랑인 PNG의 위쪽 절반을 가렸을 때 파랑만 남고 부모 영역 밖은 배경색을 유지하는지 확인했다. `@2x` JPEG는 `resizeMode="center"`에서 배율을 반영한 중앙 픽셀과 바깥 배경색을 검사했다.
+- 원격 이미지: `npm run test:clay:hermes -- --ime --https`에서 외부 HTTPS PNG의 크기와 표시 픽셀, 루프백 PNG의 요청 공유·캐시·실패 이벤트를 검사했다. Rust가 PNG·JPEG·정적 WebP를 검증하고 WebP는 PNG로 바꿔 인라인으로 전달한다. 애니메이션 WebP, 인증 헤더, 리디렉션은 지원하지 않는다.
 - 입력: 앱이 지정한 UTF-16 커서 위치에 문자가 들어가고 `onKeyPress`가 `onChangeText`보다 먼저 한 번 호출되는지 확인했다. Backspace와 Enter도 검사했다. X11에서 RN `Clipboard`와 `@react-native-clipboard/clipboard@1.17.2`의 텍스트 읽기·쓰기, Rustra를 통한 한글·이모지 왕복, Shift 선택과 복사·잘라내기·붙여넣기를 확인했다. 복합 이모지 삭제와 비밀번호 마스킹은 호스트 메시지로 검사했다. `npm run test:clay:hermes -- --ime`로 격리된 Fcitx5에서 두벌식 조합 표시, 확정 전 변경 이벤트 억제와 `한글` 확정을 확인했다.
 
-UzRatesApp 테스트 프로젝트의 기존 진입점으로 Converter·Settings 탭을 열고 다크 모드를 선택한 뒤 재실행해 복원을 확인했다. 원격 환율은 로드하지 못했다. 같은 환경의 `curl`에서도 CBU API 연결 시간이 초과됐다. 외부 HTTPS 동작은 미확인이다. 원격 이미지, 외부 SVG 리소스, 접근성, 클립보드 변경 구독은 지원하지 않는다. macOS·Windows의 소스 체크아웃 Clay 경로는 아래 독립 호스트다. 이전 Linux 독립 호스트는 `--standalone`으로 선택한다.
+`npm run test:clay:originals`로 HelloWorld, RiderApp, UzRatesApp의 입력 해시를 대조하고 이동한 패키지를 실행했다. 원본 UzRatesApp에서 CBU의 USD 환율을 ICU `Intl.NumberFormat`으로 표시하고 Converter·Settings 이동과 재실행 후 다크 모드 복원을 확인했다. RiderApp에서 Ride → Activity → JFK Airport 화면 전환을 반복했다. RiderApp 탭 왕복 중 Hermes 힙 용량은 초반에 커졌다가 줄었다. Lynx의 비활성 백그라운드 JS 기록, 소멸한 뷰의 커서 캐시와 불필요한 노출 추적을 수정했다. [4,000회 왕복 검사](docs/clay.md#원본-앱-회귀-검사)에서는 수정 전과 달리 1,500회 이후 호스트 RSS가 계속 증가하지 않았다. 다른 앱의 장시간 안정성은 미확인이다. 외부 SVG 리소스, 접근성, 클립보드 변경 구독은 지원하지 않는다. macOS·Windows의 소스 체크아웃 Clay 경로는 아래 독립 호스트다. 이전 Linux 독립 호스트는 `--standalone`으로 선택한다.
+
+[원본 앱 10개 검사](docs/clay.md#원본-앱-회귀-검사)는 `--app-plugins`로 **지정 시나리오 10개 통과**다. 원본 파일의 해시를 대조했고 네 앱은 사본에 [앱별 플러그인](docs/rustra-plugins.md#앱별-바인딩)을 설치했다. 세 앱에서는 해시로 고정한 플랫폼별 JS 모듈도 Metro에서 대체한다. 플러그인 없는 기본 호환성이나 전체 기능 통과를 뜻하지 않는다.
+
+- ReactNativeBootcamp의 원격 상품 썸네일·검색, PaymentTrackerApp의 거래 내역 이동, videoCallApp의 호스트 설정 화면을 확인했다. 결제 쓰기와 videoCallApp의 통화는 검증하지 않았다.
+- VoiceNote는 테스트 진입점에서 저장한 메모를 원본 진입점에서 복원했다. 녹음은 제외했다. AdFreeGallery는 접근 거부 후 앱 전용 폴더로 가져온 PNG의 픽셀과 사진 탭 이동을 확인했다. 시스템 사진 전체에 접근하지 않는다.
+- AssignmentApp과 PeerCall은 같은 Linux 계정에서 서버 시작, 자동 탐색과 수동 입력으로 각각 참가, 거절 후 재발신·수락, 양방향 Opus 음성·H.264 영상, 영상 끄기·켜기, 종료·연결 해제를 확인했다. 입력은 합성 미디어이며 실제 카메라·마이크, 다른 컴퓨터나 Android와의 통화는 검증하지 않았다.
 
 ## macOS·Windows: 플랫폼 RN 마운트 브리지 실험
 
-[마운트 소스 준비 명령](docs/clay.md#macoswindows의-rn-마운트-브리지-개발-중)으로 `react-native-macos@0.83.2`와 `react-native-windows@0.85.4`의 소스 사본에 관찰 코드를 넣었다. 원본과 설치된 의존성은 바꾸지 않는다. [CocoaPods·MSBuild 훅](docs/desktop-fabric.md)으로 소스 교체와 라이브러리 링크를 준비할 수 있다. 오프스크린 프레임 콜백을 포함한 Rust 정적 라이브러리는 macOS x64와 Windows x64로 교차 빌드했다. macOS ARM64는 이전 마운트 전용 버전만 확인했다.
+[마운트 소스 준비 명령](docs/clay.md#macoswindows의-rn-마운트-브리지-개발-중)으로 `react-native-macos@0.83.2`와 `react-native-windows@0.85.4`의 소스 사본에 관찰 코드를 넣었다. 원본과 설치된 의존성은 바꾸지 않는다. [CocoaPods·MSBuild 훅](docs/desktop-fabric.md)으로 소스 교체와 라이브러리 링크를 준비할 수 있다. 오프스크린 프레임 콜백을 포함한 Rust 정적 라이브러리는 macOS x64와 Windows x64로 교차 빌드했다. macOS ARM64에서는 `7823c40`의 RGB 브리지와 실제 RN 앱을 링크했다.
 
-Linux에서 두 조합의 ReactCommon C++ 헤더로 공통 어댑터를 컴파일했다. 픽셀 검사는 별도로 Linux의 RN 0.89.1 테스트 트랜잭션과 Clay SDK를 사용해 뷰 추가·색상 변경·삭제를 확인했다. 프로세스 내 렌더러의 픽셀 콜백, 분리·재부착과 다른 스레드에서의 해제도 Linux에서 검사했다. 현재 한 번에 한 surface만 오프스크린으로 렌더링한다. Intel macOS VM에서 실제 RN macOS 마운트 소스의 Xcode 컴파일과 Rust 부분 링크를 확인했다. 화면이 없는 AppKit 세션에서는 변경된 장면마다 새 Clay 뷰로 한 프레임을 그려 후속 색상 갱신, 크기 변경, 뷰 삭제, 분리·재부착과 정상 종료를 검증했다. 디스플레이가 연결된 Mac의 프레임 갱신은 별도 검증이 필요하다. **두 플랫폼의 네이티브 앱 빌드, Hermes 실행, 창 합성 및 입력은 미검증**이다. 일반 `unikit dev`는 아직 아래 독립 호스트를 사용한다.
+Linux에서 두 조합의 ReactCommon C++ 헤더로 공통 어댑터를 컴파일했다. 픽셀 검사는 별도로 Linux의 RN 0.89.1 테스트 트랜잭션과 Clay SDK를 사용해 뷰 추가·색상 변경·스크롤 오프셋·부모 영역 잘림·삭제를 확인했다. 프로세스 내 렌더러의 RGB 콜백, ARGB 레이어에서 네이티브 영역의 투명 처리와 이동, 분리·재부착과 다른 스레드에서의 해제도 Linux에서 검사했다. 현재 한 번에 한 surface만 오프스크린으로 렌더링한다. Intel macOS VM에서 실제 RN macOS 마운트 소스의 Xcode 컴파일과 Rust 부분 링크를 확인했다. 화면이 없는 AppKit 세션에서는 변경된 장면마다 새 Clay 뷰로 한 프레임을 그려 후속 색상 갱신, 크기 변경, 뷰 삭제, 분리·재부착과 정상 종료를 검증했다.
+
+실물 Apple Silicon Mac에서 비활성 오프스크린 패널의 React Native 앱을 실행했다. 테스트용 RGB 합성 경로에서 AppKit 클릭 뒤 Clay 색 변경, 네이티브 입력란 포커스와 `kit` 입력 후 RN 상태 변경, 리사이즈·재클릭을 확인했다. 공식 SDK에서 실행당 2회 발생하던 `destroyed thread host` 진단은 `shutdown.patch`로 빌드한 SDK에서 사라졌다. JS의 `onEndEditing` 수신 후 종료도 두 번 확인했다. 새 ARGB AppKit 도우미의 투명 영역과 입력 통과는 별도로 검사했다. 생성 훅의 `--present`가 두 플랫폼의 레이어를 연결한다. 이 옵션으로 빌드한 실제 RN 창과 물리 입력, Windows의 WinUI Composition 도우미 컴파일과 실행은 미검증이다. 일반 `unikit dev`는 아직 아래 독립 호스트를 사용한다.
 
 ## Clay 독립 실행 경로
 

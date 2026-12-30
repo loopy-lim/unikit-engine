@@ -2,7 +2,7 @@
 
 기본 CLI 경로는 바뀌지 않는다. `src/fabric-desktop-build.mjs`는 플랫폼 RN **소스 빌드**에만 쓰는 훅과 마운트 소스 사본을 `.build/mount-*/`에 만든다. 앱, 설치한 의존성, RN의 Hermes·Fabric 설정은 변경하지 않는다. 아래의 네이티브 빌드와 콜백 등록은 설치된 의존성까지 복사한 **별도 앱 사본**에서 한다. 프레임워크·NuGet 바이너리만 쓰는 앱에는 적용되지 않는다.
 
-RN이 원래 창과 입력, 접근성, 네이티브 위젯과 표시를 계속 담당한다. Clay는 같은 프로세스에서 **화면 밖 버퍼**에 그린다. RN 창에 레이어를 추가하거나 RN 뷰를 숨기지 않는다. 이 경로로 macOS·Windows의 Clay 화면 표시나 입력 호환성을 검증할 수는 없다.
+RN이 원래 창과 입력, 접근성, 네이티브 위젯을 계속 담당한다. Clay는 같은 프로세스에서 **화면 밖 버퍼**에 그린다. 기본 빌드 훅은 콜백만 제공한다. `--present`로 훅을 생성한 경우에는 마운트한 표면에 합성 레이어도 연결한다. 기본 CLI 경로는 바뀌지 않는다.
 
 ## 빌드
 
@@ -27,7 +27,7 @@ $env:UNIKIT_CLAY_ICU = (Resolve-Path runtime/rust/target/debug/clay-sdk/data/icu
 
 `Shared/Shared.vcxitems`를 가져오는 `Microsoft.ReactNative.vcxproj`가 실제로 빌드되는지 확인한다. 빌드 로그에는 `UniKitCheckMount`와 생성된 `FabricUIManagerModule.cpp`, `ReactNativeIsland.cpp`가 있어야 한다. 프로세스가 두 환경 변수를 상속하도록 같은 셸에서 실행한다. 기존 `ForceImportAfterCppTargets`를 쓰는 앱이라면 덮어쓰지 말고 별도 사본에서 두 훅을 순서대로 가져온다.
 
-## 프레임 콜백
+## 프레임 콜백 (`--present` 없이)
 
 출력 JSON의 `header`를 사본의 네이티브 앱 타깃에서 포함한다. Windows에서는 빌드된 `Microsoft.ReactNative` DLL의 import 라이브러리에 연결한다. 첫 마운트 전에 UI 스레드에서 등록하고 종료 전에 `UniKitDesktopSetFrameHandler(nullptr)`로 해제한다.
 
@@ -43,9 +43,18 @@ void receiveFrame(int32_t surface, const uint32_t *pixels, size_t width, size_t 
 void startProbe() { UniKitDesktopSetFrameHandler(receiveFrame); }
 ```
 
-픽셀은 흰색 배경에 합성한 `0x00RRGGBB` 정수로, 위에서 아래로 한 행에 `width`개다. 포인터는 콜백 안에서만 유효하다. 콜백에서 예외를 던지거나 UI 스레드를 막지 않는다. `View`와 `Paragraph`의 일부만 그리며 스크롤 오프셋, 변환, 애니메이션 중간값, 입력란·이미지 등 네이티브 하위 트리는 재현하지 않는다. 따라서 이 버퍼를 RN 창 위에 덮어쓰면 안 된다.
+`UniKitDesktopSetFrameHandler`의 픽셀은 흰색 배경에 합성한 `0x00RRGGBB` 정수로, 위에서 아래로 한 행에 `width`개다. 포인터는 콜백 안에서만 유효하다. 콜백에서 예외를 던지거나 UI 스레드를 막지 않는다. `View`와 `Paragraph`의 일부만 그린다. 마운트 시점의 스크롤 오프셋을 누적하고 부모 영역과 직사각형을 교차시킨다. 경계에 걸친 텍스트는 생략한다. 마운트가 없는 네이티브 스크롤, 변환, 애니메이션 중간값, 입력란·이미지 등 네이티브 하위 트리는 재현하지 않는다. `unikit_desktop_mount_v2`를 사용하는 헤더와 정적 라이브러리를 함께 갱신해야 한다. 따라서 이 버퍼를 RN 창 위에 덮어쓰면 안 된다.
+
+대신 첫 마운트 전에 `UniKitDesktopSetLayerHandler(receiveFrame)`을 등록하면 `0xAARRGGBB` 레이어를 받는다. 두 콜백은 동시에 사용하지 않는다. 마운트된 네이티브 하위 트리의 사각형을 스크롤·부모 클립에 맞추고 배율을 적용한 뒤 바깥으로 반올림해 투명하게 비운다. 이외 영역은 불투명하다. 네이티브 위젯의 텍스트나 픽셀은 읽지 않는다. 마운트 순서상 나중에 그리는 불투명 사각형은 겹치는 영역을 다시 채운다. 다른 장면의 픽셀과 위젯 위치가 섞이지 않도록 레이어 모드에서는 장면마다 새 오프스크린 뷰로 한 프레임만 받고, 그동안 마운트가 바뀌면 이전 출력을 버린다. 연속 애니메이션을 위한 경로는 아니다. `UniKitDesktopSetLayerHandler(nullptr)`로 해제한다. 새 헤더와 `unikit_desktop_tick_layer` 심벌이 있는 라이브러리가 필요하다. 이 버퍼는 네이티브 합성용 중간 결과다. 반투명 콘텐츠·글자와 네이티브 뷰가 겹치는 경우, 변환, 실제 AppKit·Composition 레이어 표시와 입력은 아직 검증하지 않았다.
 
 루트의 Fabric `Update`에서 크기와 배율을 읽는다. 마운트 완료 후 UI 타이머가 변경된 장면만 `fabric.lynxml`에 제출하고 SDK 작업과 프레임을 처리한다. SDK가 프로세스 전역이므로 동시에 한 표면만 그린다. 다른 표면은 마운트 내역만 유지하며 첫 표면 종료 후 다음 마운트 때 시작할 수 있다. 같은 ID로 다시 붙어도 이전 타이머의 티켓은 무효다. 다른 스레드에서 관리자가 해제되면 다음 UI 틱에 렌더러를 정리하므로 종료 전에 UI 큐를 비우도록 한다.
+
+## 창에 붙이기
+
+위 `node src/fabric-desktop-build.mjs` 명령의 정적 라이브러리 경로 뒤에 `--present`를 추가한다. PowerShell에서는 `| ConvertFrom-Json` 앞에 넣는다. JSON의 `present`가 `true`인지 확인하고 새 훅으로 다시 빌드한다. 생성된 마운트 소스에서 `layer` 헤더를 포함한다. 앱에서 별도로 콜백을 등록하거나 레이어를 추가하지 않는다. 각 UI 타이머가 자기 표면의 레이어를 소유한다. AppKit은 같은 컨테이너에 바로 다시 붙일 수 있도록 RN 루트를 분리하기 전에 레이어를 제거한다. 타이머는 티켓이 무효가 된 다음 틱에 정리한다.
+
+- **AppKit:** `UniKitAppKitLayer`를 RN 루트 뷰 바로 위의 형제 뷰로 추가한다. 픽셀을 복사하고 마우스와 포커스를 받지 않는다. 배율이나 창 크기가 달라지면 이전 이미지를 지우고 새 크기의 프레임을 기다린다.
+- **WinUI 3 Composition:** 마운트된 `RootComponentView`의 `ReactNativeIsland`에서 루트를 찾는다. RNW의 `ICompositionContext`와 `AutoDrawDrawingSurface`로 BGRA 표면을 그려 루트 위의 `SpriteVisual`에 연결한다. RN 마운트 자식이나 입력 대상으로 등록하지 않는다. Windows 네이티브 컴파일·표시는 미검증이다.
 
 ## 검증 범위
 
@@ -59,7 +68,7 @@ xvfb-run -a cargo test --locked --manifest-path runtime/rust/Cargo.toml -p uniki
 
 마지막 검사는 Linux SDK에서 FFI 마운트 갱신, 실제 색상 변경, 분리·재부착, 다른 스레드에서의 관리자 해제를 확인한다. 생성기 테스트는 예제 소스와 Ruby 대역을 쓴다.
 
-macOS 14 이상에서 화면이 없는 세션은 Clay가 후속 프레임을 그릴 때 기다리는 `NSScreen` 디스플레이 링크가 없다. 이때만 변경된 장면마다 새 오프스크린 Clay 뷰를 열어 첫 프레임을 받고, UI 스레드에서 뷰와 작업 큐를 해제한다. 그리는 중에 들어온 마운트는 다음 틱에 최신 장면으로 반영한다. 화면이 있으면 기존 뷰를 유지하고 데이터만 갱신한다. 이 변경을 적용하려면 Rust 정적 라이브러리를 다시 빌드하고 마운트 사본도 새로 생성한다.
+macOS 14 이상에서 화면이 없는 세션은 Clay가 후속 프레임을 그릴 때 기다리는 `NSScreen` 디스플레이 링크가 없다. 이때만 변경된 장면마다 새 오프스크린 Clay 뷰를 열어 첫 프레임을 받고, UI 스레드에서 뷰와 작업 큐를 해제한다. 그리는 중에 들어온 마운트는 다음 틱에 최신 장면으로 반영한다. 화면이 있는 RGB 모드는 기존 뷰를 유지하고 데이터만 갱신한다. ARGB 모드는 화면 유무와 무관하게 장면마다 뷰를 새로 만든다. 이 변경을 적용하려면 Rust 정적 라이브러리를 다시 빌드하고 마운트 사본도 새로 생성한다.
 
 macOS에서는 해당 아키텍처의 SDK와 라이브러리를 준비한 뒤 아래처럼 메인 스레드에서 AppKit 타이머를 실행한다. 이 검사는 RN 앱 대신 테스트 마운트 데이터를 사용한다.
 
@@ -68,8 +77,8 @@ export UNIKIT_CLAY_LIBRARY="$PWD/runtime/rust/target/debug/clay-sdk/lib/libLynx.
 export UNIKIT_CLAY_ICU="$PWD/runtime/rust/target/debug/clay-sdk/data/icudtl.dat"
 xcrun clang++ -std=c++20 -fobjc-arc -fblocks -Iruntime/fabric/desktop \
   test/clay/desktop-frames.mm runtime/rust/target/release/libunikit_fabric_desktop.a \
-  -framework AppKit -o .build/desktop-frames
+  -framework AppKit -framework CoreGraphics -o .build/desktop-frames
 .build/desktop-frames
 ```
 
-Intel macOS VM의 Xcode 26에서 실제 `RCTMountingManager.mm` 사본을 컴파일하고 `ld -r`로 Rust 심벌을 연결했다. Xcodeproj 프로젝트에서 컴파일 참조 교체와 xcconfig 링크 설정 저장을 확인했다. `NSScreen.screens.count == 0`인 세션에서 첫 픽셀, 같은 크기에서 색상 갱신, 연속 마운트의 마지막 색상, 크기 변경, 뷰 삭제 후 흰 배경, 분리·재부착과 정상 종료를 확인했다. 실제 RN 앱의 최종 링크와 창 합성, Windows의 MSBuild와 타이머 실행은 별도 검증이 필요하다.
+Intel macOS VM의 Xcode 26에서 실제 `RCTMountingManager.mm` 사본을 컴파일하고 `ld -r`로 Rust 심벌을 연결했다. Xcodeproj 프로젝트에서 컴파일 참조 교체와 xcconfig 링크 설정 저장을 확인했다. `NSScreen.screens.count == 0`인 세션에서 첫 픽셀, 같은 크기에서 색상 갱신, 연속 마운트의 마지막 색상, 크기 변경, 뷰 삭제 후 흰 배경, 분리·재부착과 정상 종료를 확인했다. Apple Silicon에서는 `7823c40`의 RGB 브리지와 공식 ARM64 SDK를 사용해 RN 0.83.10·react-native-macos 0.83.2 앱을 다시 링크했다. 비활성 오프스크린 NSPanel에서 Hermes·Fabric 실행, 앱 내부 클릭 후 빨강→초록 변경, 네이티브 입력란에 `kit`을 넣은 뒤 파란색 표시, 640×480→800×520 크기 조정과 재클릭을 두 번 확인했다. 이 실험은 별도 테스트 마스크를 사용했다. 공식 SDK에서 `destroyed thread host`가 AppKit 프레임 검사에선 4회, 실제 RN 앱에선 실행당 2회 기록됐다. 동일 리비전에 `shutdown.patch`를 적용해 만든 ARM64 SDK로 교체한 뒤 두 검사 모두 0회였고 기본 종료 검사도 통과했다. RN 패널은 입력 종료 후 JS의 `onEndEditing` 수신까지 기다리고 해제하는 방식으로 두 번 정상 종료했다. 별도로 `UniKitAppKitLayer`에 불투명 픽셀과 투명 영역을 넣어 아래 뷰의 픽셀, 입력 통과, 프레임 복사와 리사이즈 시 제거를 확인했다. 현재 ARGB 브리지와 RN을 합친 실화면, 물리 키보드·IME, Windows MSBuild와 타이머 실행은 검증하지 않았다.

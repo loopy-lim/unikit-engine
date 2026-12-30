@@ -107,11 +107,43 @@ SDK 자동 준비는 Android APK나 NDK를 거치지 않는다. `.build/clay-ios
 모바일 프로젝트에서 `unikit doctor`로 버전과 `nativePackages`를 확인한 뒤 `unikit dev`를 실행한다. 기존 `AppRegistry` 진입점을 사용하며 APK나 IPA를 실행하지 않는다. Linux는 Metro의 `ios` 분기를 사용하므로 `.ios.*` 파일과 그 파일의 네이티브 의존성도 확인해야 한다. `partial`은 일부 API에 대한 어댑터가 있다는 뜻이다. `version-mismatch`는 네이티브 코어와 다른 버전이고, `no-adapter`는 구현이 연결되지 않은 패키지다. 선언된 의존성 목록만으로 앱 전체의 실행 가능성을 판정할 수 없다.
 
 - RN 0.89.1, Reanimated 4.8.1, Worklets 0.14.1을 사용한다. 앱이 기존에 사용하는 `react-native-worklets/plugin` Babel 변환을 유지한다. 호스트가 Worklets의 UI 런타임과 Reanimated의 Fabric 업데이트를 연결한다. UI 런타임은 앱 JS와 같은 호스트 스레드에서 실행한다. Metro가 고정 버전과 다른 Reanimated, Worklets, Gesture Handler, Screens 또는 SVG를 가져오면 번들을 만들지 않는다.
-- `react-native-gesture-handler@3.5.1`의 단일 마우스 포인터로 탭·팬·롱프레스와 수동 활성화를 지원한다. 먼저 활성화한 팬은 기본 스크롤을 취소하고, 스크롤이 먼저 시작하면 대기 중인 제스처를 취소한다. `@react-navigation/native@7.5.3`, `native-stack@7.21.2`, `react-native-screens@4.31.0`에서는 `headerShown: false`, `animation: 'none'`으로 `navigate`와 `goBack`을 검사했다. 시스템 헤더, 전환 효과, 멀티터치 호환을 뜻하지 않는다.
-- Rust는 번들 `assets` 아래의 PNG·JPEG를 검사해 인라인 데이터로 전달한다. `react-native-svg@15.16.2`의 그룹·사각형·원·타원·선·경로는 Fabric 속성에서 SVG를 생성한다. 외부 참조, 그라데이션, 원격 이미지 및 복잡한 변환과 잘림 조합은 지원 범위 밖이다. Metro의 TTF·OTF와 `assets/fonts`는 두 프로세스의 Fontconfig에 등록한다. 텍스트는 파일명에서 확장자를 뺀 별칭이나 글꼴 패밀리로 선택한다.
+- `react-native-gesture-handler@3.5.1`의 단일 마우스 포인터로 탭·팬·롱프레스와 수동 활성화를 지원한다. 먼저 활성화한 팬은 기본 스크롤을 취소하고, 스크롤이 먼저 시작하면 대기 중인 제스처를 취소한다. `@react-navigation/native@7.5.3`, `native-stack@7.21.2`, `react-native-screens@4.31.0`에서는 `@react-navigation/elements`로 기본 헤더를 그린다. 기본·사용자 지정·숨김 헤더와 Reanimated 동작 중 `navigate`, `goBack` 후 상태 유지를 검사했다. 스택 전환 효과는 `animation: 'none'`으로 껐다. 시스템 헤더와 멀티터치는 검증 범위 밖이다.
+- Linux Hermes는 ICU로 `Intl.NumberFormat`의 숫자·퍼센트·통화, 자릿수, `formatToParts`와 `Number.prototype.toLocaleString`을 처리한다. 유효 숫자·축약 표기 등 모든 ECMA-402 옵션을 구현한 것은 아니다. 이전 호스트는 `npm run clay:hermes`로 다시 빌드한다.
+- Rust는 번들 및 HTTPS PNG·JPEG·정적 WebP를 검증하고 잘림과 `tintColor`를 적용해 인라인으로 전달한다. WebP는 PNG로 변환하며 애니메이션이 있거나 변환 결과가 4 MiB를 넘으면 거부한다. Clay에 URL을 넘기지 않는다. 원격 이미지는 단일 URL의 GET만 지원하며 리디렉션을 따라가지 않는다. 응답은 4 MiB, 한 변은 4096픽셀, 전체는 8,388,608픽셀까지다. 같은 요청을 합치며 동시 다운로드는 8개다. 활성 이미지를 포함해 최대 64개, 압축 바이트 합계 32 MiB를 보관한다. 디코딩 버퍼는 별도다. `Cache-Control: max-age`에서 `Age`를 뺀 시간과 5분 중 짧은 쪽을 쓰고 `no-store`, `no-cache`이거나 유효 시간이 없으면 재사용하지 않는다. `Image.getSize`, `onLoad`, `onError`, `onLoadEnd`를 검사한다.
+- `react-native-svg@15.16.2`의 그룹·사각형·원·타원·선·경로는 Fabric 속성에서 SVG를 생성한다. `Defs`의 선형·방사형 그라데이션을 같은 SVG 안에서 참조할 수 있다. 스톱은 최대 256개다. 타원형은 두 반경의 단위가 같아야 하며 사용자 좌표계의 백분율 중심점, 외부 SVG 참조 및 복잡한 변환과 잘림 조합은 지원 범위 밖이다. Metro의 TTF·OTF와 `assets/fonts`는 두 프로세스의 Fontconfig에 등록한다. 텍스트는 파일명에서 확장자를 뺀 별칭이나 글꼴 패밀리로 선택한다.
 - `npm run test:clay:compat`는 Xvfb·XTest, Bun과 Liberation Mono가 필요하다. 실제 앱에서 제스처, 애니메이션 취소와 완료, 스크롤 경쟁, 화면 복귀 후 상태, SVG 잘림과 글꼴 픽셀을 검사한다.
 - 네이티브 클립보드는 텍스트만 지원한다. `TextInput`에서 Shift 선택, Ctrl+A/C/X/V와 IME 조합 표시를 지원한다. 접근성과 마우스 드래그 선택은 아직 이전하지 않았다.
-- `npm run test:clay:hermes`는 Xvfb와 XTest가 필요하다. `XVFB`로 실행 파일을 지정한다. `-- --ime`을 붙이면 격리된 D-Bus 세션에서 Fcitx5와 한글 입력기로 조합·확정을 검사한다. `--standalone` 패키지는 `run --standalone`으로만 연다.
+- `npm run test:clay:hermes`는 Xvfb와 XTest가 필요하다. `XVFB`로 실행 파일을 지정한다. `-- --ime`을 붙이면 격리된 D-Bus 세션에서 Fcitx5와 한글 입력기로 조합·확정을 검사한다. `--https`는 외부 PNG의 크기와 픽셀까지 확인한다. `--standalone` 패키지는 `run --standalone`으로만 연다.
+- `npm run test:clay:originals -- <HelloWorld> <RiderApp> <UzRatesApp> --cycles 2 --round-trips 100`은 Xvfb·XTest, ImageMagick 7, 영어 Tesseract와 CBU API 접속이 필요하다. 원본 입력 해시를 검사하고 패키지를 이동해 실행한다. `--cycles`는 새 데이터 경로에서 검사를 반복한다. `--round-trips`는 RiderApp 탭 왕복마다 화면 문구와 JFK Airport 진입을 확인한다. 대신 `--tab-stress 1200`을 쓰면 매번 탭 선택 픽셀을 확인하고 25회마다 Activity 목록과 메모리를 검사한다. 호스트와 Hermes의 RSS·PSS는 `/proc`에서 따로 읽는다. `smaps_rollup`을 읽을 수 없으면 RSS만 기록한다. RSS에는 공유 페이지가 중복되며 증가만으로 누수를 판정할 수 없다.
+
+#### 원본 앱 회귀 검사
+
+[기본 세 프로젝트의 버전](linux.md#검사)과 아래 프로젝트를 별도 디렉터리에 준비한다. 원본 저장소와 잠금 파일을 검토한 뒤 추가 프로젝트마다 `npm ci --ignore-scripts`를 실행한다. Metro는 앱의 설정 코드를 실행하므로 신뢰하는 프로젝트만 사용한다. 외부 소스와 앱 번들은 이 저장소에 포함하지 않는다.
+
+```sh
+npm run test:clay:originals -- "$HELLO" "$RIDER" "$RATES" \
+  --additional "$SHOP" "$PAYMENTS" "$GALLERY" "$VIDEO" "$PEER" "$ASSIGNMENT" "$VOICE" --app-plugins
+```
+
+`--additional` 뒤에는 필요한 앱 경로만 나열할 수 있다. `--app-plugins`는 앱 사본에 [Gallery·Peer·Notes 플러그인](rustra-plugins.md#앱별-바인딩)을 설치한다. PeerCall과 AssignmentApp을 모두 지정해야 모드 선택 화면 외에 두 앱 간 통화도 검사한다. 통화에는 격리된 두 Xvfb와 공통 비공개 런타임 디렉터리, 합성 미디어를 쓴다. `--notes-plugin`은 VoiceNote 사본에만 [Notes 플러그인](rustra-plugins.md)을 설치한다. 원본 진입점으로 빈 목록을 확인하고 테스트 진입점에서 저장한 뒤 원본 진입점으로 재실행한다. 옵션이 없으면 `Notes`가 연결되지 않는다. 실행 전후에 `test/original_inputs.py`가 진입점·설정·잠금 파일과 `src` 등 지정한 입력의 해시를 대조한다. HelloWorld는 `App.tsx`, `app.json`, `index.js`만 검사한다. 실패해도 나머지 앱을 검사하고 마지막에 0이 아닌 상태로 종료한다.
+
+| 변수 | 원본 | 검사 대상 |
+| --- | --- | --- |
+| `SHOP` | [ReactNativeBootcamp](https://github.com/cespanag/react-native-bootcamp/tree/d8b00b715c7d27d7fff2f5ef39b87396175a5969) | 첫 상품의 원격 WebP 썸네일 픽셀과 `chanel` 입력 후 목록 필터링 |
+| `PAYMENTS` | [PaymentTrackerApp](https://github.com/shubhtiwariup72-hash/PaymentTrackerrontend/tree/b111d214f5fcf874268b39d02da5291e2dfe3808) | 대시보드와 거래 내역 이동, 쓰기 요청 없음 |
+| `GALLERY` | [AdFreeGallery](https://github.com/code240/AdFreeGallery/tree/e313eb59764110c62b5eab04ef238290850711af) | 권한 거부 → 앱 전용 Photos 폴더에 샘플 추가 → 앨범 픽셀·사진 탭 확인 |
+| `VIDEO` | [videoCallApp](https://github.com/SanjayKumar515/TaskLocalVideoCallWebRTC/tree/563ef65c17ec52713394b83c96c7f37e9ff71de6) | 호스트 설정 화면 이동만 검사. 서버 시작·카메라·통화 제외 |
+| `PEER` | [PeerCall](https://github.com/devanshudahiyadev/PeerCall/tree/8561becff51c731c1894b1c64234c677198e7fb0) | 자동 탐색과 IP·포트·방 코드 직접 입력으로 각각 참가, 발신, 거절 후 재발신, 상대 영상 중지·재개와 종료 확인 |
+| `ASSIGNMENT` | [AssignmentApp](https://github.com/dibenduCfcs/AssignmentApp/tree/9628a77807482c87c4032a02a674af6139774247) | 서버 시작·정지, 수신 거절·수락, 양쪽의 디코딩된 음과 영상 픽셀, 통화 종료 |
+| `VOICE` | [VoiceNote](https://github.com/rosjerry/voice-note-android/tree/f7ebb502397a8047e29c9243582392a638e2b02b) | 빈 목록, 저장·잘못된 JSON 거부, 재실행 후 메모 복원. 녹음 제외 |
+
+`--round-trips`를 지정하면 XTest 탭 입력부터 선택 표시 픽셀이 바뀔 때까지의 시간도 기록한다. 800×600 Xvfb에서 약 2 ms 간격으로 확인한다. 뒤이어 OCR로 전환 결과를 검증하지만 OCR 시간은 포함하지 않는다. 애니메이션 완료 시각이나 물리 디스플레이 지연은 측정하지 않는다.
+
+RiderApp의 Ride·Activity 탭을 반복 전환해 메모리를 조사했다. Linux x64, 800×600 Xvfb에서 매 전환마다 탭 표시 픽셀을 검사했다. 별도 진단 빌드에서 1,200회 왕복 중 Hermes 힙 용량이 100회 시점 28 MiB에서 200회 시점 12 MiB로 줄었고 마지막에도 12 MiB였다. 다른 실행에서 100회마다 강제로 GC를 수행하자 600회까지 수집 직후 할당량이 약 2 MiB로 유지됐다. 이 진단용 GC는 제품에는 넣지 않았다.
+
+`runtime/rust/clay/no-bts-cache.patch`는 백그라운드 JS가 꺼지면 갱신 기록 전달을 생략하고, 사라진 뷰를 커서 캐시에서 제거한다. 노출 관찰자가 없는 뷰는 노출 추적 집합에 넣지 않는다. `npm run clay:build -- --rebuild`로 데스크톱 SDK를 갱신한다. Linux x64에서 glibc 할당 호출자를 기록한 별도 진단 실행 중 `MouseCursorManager::AddCursorHolder`의 미해제 항목은 수정 전 6,335개에서 43,581개로 늘었다. 수정 후에는 활성 화면에 따라 137~207개였다. 진단 코드는 SDK와 호스트에 포함하지 않는다.
+
+같은 RiderApp 번들·호스트·Hermes에서 백그라운드 JS 수정만 적용한 SDK와 커서·노출 추적까지 수정한 SDK를 바꿔 가며 각 5회씩 250회 왕복했다. 100회부터 종료 직전까지 호스트 RSS 증가 중앙값은 기존 1,260 KiB(1,148~1,284), 수정 후 448 KiB(388~544)였다. 800×600 Xvfb에서 매 전환 탭 픽셀과 100회마다 현재 화면 문구를 확인했다. 별도 4,000회 왕복 검사에서 1,500회와 4,000회 시점의 호스트 RSS는 기존 84,988 → 92,220 KiB, 수정 후 75,444 → 75,452 KiB였다. 25회마다 측정한 수정 후 같은 구간의 범위는 74,548~75,452 KiB였다. 빌드·다른 검사를 병행했으며 모든 앱의 메모리 상한이나 장시간 누수 부재를 입증하는 결과는 아니다.
 
 #### Rustra로 기존 RN 모듈 연결하기: 클립보드
 
@@ -139,7 +171,7 @@ npm run clay:desktop-mount -- windows /path/to/windows-app
 cargo build --locked --manifest-path runtime/rust/Cargo.toml -p unikit-fabric-desktop
 ```
 
-이 명령은 앱을 빌드하거나 실행하지 않는다. 네이티브 빌드에 연결할 때는 출력된 `files`의 각 `original` 대신 해당 `replacement`만 컴파일하고 원본 디렉터리를 헤더 검색 경로에 넣는다. Windows는 `FabricUIManagerModule.cpp`와 `ReactNativeIsland.cpp` 두 파일을 모두 교체 대상으로 지정한다. macOS는 `React-RCTFabric` 소스 타깃, Windows는 `Shared/Shared.vcxitems`를 사용하는 RNW 소스 타깃이 필요하다. 미리 빌드한 프레임워크·NuGet 바이너리에는 적용되지 않는다. 해당 아키텍처의 `libunikit_fabric_desktop.a` 또는 `unikit_fabric_desktop.lib`를 링크해야 한다. [네이티브 빌드 훅](desktop-fabric.md)은 이 교체와 링크를 위한 CocoaPods·MSBuild 설정, UI 타이머와 오프스크린 픽셀 콜백을 생성한다. Xcode와 MSBuild에서 실제 앱을 링크하는 검사는 남아 있다.
+이 명령은 앱을 빌드하거나 실행하지 않는다. 네이티브 빌드에 연결할 때는 출력된 `files`의 각 `original` 대신 해당 `replacement`만 컴파일하고 원본 디렉터리를 헤더 검색 경로에 넣는다. Windows는 `FabricUIManagerModule.cpp`와 `ReactNativeIsland.cpp` 두 파일을 모두 교체 대상으로 지정한다. macOS는 `React-RCTFabric` 소스 타깃, Windows는 `Shared/Shared.vcxitems`를 사용하는 RNW 소스 타깃이 필요하다. 미리 빌드한 프레임워크·NuGet 바이너리에는 적용되지 않는다. 해당 아키텍처의 `libunikit_fabric_desktop.a` 또는 `unikit_fabric_desktop.lib`를 링크해야 한다. [네이티브 빌드 훅](desktop-fabric.md)은 이 교체와 링크를 위한 CocoaPods·MSBuild 설정, UI 타이머와 오프스크린 픽셀 콜백을 생성한다. 빌드 훅 생성 시 `--present`를 명시하면 RN 루트와 ARGB 레이어를 연결하는 코드도 넣는다. Apple Silicon에서 이전 RGB 브리지를 실제 앱에 링크해 검사했지만, 이 옵션을 사용한 두 플랫폼의 앱 검증은 남아 있다.
 
 `runtime/fabric/desktop/UniKitMount.h`는 RN의 기존 트랜잭션을 다시 소비하지 않고 변경된 뷰 정보만 Rust로 보낸다. `unikit_desktop_snapshot`은 마운트 관리자와 surface ID로 지정한 장면을 콜백에 UTF-8 `commit`으로 전달한다. 바이트는 콜백 안에서만 유효하다. `View`의 위치·크기·배경색·투명도와 `Paragraph`의 일반 텍스트·첫 서식만 처리한다. 나머지 네이티브 컴포넌트와 하위 트리는 그리지 않는다. 실제 스크롤 위치와 애니메이션 중간값 반영, 네이티브 위젯 합성, 창에 픽셀 표시와 중복 그리기 방지는 아직 구현하지 않았다.
 

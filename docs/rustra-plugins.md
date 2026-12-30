@@ -31,6 +31,8 @@ const bytes = crypto.getRandomValues(new Uint8Array(32));
 
 [예제](../examples/rustra-random)는 `RNGetRandomValues.getRandomBase64(size)`를 `linuxRandom` 명령에 연결한다. Rust는 요청당 최대 65,536바이트를 `/dev/urandom`에서 읽는다. OS 오류를 가짜 값으로 대체하지 않는다.
 
+[메모리 조회 예제](../examples/rustra-device-info)는 `react-native-device-info@15.0.2`의 `getTotalMemory[Sync]`와 `getUsedMemory[Sync]`를 `linuxMemory` 명령에 연결한다. `/proc/meminfo`의 시스템 전체 메모리와 `/proc/self/status`의 Hermes 프로세스 RSS를 바이트로 반환한다. 창 프로세스나 시스템 전체의 사용량을 나타내지 않는다. 장치 이벤트 구독은 지원하지 않는다. 두 예제를 모두 설치했다면 `--rustra-plugin unikit-rustra-random --rustra-plugin unikit-rustra-device-info`로 함께 선택한다.
+
 ## 새 패키지 작성
 
 예제처럼 패키지 루트에 `package.json`, `Cargo.toml`, `src/lib.rs`, `adapter.js`를 둔다. npm 배포물에 이 파일들을 모두 포함한다. `package.json`의 필드 예시는 다음과 같다.
@@ -48,9 +50,23 @@ const bytes = crypto.getRandomValues(new Uint8Array(32));
 }
 ```
 
-- `target`은 앱에 설치된 직접 의존성, `versions`는 허용할 정확한 버전 목록이다. Metro가 같은 이름의 다른 패키지 사본을 해석하면 빌드를 중단한다. `module`은 RN에서 조회하는 네이티브 모듈 이름이다. 같은 대상이나 모듈을 중복 등록하거나 활성 내장 어댑터를 덮어쓸 수 없다.
+- 기본 `scope`는 `package`다. 이때 `target`은 앱에 설치된 직접 의존성, `versions`는 허용할 정확한 버전 목록이다. Metro가 같은 이름의 다른 패키지 사본을 해석하면 빌드를 중단한다. `module`은 RN에서 조회하는 네이티브 모듈 이름이다. 같은 대상이나 모듈을 중복 등록하거나 활성 내장 어댑터를 덮어쓸 수 없다.
 - `cargo`는 Cargo 패키지 이름이다. `unikit-bridge = "0.13.1"`을 사용하고 `pub fn register_commands(builder: PackageBuilder) -> PackageBuilder`에서 `register!`로 명령을 추가한다. 독자적인 `native_entry!`를 만들지 않는다. 엔진과 플러그인이 같은 `PackageBuilder`를 사용하므로 명령 이름도 고유해야 한다. 생성된 크레이트가 엔진의 잠금 파일을 바탕으로 의존성을 해석하며, 동일한 명령 스키마로 JSI 코덱과 정적 라이브러리를 만든다.
 - `adapter`는 패키지 내부의 `.js` 파일이다. `module.exports = invoke => ({ ... })` 형식으로 네이티브 모듈 객체를 반환한다. Metro가 어댑터를 번들에 넣고, Hermes가 앱 진입점보다 먼저 등록한다. `invoke('linuxRandom', {size})`는 Rustra의 동기 `invokeTyped` 호출이다. 이 경로는 구조체를 주고받는 `#[command]`용이다. 새 `#[export]`의 위치 인자 함수는 같은 C++ 코덱을 생성하지 않으므로 `invokeTyped`로 호출할 수 없다.
+
+## 앱 자체의 네이티브 모듈
+
+[Notes 예제](../examples/rustra-notes/)는 `scope: "app"`을 선언한다. 이때 `target`과 `versions`는 설치 패키지가 아니라 앱 `package.json`의 이름과 버전(`voice-note-android@0.0.1`)에 맞춘다. 플러그인 자체는 여전히 앱 사본의 직접 의존성으로 설치하고 `--rustra-plugin unikit-rustra-notes`로 선택해야 한다. 앱 진입점이나 패키지 경로를 치환하지 않는다.
+
+Linux 호스트가 `UNIKIT_ENGINE_APP_DATA`에 지정한 앱 저장소에서 `Notes.loadNotes`와 `Notes.saveNotes`가 `notes.json`을 읽고 쓴다. 최대 1 MiB의 JSON 배열만 받고, 같은 디렉터리의 임시 파일을 동기화한 뒤 교체하고 디렉터리도 동기화한다. 녹음, 음성 인식, 암호화 저장소는 제공하지 않는다. [원본 앱 검사](clay.md#원본-앱-회귀-검사)의 `--notes-plugin`으로 재실행과 복원을 확인한다.
+
+### 앱별 바인딩
+
+`scope: "app"`인 플러그인은 선택적으로 `appBinding`에 `{source, sha256, replacement}` 하나 또는 배열을 선언한다. Metro가 `src/` 아래의 지정 JS·TS·JSX·TSX 모듈을 해석할 때만 플러그인의 `.js` 어댑터를 대신 번들에 넣는다. 원본 파일을 덮어쓰지 않는다. 소스 경로의 심볼릭 링크, `node_modules`, 해시 불일치와 중복 바인딩은 거부한다. 버전이 같아도 앱의 권한 로직이나 뷰 계약이 달라지면 다시 검토해야 한다. `unikitRustra` 자체가 배열이면 앱 이름에 맞는 `scope: "app"` 항목이 정확히 하나여야 한다. `linuxLibraries`에는 최종 C++ 링크에 필요한 시스템 라이브러리 이름만 적는다. 이 라이브러리는 배포물에 자동으로 포함되지 않는다.
+
+- [Gallery](../examples/rustra-gallery/)는 `AdFreeGallery@0.0.1`에서 Android 권한 분기와 `GalleryModule`을 연결한다. 앱 데이터 폴더에 `Photos`가 없으면 `denied`, 사용자가 직접 만들고 파일을 넣으면 그 디렉터리에 한해 `limited`다. 갤러리에서 접근 허용을 누르면 다시 검사한다. 홈의 사진 폴더를 검색하지 않는다. 첫 512개 항목에서 일반 PNG·JPEG만 최대 32장 읽으며 파일당 4 MiB, 4096픽셀/변, 8,388,608픽셀까지다. 256픽셀 이내의 축소판을 PNG 합계 1 MiB까지 표시한다. 즐겨찾기는 파일명으로 저장한다. 고해상도 원본 열기, 삭제, 공유, 편집, 위젯은 지원하지 않는다.
+- [Peer](../examples/rustra-peer/)는 `com.devanshu.peercall@0.0.1`의 `PeerCall`과 `AssignmentApp@0.0.1`의 `LocalPeerCall` 중 하나를 연결한다. `--rustra-plugin unikit-rustra-peer`로 빌드한다. libdatachannel 0.24(libjuice·미디어 활성화), Opus, ALSA와 FFmpeg(libavcodec의 libx264, libavutil, libswscale) 개발 파일·공유 라이브러리가 필요하다. 권한과 영상 뷰 외에 AssignmentApp의 `src/utils/roomId.ts`도 해시로 고정해 PeerCall에서 직접 입력할 수 있는 `ABC-234` 형식의 코드를 만든다. 같은 계정의 비공개 `XDG_RUNTIME_DIR`에서만 방을 검색하고 `127.0.0.1`에서만 TCP로 연결한다. 원본 화면에 표시되는 Wi-Fi, Android NSD, WebSocket 안내와 달리 이 예제의 시그널링은 로컬 전용이다. Android 기기나 다른 컴퓨터와 상호 운용되지 않는다.
+- 통화용 미디어는 기본적으로 비활성이다. `UNIKIT_PEER_SOURCE=test`는 서로 다른 합성 음과 이동하는 테스트 영상을 쓴다. `UNIKIT_PEER_SOURCE=alsa-rgb`는 **실제 기본 ALSA 입력·출력**을 사용하고 앱 데이터 폴더의 `camera.rgb` FIFO에서 160×120 RGB24 프레임을 읽는다. 별도 영상 공급자가 필요하며 실제 장치로는 검증하지 않았다. 두 모드 모두 [WebRTC 전송](../examples/rustra-peer/media/README.md)은 Opus 48 kHz 모노와 H.264, 영상은 최대 5 fps다. 카메라 전환·스피커 경로 변경은 지원하지 않는다. 실시간 품질, 장시간 연결과 백그라운드 통화는 보장하지 않는다.
 
 ## 검사
 
