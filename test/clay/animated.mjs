@@ -66,15 +66,33 @@ export async function checkAnimations(dir) {
     }
     assert.ok(complete, 'Expected final translated black rectangle');
     assert.equal(await sample(10, 20, event => surface.receive(event)), 0xffffff);
-    const tree = clayTree([{tag: 300, name: 'RNSVGSvgView', props: {width: 100, height: 100, vbWidth: 50, vbHeight: 50},
-      children: [{tag: 302, name: 'RNSVGCircle', props: {cx: 20, cy: 20, r: 10, propList: ['fill'], fill: {type: 0, payload: -65536}}}]}]);
-    write({type: 'commit', revision: revision + 1, tree});
-    let red = false;
-    for (let i = 0; i < 60 && !red; i++) {
-      await delay(15);
-      red = await sample(40, 40, event => assert.ok(['layout', 'animated'].includes(event.type))) === 0xff0000;
+    const circle = payload => clayTree([{tag: 300, name: 'RNSVGSvgView', props: {width: 100, height: 100, vbWidth: 50, vbHeight: 50},
+      children: [{tag: 302, name: 'RNSVGCircle', props: {cx: 20, cy: 20, r: 10, propList: ['fill'], fill: {type: 0, payload}}}]}]);
+    write({type: 'commit', revision: revision + 1, tree: circle(0xffff0000 | 0)});
+    const expectSvg = async (color, message) => {
+      let pixel;
+      for (let i = 0; i < 60; i++) {
+        await delay(15);
+        pixel = await sample(40, 40, event => assert.ok(['layout', 'animated'].includes(event.type)));
+        if (pixel === color) return;
+      }
+      assert.equal(pixel, color, message);
+    };
+    await expectSvg(0xff0000, 'Expected the SVG on the first commit without a resize or subsequent commit');
+    write({type: 'commit', revision: revision + 2, tree: circle(0xff00ff00 | 0)});
+    for (;;) {
+      const event = await next();
+      if (event.type === 'animated') continue;
+      assert.equal(event.type, 'layout');
+      assert.equal(event.revision, revision + 2);
+      assert.equal(event.svg, true);
+      break;
     }
-    assert.ok(red, 'Expected the SVG on the first commit without a resize or subsequent commit');
+    if (process.platform !== 'win32') {
+      process.kill(host.pid, 'SIGSTOP');
+      try { await delay(110); } finally { process.kill(host.pid, 'SIGCONT'); }
+    }
+    await expectSvg(0x00ff00, 'Expected updated SVG content after a stalled frame');
     host.stdin.end();
     assert.deepEqual(await closed, [0, null]);
     console.log('Clay: native opacity and translation reached the final pixel without JS frame callbacks');

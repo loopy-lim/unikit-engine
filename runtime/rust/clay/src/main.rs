@@ -67,6 +67,12 @@ fn read() -> Result<()> {
     }
 }
 
+enum CommitFrame {
+    Waiting,
+    RevealSvg,
+    Presented,
+}
+
 struct Display {
     access: Option<accesskit_winit::Adapter>,
     focus: accesskit::NodeId,
@@ -75,6 +81,7 @@ struct Display {
     window: Rc<Window>,
     surface: Surface<Rc<Window>, Rc<Window>>,
     frame: Option<Frame>,
+    commit_frame: CommitFrame,
     size: (u32, u32, f64),
     mouse: Option<[f64; 2]>,
     down: bool,
@@ -111,6 +118,7 @@ impl Display {
             window,
             surface,
             frame: None,
+            commit_frame: CommitFrame::Waiting,
             size: (0, 0, 0.),
             mouse: None,
             down: false,
@@ -306,6 +314,7 @@ impl Display {
                 }
                 self.assets.prepare(&mut message)?;
                 self.revision += 1;
+                self.commit_frame = CommitFrame::Waiting;
                 self.waiting = Some(Instant::now() + Duration::from_secs(15));
                 self.view.update(&message)?;
             }
@@ -400,7 +409,11 @@ impl App {
                 }
                 if value["type"] == "layout" {
                     if value["svg"] == true {
-                        display.view.schedule_svg();
+                        if matches!(display.commit_frame, CommitFrame::Presented) {
+                            display.view.schedule_svg();
+                        } else {
+                            display.commit_frame = CommitFrame::RevealSvg;
+                        }
                     }
                     display.waiting = None;
                 }
@@ -409,6 +422,10 @@ impl App {
             Event::Task(deadline, task) => self.tasks.push(Reverse((deadline, task))),
             Event::Frame => {
                 display.frame = sdk::take_frame();
+                if matches!(display.commit_frame, CommitFrame::RevealSvg) {
+                    display.view.schedule_svg();
+                }
+                display.commit_frame = CommitFrame::Presented;
                 display.window.request_redraw();
             }
             Event::Failure(message) => return Err(message.into()),

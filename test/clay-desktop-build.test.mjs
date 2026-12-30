@@ -80,7 +80,8 @@ test('macOS post_install swaps the compile reference and keeps existing linker f
     aggregate = OpenStruct.new(pod_targets: [OpenStruct.new(label: target.name)], xcconfigs: {'Debug' => nil})
     aggregate.define_singleton_method(:xcconfig_path) { |name| path }
     unikit_desktop_install(OpenStruct.new(pods_project: project, aggregate_targets: [aggregate]))
-    abort unless file.file_ref == ARGV[2] && config.build_settings.fetch('HEADER_SEARCH_PATHS').last.include?(File.dirname(ARGV[1]))
-    abort unless File.read(path).include?('$(inherited) -ObjC "' + ARGV[3] + '"')
+    abort 'Wrong replacement source' unless File.realpath(file.file_ref) == File.realpath(ARGV[2])
+    abort 'Wrong header search path' unless config.build_settings.fetch('HEADER_SEARCH_PATHS').last == %Q{"#{File.dirname(File.realpath(ARGV[1]))}"}
+    abort 'Missing linker flags' unless File.read(path).include?('$(inherited) -ObjC "' + File.realpath(ARGV[3]) + '"')
   `, result.hook, result.files[0].original, result.files[0].replacement, result.library]);
 });
