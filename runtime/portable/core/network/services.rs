@@ -32,6 +32,46 @@ pub struct Update {
     pub text: String,
 }
 
+#[cfg(target_os = "linux")]
+pub struct ImageTask(JoinHandle<()>);
+
+#[cfg(target_os = "linux")]
+impl Drop for ImageTask {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn image_lifetime(headers: &HeaderMap) -> Duration {
+    let mut lifetime = 0;
+    for value in headers.get_all(header::CACHE_CONTROL) {
+        let Ok(value) = value.to_str() else {
+            return Duration::ZERO;
+        };
+        for directive in value.split(',') {
+            let (name, value) = directive
+                .trim()
+                .split_once('=')
+                .unwrap_or((directive.trim(), ""));
+            if name.eq_ignore_ascii_case("no-store") || name.eq_ignore_ascii_case("no-cache") {
+                return Duration::ZERO;
+            }
+            if name.eq_ignore_ascii_case("max-age") {
+                lifetime = value.parse::<u64>().unwrap_or(0);
+            }
+        }
+    }
+    let age = headers.get(header::AGE).map_or(0, |value| {
+        value
+            .to_str()
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(u64::MAX)
+    });
+    Duration::from_secs(lifetime.saturating_sub(age).min(300))
+}
+
 impl ClientSession {
     pub fn open() -> Option<Self> {
         initialize();
@@ -44,6 +84,46 @@ impl ClientSession {
 
     fn transport(&mut self) -> &mut Transport {
         self.0.as_deref_mut().expect("ClientSession dropped")
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn fetch_image(
+        &mut self,
+        uri: &str,
+        complete: impl FnOnce(Option<(Vec<u8>, Duration)>) + Send + 'static,
+    ) -> Option<ImageTask> {
+        let url = (uri.len() <= 8192)
+            .then(|| permitted(uri, PORT.get().copied().flatten(), "https", "http"))
+            .flatten();
+        let Some(url) = url else {
+            complete(None);
+            return None;
+        };
+        let transport = self.transport();
+        let request = transport.client.get(url).timeout(Duration::from_secs(15));
+        Some(ImageTask(transport.runtime.spawn(async move {
+            let bytes = async {
+                let mut response = request.send().await.ok()?;
+                if !response.status().is_success()
+                    || response
+                        .content_length()
+                        .is_some_and(|n| n > MAX_REPLY as u64)
+                {
+                    return None;
+                }
+                response_headers(response.headers()).ok()?;
+                let mut bytes = Vec::new();
+                while let Some(chunk) = response.chunk().await.ok()? {
+                    if chunk.len() > MAX_REPLY - bytes.len() {
+                        return None;
+                    }
+                    bytes.extend_from_slice(&chunk);
+                }
+                Some((bytes, image_lifetime(response.headers())))
+            }
+            .await;
+            complete(bytes);
+        })))
     }
 
     pub fn begin(&mut self, cmd: Command<'_>, websocket: bool) -> bool {

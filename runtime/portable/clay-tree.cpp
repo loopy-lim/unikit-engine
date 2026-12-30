@@ -290,6 +290,7 @@ std::string clayCommit(Scene &scene, size_t &wireBytes) {
         nested.push_back(dynamic::object("kind", "view")("style", "")("attrs", dynamic::object())
             ("asset", node.imageUri)("resize", int(p.image_mode))("scale", p.image_scale)
             ("bounds", std::move(bounds))("children", dynamic::array()));
+        if (p.image_tinted) nested[nested.size() - 1]["tint"] = int64_t(p.style.text_rgba);
       }
       node.clayHasAssets = assets != before;
       result.push_back(dynamic::object("kind", "view")("style", std::move(css))("attrs", dynamic::object())("children", std::move(nested)));

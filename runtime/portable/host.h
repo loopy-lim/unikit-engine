@@ -28,6 +28,14 @@ struct RemoteImage {
 };
 #endif
 
+#ifdef UNIKIT_CLAY
+inline int utf16Units(const std::string &s) {
+  int units = 0;
+  for (unsigned char c : s) if ((c & 0xc0) != 0x80) units += c >= 0xf0 ? 2 : 1;
+  return units;
+}
+#endif
+
 struct SvgNode;
 struct AnimationClock;
 struct Scene {
@@ -42,6 +50,7 @@ struct Scene {
     bool clayHasAssets = false;
     bool singleLine = false, caretAtStart = false;
     std::string preedit, imageUri;
+    uint64_t remoteImage = 0;
     std::pair<size_t, size_t> selectionBytes() const;
     void layoutText();
 #else
@@ -49,6 +58,7 @@ struct Scene {
     std::shared_ptr<RemoteImage> remote;
     sk_sp<SkPicture> paragraph;
 #endif
+    void replaceInput(std::string value);
     void layoutInput();
     std::vector<int> children;
     int parent = 0;
@@ -59,6 +69,11 @@ struct Scene {
   uint64_t revision = 0;
 #ifdef UNIKIT_CLAY
   fb_image_result imageSize(const std::string &uri) const;
+  uint64_t nextImage = 0;
+  std::unordered_map<uint64_t, std::pair<int, uint64_t>> imageUsers;
+  std::vector<std::pair<uint64_t, std::string>> imageRequests;
+  uint64_t requestImage(const std::string &uri, int tag = 0, uint64_t transaction = 0);
+  void releaseImage(uint64_t id);
   std::vector<fb_scroll> scrollEvents;
   std::function<void(const fb_scroll_command &)> scrollTo;
 #else
@@ -168,6 +183,7 @@ struct Host final : WindowHost {
   void edit(int tag, uint32_t phase, std::string text, int start, int end) override;
 #ifdef UNIKIT_CLAY
   bool moving() const;
+  void imageReady(uint64_t id, int width, int height);
   void gesturePointer(const std::string &phase, float x, float y);
 #endif
   void drainPendingTasks();

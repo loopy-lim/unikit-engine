@@ -50,7 +50,7 @@ unsafe extern "C" fn unikit_asset_dimensions(
     len: usize,
 ) -> u64 {
     use std::os::unix::ffi::OsStrExt;
-    if root.is_null() || uri.is_null() || len > 1024 {
+    if root.is_null() || uri.is_null() || len > 1024 * 1024 + 22 {
         return 0;
     }
     let root = unsafe { std::ffi::CStr::from_ptr(root) };
@@ -58,6 +58,9 @@ unsafe extern "C" fn unikit_asset_dimensions(
     let Ok(uri) = std::str::from_utf8(unsafe { std::slice::from_raw_parts(uri, len) }) else {
         return 0;
     };
+    if len > 1024 && !uri.starts_with("data:image/png;base64,") {
+        return 0;
+    }
     unikit_assets::raster(root, uri, unikit_assets::MAX_BYTES as usize)
         .filter(unikit_assets::Raster::decodes)
         .map_or(0, |image| {

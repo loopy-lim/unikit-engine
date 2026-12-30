@@ -15,6 +15,7 @@
 using folly::dynamic;
 namespace jsi = facebook::jsi;
 std::string clayCommit(Scene &scene, size_t &wireBytes);
+void installNumberFormat(jsi::Runtime &);
 extern "C" void unikit_font_alias(const char *, const char *);
 extern "C" bool unikit_register_fonts(const char *, void (*)(const char *, const char *));
 extern "C" size_t unikit_grapheme_bytes(const char *, size_t, bool);
@@ -34,25 +35,19 @@ std::optional<std::string> readClipboard() {
   return value;
 }
 
-int length(const std::string &s) {
-  int units = 0;
-  for (unsigned char c : s) if ((c & 0xc0) != 0x80) units += c >= 0xf0 ? 2 : 1;
-  return units;
-}
-
 void focus(Host &host, int tag) {
   auto &scene = host.scene;
   if (scene.activeInput == tag) return;
   if (scene.activeInput) {
     auto &node = scene.nodes.at(scene.activeInput);
     node.preedit.clear();
-    int end = length(node.text);
+    int end = utf16Units(node.text);
     host.edit(scene.activeInput, 4, {}, end, end);
   }
   if (!tag || !scene.nodes.contains(tag)) return;
   auto &node = scene.nodes.at(tag);
   if (node.props.kind != 6 || !node.props.input_limit) return;
-  int units = length(node.text);
+  int units = utf16Units(node.text);
   node.start = node.start < 0 ? units : std::min(node.start, units);
   node.end = std::clamp(node.end, node.start, units);
   host.edit(tag, 1, {}, node.start, node.end);
@@ -75,7 +70,7 @@ void key(Host &host, const std::string &key, std::string text, bool shift) {
   auto &p = node.props;
   if (!p.input_limit) return;
   auto value = node.text;
-  int units = length(value);
+  int units = utf16Units(value);
   int start = std::clamp(node.start, 0, units), end = std::clamp(node.end, start, units);
   auto [first, last] = node.selectionBytes();
   if (key == "SelectAll" || key == "ArrowLeft" || key == "ArrowRight" || key == "Home" || key == "End") {
@@ -90,7 +85,7 @@ void key(Host &host, const std::string &key, std::string text, bool shift) {
     else if (!shift && first != last) cursor = key == "ArrowLeft" ? first : last;
     else if (key == "ArrowLeft") cursor -= unikit_grapheme_bytes(value.data(), cursor, true);
     else cursor += unikit_grapheme_bytes(value.data() + cursor, value.size() - cursor, false);
-    int next = length(value.substr(0, cursor));
+    int next = utf16Units(value.substr(0, cursor));
     if (!shift) anchor = next;
     node.caretAtStart = next < anchor;
     node.start = std::min(anchor, next);
@@ -131,16 +126,17 @@ void key(Host &host, const std::string &key, std::string text, bool shift) {
     if (key == "Delete") last += unikit_grapheme_bytes(value.data() + last, value.size() - last, false);
   }
   value.replace(first, last - first, text);
-  if (value.size() > FB_MAX_INPUT_BYTES || length(value) > p.input_limit) return;
+  if (value.size() > FB_MAX_INPUT_BYTES || utf16Units(value) > p.input_limit) return;
   node.caretAtStart = false;
-  node.start = node.end = length(value.substr(0, first + text.size()));
+  node.start = node.end = utf16Units(value.substr(0, first + text.size()));
   host.edit(tag, 2, std::move(value), node.start, node.end);
 }
 
 void input(Host &host, const dynamic &msg) {
   auto &type = msg.at("type").getString();
   auto number = [&](const char *name) { return float(msg.at(name).asDouble()); };
-  if (type == "size") host.resize(number("width"), number("height"), number("scale"));
+  if (type == "image") host.imageReady(msg.at("id").asInt(), msg.at("width").asInt(), msg.at("height").asInt());
+  else if (type == "size") host.resize(number("width"), number("height"), number("scale"));
   else if (type == "focus") {
     bool active = msg.at("active").asBool();
     if (!active) {
@@ -193,6 +189,7 @@ void run(const char *app, std::string dir, const char *storage) {
   };
   auto config = hermes::vm::RuntimeConfig::Builder().withMicrotaskQueue(true).build();
   auto rt = facebook::hermes::makeHermesRuntime(config);
+  installNumberFormat(*rt);
   auto deadline = Clock::time_point::max();
   rt->global().setProperty(*rt, "__unikitScheduleFrame", jsi::Function::createFromHostFunction(*rt,
       jsi::PropNameID::forAscii(*rt, "__unikitScheduleFrame"), 2,
@@ -275,6 +272,9 @@ void run(const char *app, std::string dir, const char *storage) {
       keyboard = scene.activeInput != 0;
       send(folly::toJson(dynamic::object("type", "keyboard")("active", keyboard)));
     }
+    for (auto &[id, uri] : scene.imageRequests)
+      send(folly::toJson(dynamic::object("type", "image")("id", int64_t(id))("uri", uri)));
+    scene.imageRequests.clear();
     if (std::exchange(scene.dirty, false)) {
       send(clayCommit(scene, wireBytes));
       if (scene.changes) scene.changes->clear();

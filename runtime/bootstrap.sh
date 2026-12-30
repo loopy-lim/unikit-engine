@@ -92,8 +92,9 @@ fi
 common=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=/usr/bin/clang++)
 cmake -S "$cache/hermes-hermes-v260318099.0.9" -B "$cache/build" "${common[@]}" \
   -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-  -DHERMES_ENABLE_TEST_SUITE=OFF -DJSI_DIR="$js/node_modules/react-native/ReactCommon/jsi"
+  -DHERMES_ENABLE_INTL=ON -DHERMES_ENABLE_TEST_SUITE=OFF -DJSI_DIR="$js/node_modules/react-native/ReactCommon/jsi"
 cmake --build "$cache/build" --target hermesvm_a jsi boost_context -j"${JOBS:-10}"
+touch "$cache/build/.unikit-hermes-intl"
 native=$cache/native
 cmake -S "$native/glog-0.7.1" -B "$native/log-build" "${common[@]}" -DCMAKE_INSTALL_LIBDIR=lib \
   -DWITH_GFLAGS=OFF -DWITH_GTEST=OFF -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF -DWITH_UNWIND=OFF

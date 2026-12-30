@@ -12,7 +12,13 @@ std::string ink(uint32_t argb) {
   return fmt::format("rgba({},{},{},{})", (argb >> 16) & 255, (argb >> 8) & 255, argb & 255, (argb >> 24) / 255.f);
 }
 
-std::string brush(SvgBrush b) {
+bool localId(const std::string &name) {
+  return !name.empty() && name.size() <= 128 &&
+      name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") == std::string::npos;
+}
+
+std::string brush(const SvgBrush &b) {
+  if (b.kind == SvgBrushKind::Reference && localId(b.reference)) return "url(#g-" + b.reference + ")";
   if (b.kind == SvgBrushKind::Solid) return ink(b.argb);
   return b.kind == SvgBrushKind::CurrentColor ? "currentColor" : "none";
 }
@@ -23,10 +29,59 @@ std::string length(SvgLength n) {
   return fmt::format("{}{}", n.value, units[n.unit]);
 }
 
+void gradient(const DesktopGradientProps &p, bool radial, std::string &out) {
+  if (!localId(p.name) || p.stops.empty() || p.stops.size() % 2 || p.stops.size() > 512) return;
+  if (radial && (!p.rx.valid || !p.ry.valid || p.rx.value < 0 || p.ry.value < 0)) return;
+  const bool flat = radial && (p.rx.value == 0 || p.ry.value == 0);
+  auto m = p.transform;
+  if (!m.empty() && m.size() != 6) return;
+  auto fy = p.fy;
+  if (radial && !flat && p.rx != p.ry) {
+    if (p.rx.unit != p.ry.unit || p.cy.unit != p.fy.unit || p.cy.unit > 1 || (p.units == 1 && p.cy.unit)) return;
+    const double scale = double(p.ry.value) / p.rx.value;
+    const double offset = p.cy.value * (1 - scale) / (p.cy.unit == 1 ? 100 : 1);
+    fy.value = p.cy.value + (p.fy.value - p.cy.value) / scale;
+    if (!std::isfinite(fy.value)) return;
+    if (m.empty()) m = {1, 0, 0, 1, 0, 0};
+    m[4] += m[2] * offset;
+    m[5] += m[3] * offset;
+    m[2] *= scale;
+    m[3] *= scale;
+  }
+  if (!std::all_of(m.begin(), m.end(), [](double v) { return std::isfinite(v); })) return;
+  const char *kind = radial ? "radialGradient" : "linearGradient";
+  auto tag = fmt::format("<{} id=\"g-{}\" gradientUnits=\"{}\"", kind, p.name, p.units == 1 ? "userSpaceOnUse" : "objectBoundingBox");
+  if (radial) {
+    tag += fmt::format(" cx=\"{}\" cy=\"{}\" fx=\"{}\" fy=\"{}\" r=\"{}\"", length(p.cx), length(p.cy), length(p.fx), length(fy), flat ? "50%" : length(p.rx));
+  } else {
+    tag += fmt::format(" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\"", length(p.x1), length(p.y1), length(p.x2), length(p.y2));
+  }
+  if (!m.empty()) tag += fmt::format(" gradientTransform=\"matrix({} {} {} {} {} {})\"", m[0], m[1], m[2], m[3], m[4], m[5]);
+  tag += ">";
+  for (size_t i = 0; i < p.stops.size(); i += 2) {
+    double offset = p.stops[i], color = flat ? p.stops.back() : p.stops[i + 1];
+    if (!std::isfinite(offset) || !(color >= INT32_MIN && color <= UINT32_MAX && std::trunc(color) == color)) return;
+    auto argb = uint32_t(int64_t(color));
+    tag += fmt::format("<stop offset=\"{}\" stop-color=\"#{:06x}\" stop-opacity=\"{}\"/>",
+                       std::clamp(offset, 0., 1.), argb & 0xffffff, (argb >> 24) / 255.f);
+  }
+  out += tag + fmt::format("</{}>", kind);
+}
+
 void shape(const Scene &scene, const Scene::Node &node, std::string &out, unsigned depth) {
   if (!node.svg || node.props.kind != 13) return;
   if (depth > 64 || out.size() > 1024 * 1024) throw std::length_error("SVG exceeds drawing budget");
   auto &s = *node.svg;
+  if (s.handle == DesktopSvgDefs::Handle()) {
+    out += "<defs>";
+    for (auto tag : node.children) shape(scene, scene.nodes.at(tag), out, depth + 1);
+    out += "</defs>";
+    return;
+  }
+  if (s.handle == DesktopSvgLinear::Handle() || s.handle == DesktopSvgRadial::Handle()) {
+    gradient(static_cast<const DesktopGradientProps &>(*s.props), s.handle == DesktopSvgRadial::Handle(), out);
+    return;
+  }
   auto &p = static_cast<const DesktopSvgRenderableProps &>(*s.props);
   if (p.display == "none") return;
   bool group = s.handle == DesktopSvgGroup::Handle();

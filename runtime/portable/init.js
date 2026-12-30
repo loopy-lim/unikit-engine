@@ -46,6 +46,55 @@
   }
   const randomBase64 = globalThis.__unikitRandomBase64;
   delete globalThis.__unikitRandomBase64;
+  if (globalThis.__unikitNumberFormat) {
+    const create = globalThis.__unikitNumberFormat;
+    delete globalThis.__unikitNumberFormat;
+    const formats = new WeakMap();
+    function numeric(value) {
+      if (typeof value === 'bigint') return String(value);
+      if (typeof value === 'string') {
+        const decimal = value.trim();
+        if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(decimal) && Number.isFinite(Number(decimal))) return decimal;
+      }
+      return +value;
+    }
+    function NumberFormat(locales, options = {}) {
+      if (!new.target) return new NumberFormat(locales, options);
+      const {locale} = new Intl.DateTimeFormat(locales).resolvedOptions();
+      const {style = 'decimal', currencyDisplay = 'symbol', useGrouping = true} = options;
+      if (!['decimal', 'currency', 'percent'].includes(style)) throw new RangeError('Unsupported number style');
+      const digits = (key, min, max, fallback) => {
+        if (options[key] === undefined) return fallback;
+        const value = Number(options[key]);
+        if (!(value >= min && value <= max)) throw new RangeError(key);
+        return Math.floor(value);
+      };
+      const minimumFractionDigits = digits('minimumFractionDigits', 0, 100);
+      const maximumFractionDigits = digits('maximumFractionDigits', minimumFractionDigits ?? 0, 100);
+      const resolved = {locale, style, useGrouping: Boolean(useGrouping), minimumFractionDigits, maximumFractionDigits,
+        minimumIntegerDigits: digits('minimumIntegerDigits', 1, 21, 1)};
+      if (style === 'currency') {
+        if (options.currency === undefined) throw new TypeError('Missing currency');
+        if (!/^[a-zA-Z]{3}$/.test(options.currency)) throw new RangeError('Invalid currency');
+        if (!['symbol', 'name', 'code'].includes(currencyDisplay)) throw new RangeError('Unsupported currency display');
+        resolved.currency = String(options.currency).toUpperCase();
+        resolved.currencyDisplay = currencyDisplay;
+      }
+      const render = create(resolved);
+      formats.set(this, {resolved, format: value => render(numeric(value), false), parts: value => render(numeric(value), true)});
+    }
+    Object.defineProperties(NumberFormat.prototype, {
+      format: {get() { return formats.get(this).format; }, configurable: true},
+      formatToParts: {value(value) { return formats.get(this).parts(value); }, configurable: true, writable: true},
+      resolvedOptions: {value() { return {...formats.get(this).resolved}; }, configurable: true, writable: true},
+      [Symbol.toStringTag]: {value: 'Intl.NumberFormat', configurable: true},
+    });
+    NumberFormat.supportedLocalesOf = Intl.DateTimeFormat.supportedLocalesOf;
+    Intl.NumberFormat = NumberFormat;
+    Number.prototype.toLocaleString = function(locales, options) {
+      return new NumberFormat(locales, options).format(Number.prototype.valueOf.call(this));
+    };
+  }
   if (systemName === 'Linux' && globalThis.__unikitNative?.invokeTyped) {
     const bridge = globalThis.__unikitNative;
     nativeModuleProxy.Clipboard ??= {

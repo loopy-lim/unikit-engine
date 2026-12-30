@@ -32,16 +32,26 @@ fn main() -> Result<()> {
     let mut view = sdk::View::new(160., 120., 1.)?;
     view.resize(160., 120., 1.);
     let mut input = std::io::stdin().lock().lines();
-    for expected in [0xf01e50, 0x0a1e50, 0xffffff] {
+    for (expected, outside) in [
+        (0xf01e50, 0xf01e50),
+        (0x0a1e50, 0x0a1e50),
+        (0xffffff, 0xffffff),
+        (0x141e50, 0xffffff),
+        (0x5a1e50, 0xffffff),
+    ] {
         let message: Value = serde_json::from_str(&input.next().ok_or("Missing mount")??)?;
         assert_eq!(message["type"], "commit");
         assert!(message.get("revision").is_none());
         view.submit(&message)?;
         let deadline = Instant::now() + Duration::from_secs(5);
+        let mut sampled = None;
         loop {
             let now = Instant::now();
             if now >= deadline {
-                return Err(format!("Missing Clay pixel {expected:#x}").into());
+                return Err(format!(
+                    "Missing Clay pixel {expected:#x}; got {sampled:x?} for {message}"
+                )
+                .into());
             }
             let mut wake = deadline;
             if let Some(&Reverse((due, task))) = tasks.peek() {
@@ -61,9 +71,12 @@ fn main() -> Result<()> {
                 Ok(Event::Frame) => {
                     if let Some(frame) = sdk::take_frame()
                         && (frame.width, frame.height) == (160, 120)
-                        && frame.pixels[40 * frame.width + 40] == expected
-                        && frame.pixels[5 * frame.width + 5] == 0xffffff
                     {
+                        let pixel = |x: usize, y: usize| frame.pixels[y * frame.width + x];
+                        sampled = Some([pixel(40, 40), pixel(5, 5), pixel(40, 70), pixel(90, 40)]);
+                        if sampled != Some([expected, 0xffffff, outside, outside]) {
+                            continue;
+                        }
                         println!("Clay pixel {expected:#08x}");
                         break;
                     }

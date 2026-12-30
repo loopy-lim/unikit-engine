@@ -118,6 +118,14 @@ extern "C" int32_t fb_mount(void *context, const fb_batch *batch) {
   return 0;
 }
 
+void Scene::Node::replaceInput(std::string value) {
+#ifdef UNIKIT_CLAY
+  if (start >= 0 && start == end && preedit.empty() && text != value && start == utf16Units(text))
+    start = end = utf16Units(value);
+#endif
+  text = std::move(value);
+}
+
 void Scene::Node::layoutInput() {
 #ifndef UNIKIT_CLAY
   auto style = props.style;
@@ -148,7 +156,7 @@ extern "C" int32_t fb_set_text(void *ctx, uint64_t epoch, uint64_t generation, i
   auto &node = scene.nodes.at(tag);
   if (epoch != 1 || node.props.generation != generation || node.edits != count) return 0;
   if (value) {
-    node.text.assign(reinterpret_cast<const char *>(value), length);
+    node.replaceInput(std::string(reinterpret_cast<const char *>(value), length));
     node.layoutInput();
   }
   if (start >= 0 && end >= start) {
@@ -164,6 +172,19 @@ extern "C" uint64_t unikit_asset_dimensions(const char *, const char *, size_t);
 fb_image_result Scene::imageSize(const std::string &uri) const {
   auto size = unikit_asset_dimensions(assetRoot.c_str(), uri.data(), uri.size());
   return {int32_t(size >> 32), int32_t(size & 0xffffffff)};
+}
+
+uint64_t Scene::requestImage(const std::string &uri, int tag, uint64_t transaction) {
+  if ((!uri.starts_with("https://") && !uri.starts_with("http://")) || uri.size() > 8192 ||
+      imageUsers.size() >= 1024 || imageRequests.size() >= 2048) return 0;
+  auto id = ++nextImage;
+  imageUsers.emplace(id, std::pair{tag, transaction});
+  imageRequests.emplace_back(id, uri);
+  return id;
+}
+
+void Scene::releaseImage(uint64_t id) {
+  if (imageUsers.erase(id)) imageRequests.emplace_back(id, "");
 }
 #endif
 
@@ -187,9 +208,11 @@ void Scene::apply(const fb_batch &batch) {
         if (imageIndex >= batch.image_count) throw std::runtime_error("Missing image slot");
         auto &size = batch.images[imageIndex++];
 #ifdef UNIKIT_CLAY
+        releaseImage(node.remoteImage);
         node.imageUri = stringAt(p.text_offset, p.text_len);
-        size = imageSize(node.imageUri);
-        if (!size.width) node.imageUri.clear();
+        node.remoteImage = requestImage(node.imageUri, p.tag, batch.transaction);
+        size = node.remoteImage ? fb_image_result{-2, -2} : imageSize(node.imageUri);
+        if (size.width <= 0) node.imageUri.clear();
 #else
         auto uri = stringAt(p.text_offset, p.text_len);
         node.remote = request(uri);
@@ -205,7 +228,7 @@ void Scene::apply(const fb_batch &batch) {
       if (p.kind == 6) {
         node.placeholder = stringAt(p.placeholder_offset, p.placeholder_len);
         if (p.op == 1 || (!(p.input_flags & 16) && p.event_count >= node.edits)) {
-          node.text = stringAt(p.text_offset, p.text_len);
+          node.replaceInput(stringAt(p.text_offset, p.text_len));
           node.edits = p.event_count;
         }
         node.layoutInput();
@@ -224,7 +247,9 @@ void Scene::apply(const fb_batch &batch) {
       break;
     }
     case 2:
-#ifndef UNIKIT_CLAY
+#ifdef UNIKIT_CLAY
+      releaseImage(nodes.at(p.tag).remoteImage);
+#else
       pendingImages.erase(p.tag);
 #endif
       if (p.tag == activeInput) activeInput = 0;

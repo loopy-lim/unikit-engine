@@ -20,6 +20,7 @@ pub fn read_asset(root: &Path, uri: &str, limit: usize) -> Option<Vec<u8>> {
 }
 
 #[cfg(feature = "raster")]
+#[derive(Clone)]
 pub struct Raster {
     pub bytes: Vec<u8>,
     pub mime: &'static str,
@@ -31,6 +32,20 @@ pub struct Raster {
 impl Raster {
     pub fn decodes(&self) -> bool {
         image::load_from_memory(&self.bytes).is_ok()
+    }
+
+    pub fn tint(mut self, rgba: u32) -> Option<Self> {
+        let [r, g, b, alpha] = rgba.to_be_bytes();
+        let mut pixels = image::load_from_memory(&self.bytes).ok()?.into_rgba8();
+        for pixel in pixels.pixels_mut() {
+            let coverage = (u16::from(pixel[3]) * u16::from(alpha) + 127) / 255;
+            *pixel = image::Rgba([r, g, b, coverage as u8]);
+        }
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        pixels.write_to(&mut bytes, image::ImageFormat::Png).ok()?;
+        self.bytes = bytes.into_inner();
+        self.mime = "image/png";
+        Some(self)
     }
 
     pub fn crop(self, left: u32, top: u32, right: u32, bottom: u32) -> Option<Self> {
@@ -58,11 +73,29 @@ impl Raster {
 
 #[cfg(feature = "raster")]
 pub fn raster(root: &Path, uri: &str, limit: usize) -> Option<Raster> {
+    if let Some(data) = uri.strip_prefix("data:image/png;base64,") {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        if data.len() > 1024 * 1024 || data.len() > limit.div_ceil(3).saturating_mul(4) {
+            return None;
+        }
+        let bytes = STANDARD.decode(data).ok()?;
+        if bytes.len() > limit || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return None;
+        }
+        return raster_bytes(bytes).filter(Raster::decodes);
+    }
+    raster_bytes(read_asset(root, uri, limit)?)
+}
+
+#[cfg(feature = "raster")]
+pub fn raster_bytes(bytes: Vec<u8>) -> Option<Raster> {
     use image::{ImageFormat, ImageReader};
-    let bytes = read_asset(root, uri, limit)?;
+    if bytes.len() > MAX_BYTES as usize {
+        return None;
+    }
     let format = image::guess_format(&bytes).ok()?;
     let mime = match format {
-        ImageFormat::Png => "image/png",
+        ImageFormat::Png | ImageFormat::WebP => "image/png",
         ImageFormat::Jpeg => "image/jpeg",
         _ => return None,
     };
@@ -77,12 +110,87 @@ pub fn raster(root: &Path, uri: &str, limit: usize) -> Option<Raster> {
     {
         return None;
     }
+    let bytes = if format == ImageFormat::WebP {
+        let decoder = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(&bytes)).ok()?;
+        if decoder.has_animation() {
+            return None;
+        }
+        let pixels = image::DynamicImage::from_decoder(decoder).ok()?;
+        let mut png = std::io::Cursor::new(Vec::new());
+        pixels.write_to(&mut png, ImageFormat::Png).ok()?;
+        if png.position() > MAX_BYTES {
+            return None;
+        }
+        png.into_inner()
+    } else {
+        bytes
+    };
     Some(Raster {
         bytes,
         mime,
         width,
         height,
     })
+}
+
+#[cfg(all(test, feature = "raster"))]
+#[test]
+fn inline_images_are_bounded_png_only() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(2, 3)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let png = bytes.into_inner();
+    let uri = format!("data:image/png;base64,{}", STANDARD.encode(&png));
+    let load = |s: &str, limit| raster(Path::new("/"), s, limit);
+    assert_eq!(load(&uri, png.len()).unwrap().height, 3);
+    assert!(load(&uri, png.len() - 1).is_none());
+    assert!(load(&uri.replace("png", "svg+xml"), 1024).is_none());
+    assert!(load("data:image/png;base64,PHN2Zy8+", 1024).is_none());
+    assert!(load("data:image/png;base64,%%%", 1024).is_none());
+    let truncated = STANDARD.encode(&png[..png.len() / 2]);
+    assert!(load(&format!("data:image/png;base64,{truncated}"), 1024).is_none());
+    let oversized = format!("data:image/png;base64,{}", "A".repeat(1024 * 1024 + 4));
+    assert!(load(&oversized, usize::MAX).is_none());
+}
+
+#[cfg(all(test, feature = "raster"))]
+#[test]
+fn static_webp_becomes_png_with_the_same_alpha_and_pixels() {
+    let pixel = image::Rgba([22, 150, 180, 137]);
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(3, 2, pixel)
+        .write_to(&mut bytes, image::ImageFormat::WebP)
+        .unwrap();
+    let raster = raster_bytes(bytes.into_inner()).unwrap();
+    assert_eq!(
+        (raster.width, raster.height, raster.mime),
+        (3, 2, "image/png")
+    );
+    let decoded =
+        image::load_from_memory_with_format(&raster.bytes, image::ImageFormat::Png).unwrap();
+    assert_eq!(*decoded.to_rgba8().get_pixel(2, 1), pixel);
+}
+
+#[cfg(all(test, feature = "raster"))]
+#[test]
+fn remote_rasters_require_decodable_png_or_jpeg_with_bounded_dimensions() {
+    use image::{ImageFormat, RgbImage};
+    for format in [ImageFormat::Png, ImageFormat::Jpeg] {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        RgbImage::new(2, 1).write_to(&mut bytes, format).unwrap();
+        let raster = raster_bytes(bytes.into_inner()).unwrap();
+        assert_eq!((raster.width, raster.height), (2, 1));
+        assert!(raster.decodes());
+    }
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    RgbImage::new(4097, 1)
+        .write_to(&mut bytes, ImageFormat::Png)
+        .unwrap();
+    assert!(raster_bytes(bytes.into_inner()).is_none());
+    assert!(raster_bytes(b"<svg/>".to_vec()).is_none());
+    assert!(raster_bytes(b"\x89PNG\r\n\x1a\n".to_vec()).is_none());
 }
 
 pub fn remote_key(uri: &str) -> Option<&str> {

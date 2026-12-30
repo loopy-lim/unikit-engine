@@ -3,7 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 [[ $(uname -sm) == 'Linux x86_64' ]] || { echo 'Expected Linux x86_64' >&2; exit 1; }
 cache=$(realpath -m "${UNIKIT_ENGINE_CACHE:-$PWD/.build/engines}")
-if [[ ! -s $cache/build/lib/libhermesvm_a.a || ! -s $cache/native/glog/lib/libglog.a || ! -d .build/js/node_modules/react-native ]]; then
+if [[ ! -s $cache/build/lib/libhermesvm_a.a || ! -s $cache/native/glog/lib/libglog.a || ! -d .build/js/node_modules/react-native ||
+      ! -f $cache/build/.unikit-hermes-intl || $cache/build/lib/libhermesvm_a.a -nt $cache/build/.unikit-hermes-intl ]]; then
   bash runtime/bootstrap.sh --hermes-only
 fi
 mkdir -p .build/rustra runtime/rust/target/debug

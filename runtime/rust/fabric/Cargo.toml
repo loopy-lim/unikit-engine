@@ -13,6 +13,7 @@ libloading = "0.8.9"
 serde_json = "1"
 base64 = "=0.23.1"
 unikit-assets = { path = "../assets", features = ["raster"] }
+unikit-engine-network = { path = "../../portable/core/network", features = ["desktop-services"] }
 softbuffer = "0.4.8"
 winit = "0.30.13"
 rustix = { version = "1", features = ["time", "process", "fs"] }

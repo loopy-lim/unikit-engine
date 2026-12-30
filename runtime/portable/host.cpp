@@ -22,6 +22,7 @@
 #include <react/renderer/components/scrollview/ScrollContentViewComponentDescriptor.h>
 #include <react/renderer/components/scrollview/ScrollViewComponentDescriptor.h>
 #include <react/renderer/components/text/ParagraphComponentDescriptor.h>
+#include <react/renderer/components/text/SelectableParagraphComponentDescriptor.h>
 #include <react/renderer/components/text/RawTextComponentDescriptor.h>
 #include <react/renderer/components/text/TextComponentDescriptor.h>
 #include <react/renderer/components/view/ViewComponentDescriptor.h>
@@ -101,6 +102,7 @@ struct Host::Runtime {
   std::shared_ptr<DesktopCommands> commands = std::make_shared<DesktopCommands>(true);
   std::optional<fb_input> press;
 #ifdef UNIKIT_CLAY
+  std::unordered_map<uint64_t, jsi::Function> imageSizes;
   std::shared_ptr<ClayWorklets> worklets;
   std::shared_ptr<DesktopGestures> gestures = std::make_shared<DesktopGestures>();
 #else
@@ -157,6 +159,7 @@ struct Host::Runtime {
       requested.add(concreteComponentDescriptorProvider<ScrollContentViewComponentDescriptor>());
     });
     providers.add(concreteComponentDescriptorProvider<ParagraphComponentDescriptor>());
+    providers.add(concreteComponentDescriptorProvider<SelectableParagraphComponentDescriptor>());
     providers.add(concreteComponentDescriptorProvider<TextComponentDescriptor>());
     providers.add(concreteComponentDescriptorProvider<RawTextComponentDescriptor>());
     std::shared_ptr<const ComponentDescriptorRegistry> registry = providers.createComponentDescriptorRegistry({dispatcher, context});
@@ -190,9 +193,8 @@ struct Host::Runtime {
           auto resolve = args[1].asObject(rt).asFunction(rt);
           auto uri = args[0].isString() ? args[0].asString(rt).utf8(rt) : std::string{};
 #ifdef UNIKIT_CLAY
-          auto size = scene.imageSize(uri);
-          if (size.width) resolve.call(rt, jsi::Array::createWithElements(rt, size.width, size.height));
-          else resolve.call(rt, jsi::Value::null());
+          if (auto id = scene.requestImage(uri)) imageSizes.emplace(id, std::move(resolve));
+          else resolveSize(resolve, scene.imageSize(uri));
 #else
           if (auto remote = scene.request(uri)) sizes.push_back({std::move(remote), std::move(resolve)});
           else resolveSize(resolve, scene.decode(uri));
@@ -214,7 +216,12 @@ struct Host::Runtime {
     scheduler->setShadowTreeRevisionConsistencyManager(nullptr);
     queue->tasks.clear();
   }
-#ifndef UNIKIT_CLAY
+#ifdef UNIKIT_CLAY
+  void resolveSize(const jsi::Function &resolve, fb_image_result size) {
+    if (size.width) resolve.call(rt, jsi::Array::createWithElements(rt, size.width, size.height));
+    else resolve.call(rt, jsi::Value::null());
+  }
+#else
   void resolveSize(const jsi::Function &resolve, const sk_sp<SkImage> &pixels) {
     if (pixels) resolve.call(rt, jsi::Array::createWithElements(rt, pixels->width(), pixels->height()));
     else resolve.call(rt, jsi::Value::null());
@@ -362,6 +369,28 @@ void Host::drainPendingTasks() {
   runtime->drain();
 }
 #ifdef UNIKIT_CLAY
+void Host::imageReady(uint64_t id, int width, int height) {
+  auto it = scene.imageUsers.find(id);
+  if (it == scene.imageUsers.end()) return;
+  auto [tag, transaction] = it->second;
+  auto &r = *runtime;
+  if (!tag) {
+    auto query = r.imageSizes.extract(id);
+    scene.releaseImage(id);
+    r.resolveSize(query.mapped(), {width, height});
+  } else {
+    auto &node = scene.nodes.at(tag);
+    if (width && height) node.imageUri = "remote:" + std::to_string(id);
+    else {
+      scene.releaseImage(id);
+      node.remoteImage = 0;
+    }
+    r.mount.completeImage({1, node.props.generation, transaction, tag, width, height});
+    scene.changed(tag);
+  }
+  r.drain();
+}
+
 bool Host::moving() const {
   return WindowHost::moving() || runtime->worklets->pending() || runtime->gestures->hasPendingTimers();
 }

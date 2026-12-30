@@ -10,13 +10,13 @@ void portableFocus(void *, int32_t, bool);
 #include "desktop-overlays.h"
 #include "desktop-effects.h"
 #include <react/renderer/components/root/RootShadowNode.h>
-#include <react/renderer/components/text/SelectableParagraphShadowNode.h>
 #endif
 #if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_CLAY)
 #include "desktop-gestures.h"
 #endif
 #if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
 #include <react/renderer/components/scrollview/ScrollViewEventEmitter.h>
+#include <react/renderer/components/text/SelectableParagraphShadowNode.h>
 #endif
 #include <React/RendererCore.h>
 #include <bit>
@@ -331,14 +331,14 @@ struct Mount {
 #ifdef UNIKIT_DESKTOP_COMPONENTS
       else if (view.componentHandle == DesktopDrop::Handle())
         item.kind = 11;
-      else if (view.componentHandle == SelectableParagraphShadowNode::Handle())
-        item.kind = 2;
       else if (view.componentHandle == DesktopModalShadowNode::Handle())
         item.kind = 9;
       else if (view.componentHandle == DesktopContextMenu::Handle())
         item.kind = 10;
 #endif
 #if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
+      else if (view.componentHandle == SelectableParagraphShadowNode::Handle())
+        item.kind = 2;
       else if (view.componentHandle == ScrollContentViewShadowNode::Handle() ||
                view.componentHandle == DesktopSafeView::Handle() ||
                view.componentHandle == DesktopProvider::Handle())

@@ -479,8 +479,8 @@ unsafe extern "C" fn fb_http_start(transport: *mut Transport, request: *const Re
     unsafe { start(transport, request, false) }
 }
 
-#[cfg(target_os = "macos")]
-#[unsafe(no_mangle)]
+#[cfg(any(target_os = "macos", all(test, feature = "desktop-services")))]
+#[cfg_attr(target_os = "macos", unsafe(no_mangle))]
 unsafe extern "C" fn fb_http_start_with_credentials(
     transport: *mut Transport,
     request: *const Request,
@@ -492,8 +492,8 @@ unsafe extern "C" fn fb_http_start_with_credentials(
     unsafe { start(transport, request, with_credentials == 1) }
 }
 
-#[cfg(target_os = "macos")]
-#[unsafe(no_mangle)]
+#[cfg(any(target_os = "macos", all(test, feature = "desktop-services")))]
+#[cfg_attr(target_os = "macos", unsafe(no_mangle))]
 unsafe extern "C" fn fb_http_clear_cookies(transport: *mut Transport) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
         i32::from(unsafe { transport.as_ref() }.is_some_and(|t| t.cookies.clear()))

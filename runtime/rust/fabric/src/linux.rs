@@ -1,5 +1,9 @@
+#[path = "images.rs"]
+mod images;
 #[path = "../../clay/src/sdk.rs"]
 mod sdk;
+
+use images::Images;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sdk::{Frame, Task, View};
@@ -30,6 +34,8 @@ static PROXY: OnceLock<EventLoopProxy<Event>> = OnceLock::new();
 pub(super) enum Event {
     Commit,
     ImeAllowed(bool),
+    Image(u64, String),
+    ImageReady(u64, Option<(unikit_assets::Raster, Instant)>),
     Output(Value),
     Frame,
     Task(Instant, Task),
@@ -194,6 +200,14 @@ fn read(stdout: ChildStdout, pending: Pending) -> Result<()> {
                 slots.apply(&message["tree"], message["patch"] == true)?;
                 queue_commit(&pending, message)?;
             }
+            Some("image") => {
+                let id = message["id"].as_u64().ok_or("Invalid image ID")?;
+                let uri = message["uri"]
+                    .as_str()
+                    .filter(|s| s.len() <= 8192)
+                    .ok_or("Invalid image URI")?;
+                dispatch(Event::Image(id, uri.to_owned()));
+            }
             Some("keyboard") => {
                 let active = message["active"]
                     .as_bool()
@@ -258,7 +272,7 @@ fn visible_image(
     Some((cropped, style, "scaleToFill"))
 }
 
-fn mount_assets(message: &mut Value, root: &std::path::Path) -> Result<()> {
+fn mount_assets(message: &mut Value, root: &std::path::Path, images: &Images) -> Result<()> {
     let mut bytes = 32 * 1024 * 1024;
     let mut pixels = 16 * 1024 * 1024;
     let mut nodes: Vec<_> = message["tree"]
@@ -267,11 +281,19 @@ fn mount_assets(message: &mut Value, root: &std::path::Path) -> Result<()> {
         .iter_mut()
         .collect();
     while let Some(node) = nodes.pop() {
-        if let Some(uri) = node.get("asset").and_then(Value::as_str) {
-            let Some(image) = unikit_assets::raster(root, uri, bytes) else {
+        if let Some(Value::String(uri)) = node.as_object_mut().and_then(|obj| obj.remove("asset")) {
+            let image = if uri.starts_with("remote:") {
+                images.get(&uri, bytes)
+            } else {
+                unikit_assets::raster(root, &uri, bytes)
+            };
+            let Some(image) = image else {
                 continue;
             };
             let cost = image.bytes.len();
+            if cost > bytes {
+                continue;
+            }
             bytes -= cost;
             if image.width * image.height > pixels {
                 continue;
@@ -279,6 +301,15 @@ fn mount_assets(message: &mut Value, root: &std::path::Path) -> Result<()> {
             pixels -= image.width * image.height;
             let Some((image, style, mode)) = visible_image(node, image) else {
                 continue;
+            };
+            let image = match node.get("tint").and_then(Value::as_u64) {
+                Some(rgba) => {
+                    let Some(tinted) = image.tint(u32::try_from(rgba)?) else {
+                        continue;
+                    };
+                    tinted
+                }
+                None => image,
             };
             let extra = image.bytes.len().saturating_sub(cost);
             if extra > bytes {
@@ -493,12 +524,17 @@ impl Display {
         Ok(())
     }
 
-    fn submit(&mut self, pending: &Pending, assets: &std::path::Path) -> Result<()> {
+    fn submit(
+        &mut self,
+        pending: &Pending,
+        assets: &std::path::Path,
+        images: &Images,
+    ) -> Result<()> {
         let Some(mut message) = pending.lock().unwrap().take() else {
             return Ok(());
         };
         if message["patch"] != true {
-            mount_assets(&mut message, assets)?;
+            mount_assets(&mut message, assets, images)?;
         }
         self.view.submit(&message)?;
         self.next_commit = Instant::now() + Duration::from_millis(16);
@@ -511,6 +547,7 @@ struct App {
     assets: std::path::PathBuf,
     input: SyncSender<Value>,
     pending: Pending,
+    images: Images,
     display: Option<Display>,
     tasks: BinaryHeap<Reverse<(Instant, Task)>>,
     failure: Option<String>,
@@ -521,6 +558,8 @@ impl App {
         let display = self.display.as_mut().ok_or("Clay window unavailable")?;
         match event {
             Event::Commit => {}
+            Event::Image(id, uri) => self.images.request(&self.input, id, uri)?,
+            Event::ImageReady(job, image) => self.images.finish(&self.input, job, image)?,
             Event::ImeAllowed(active) => display.window.set_ime_allowed(active),
             Event::Output(value) => {
                 return Err(format!("Unexpected Clay message: {}", value["type"]).into());
@@ -578,7 +617,7 @@ impl ApplicationHandler<Event> for App {
         };
         let now = Instant::now();
         if now >= display.next_commit
-            && let Err(err) = display.submit(&self.pending, &self.assets)
+            && let Err(err) = display.submit(&self.pending, &self.assets, &self.images)
         {
             return self.fail(events, err);
         }
@@ -638,6 +677,7 @@ fn run(
         assets,
         input,
         pending,
+        images: Images::default(),
         display: None,
         tasks: BinaryHeap::new(),
         failure: None,
@@ -805,7 +845,8 @@ pub(super) fn start() -> Result<()> {
         .canonicalize()?
         .join("assets");
     let _fonts = unikit_assets::fonts::register(&assets, |_, _| {})?;
-    prepare_storage(std::path::Path::new(&args[2]))?;
+    let storage = std::path::Path::new(&args[2]);
+    prepare_storage(storage)?;
     let events = EventLoop::with_user_event().build()?;
     PROXY
         .set(events.create_proxy())
@@ -815,6 +856,10 @@ pub(super) fn start() -> Result<()> {
     let mut command = Command::new(executable);
     command
         .args(&args)
+        .env(
+            "UNIKIT_ENGINE_APP_DATA",
+            storage.parent().ok_or("Invalid storage path")?,
+        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
     {

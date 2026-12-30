@@ -5,10 +5,11 @@ edition = "2024"
 publish = false
 
 [features]
-raster = ["dep:image"]
+raster = ["dep:image", "dep:base64"]
 
 [dependencies]
-image = { version = "0.25.10", optional = true, default-features = false, features = ["png", "jpeg"] }
+base64 = { version = "0.22", optional = true }
+image = { version = "0.25.10", optional = true, default-features = false, features = ["png", "jpeg", "webp"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }
