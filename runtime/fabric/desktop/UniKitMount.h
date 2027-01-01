@@ -6,9 +6,11 @@
 #include <react/renderer/components/text/ParagraphShadowNode.h>
 #include <react/renderer/components/view/ViewShadowNode.h>
 #include <react/renderer/mounting/MountingTransaction.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace unikit {
@@ -45,19 +47,34 @@ inline bool observe(const void *owner, const facebook::react::MountingTransactio
     if (!view.props) continue;
     const bool paragraph = view.componentHandle == ParagraphShadowNode::Handle();
     const bool scroll = view.componentHandle == ScrollViewShadowNode::Handle();
-    if (!paragraph && !scroll && view.componentHandle != ViewShadowNode::Handle()) continue;
-    item.kind = paragraph ? 2 : 1;
-    const auto &props = static_cast<const BaseViewProps &>(*view.props);
-    item.clip = scroll || props.getClipsContentToBounds();
+    const bool plain = view.componentHandle == ViewShadowNode::Handle();
+    const BaseViewProps *base = nullptr;
+    if (paragraph || scroll || plain) {
+      item.kind = paragraph ? 2 : 1;
+      base = static_cast<const BaseViewProps *>(view.props.get());
+    } else {
+      const std::string_view name = view.componentName ? view.componentName : "";
+      if (name == "DebuggingOverlay") {
+        item.kind = 3;
+        continue;
+      }
+      if (name == "ModalHostView" || name == "InputAccessoryView" || name == "RNSVGSvgView") {
+        continue;
+      }
+      base = dynamic_cast<const BaseViewProps *>(view.props.get());
+      if (!base) continue;
+      item.kind = 4;
+    }
+    item.clip = scroll || base->getClipsContentToBounds();
     if (scroll) {
       const auto offset = view.state
           ? static_cast<const ScrollViewShadowNode::ConcreteState &>(*view.state).getData().contentOffset
-          : static_cast<const ScrollViewProps &>(props).contentOffset;
+          : static_cast<const ScrollViewProps &>(*base).contentOffset;
       item.offsetX = offset.x;
       item.offsetY = offset.y;
     }
-    item.opacity = props.opacity;
-    item.background = rgba(props.backgroundColor);
+    item.opacity = base->opacity;
+    item.background = rgba(base->backgroundColor);
     if (paragraph && view.state) {
       const auto &state = static_cast<const ParagraphShadowNode::ConcreteState &>(*view.state);
       const auto &text = state.getData().attributedString;
@@ -66,8 +83,18 @@ inline bool observe(const void *owner, const facebook::react::MountingTransactio
       item.length = value.size();
       if (!text.getFragments().empty()) {
         const auto &style = text.getFragments().front().textAttributes;
-        item.fontSize = std::isfinite(style.fontSize) ? style.fontSize : 14;
+        const float size = std::isfinite(style.fontSize) ? style.fontSize : 14;
+        item.fontSize = size;
         item.foreground = style.foregroundColor ? rgba(style.foregroundColor) : 0x000000ff;
+        const float lineHeight = std::isfinite(style.lineHeight) ? style.lineHeight : size * 1.2f;
+        if (view.layoutMetrics.getContentFrame().size.height <= lineHeight * 1.5f + 1.f) item.clip |= 8;
+        if (style.alignment && *style.alignment == TextAlignment::Center) item.clip |= 2;
+        else if (style.alignment && *style.alignment == TextAlignment::Right) item.clip |= 4;
+        if (style.fontWeight) {
+          const int weight = std::clamp(static_cast<int>(*style.fontWeight), 100, 900) / 100;
+          item.clip |= static_cast<uint32_t>(weight) << 6;
+        }
+        if (style.fontStyle && *style.fontStyle != FontStyle::Normal) item.clip |= 32;
       }
     }
   }

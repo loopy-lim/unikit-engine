@@ -40,7 +40,7 @@ const INSERT: i32 = 4;
 const REMOVE: i32 = 8;
 const UPDATE: i32 = 16;
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Rect {
     left: f32,
     top: f32,
@@ -60,6 +60,7 @@ impl Rect {
     }
 }
 
+#[derive(Debug, PartialEq)]
 enum Coverage {
     Native(Rect),
     Opaque(Rect),
@@ -75,6 +76,8 @@ struct Node {
     clip: bool,
     opaque: bool,
     translucent: bool,
+    transparent: bool,
+    auto: bool,
     text: Option<Value>,
 }
 
@@ -120,6 +123,10 @@ impl Node {
     unsafe fn update(&mut self, c: &Change) -> Option<()> {
         self.text = None;
         self.style = None;
+        self.transparent = false;
+        self.auto = false;
+        self.opaque = false;
+        self.translucent = false;
         self.offset = [c.offset_x, c.offset_y];
         if ![
             c.x,
@@ -137,11 +144,13 @@ impl Node {
             return None;
         }
         self.frame = [c.x, c.y, c.width, c.height];
-        self.clip = c.clip != 0;
-        if c.kind == 0 {
+        self.clip = c.clip & 1 != 0;
+        if c.kind == 0 || c.kind == 3 {
+            self.transparent = c.kind == 3;
             return Some(());
         }
         self.translucent = c.opacity < 1.;
+        self.auto = c.kind == 4;
         self.opaque = !self.translucent && c.background & 0xff == 0xff;
         self.style = Some(format!(
             "background-color:{};opacity:{};",
@@ -154,7 +163,25 @@ impl Node {
             }
             let bytes = unsafe { std::slice::from_raw_parts(c.text, c.length) };
             let value = std::str::from_utf8(bytes).ok()?;
-            let style = format!("font-size:{}px;color:{};", c.font_size, color(c.foreground));
+            let mut style = format!(
+                "position:absolute;left:0px;top:0px;width:{}px;font-size:{}px;color:{};",
+                c.width, c.font_size, color(c.foreground)
+            );
+            if c.clip & 2 != 0 {
+                style.push_str("text-align:center;");
+            } else if c.clip & 4 != 0 {
+                style.push_str("text-align:right;");
+            }
+            if c.clip & 8 != 0 {
+                style.push_str("white-space:nowrap;text-overflow:clip;");
+            }
+            if c.clip & 32 != 0 {
+                style.push_str("font-style:italic;");
+            }
+            let weight = (c.clip >> 6) & 0xF;
+            if weight != 0 {
+                style.push_str(&format!("font-weight:{};", weight * 100));
+            }
             self.text = Some(json!({"kind":"text", "attrs":{}, "style":style,
                 "children":[{"kind":"raw-text", "attrs":{"text":value}}]}));
         }
@@ -207,6 +234,17 @@ unsafe fn apply(tree: &mut Tree, root: i32, changes: &[Change]) -> Option<()> {
     Some(())
 }
 
+fn strip_opaque(native: &mut Vec<Coverage>, start: usize) {
+    let mut index = start;
+    for i in start..native.len() {
+        if matches!(native[i], Coverage::Native(_)) {
+            native.swap(index, i);
+            index += 1;
+        }
+    }
+    native.truncate(index);
+}
+
 fn draw(
     tree: &Tree,
     parent: &Node,
@@ -233,9 +271,39 @@ fn draw(
         };
         let visible = frame.intersect(clip);
         let Some(paint) = &node.style else {
-            native.extend(visible.map(Coverage::Native));
+            if !node.transparent {
+                native.extend(visible.map(Coverage::Native));
+                continue;
+            }
+            if visible.is_none() && node.children.is_empty() {
+                continue;
+            }
+            let rect = visible.unwrap_or(Rect {
+                left,
+                top,
+                right: left,
+                bottom: top,
+            });
+            let first_child = native.len();
+            let children = draw(
+                tree,
+                node,
+                native,
+                depth + 1,
+                if node.clip { rect } else { clip },
+                [left - node.offset[0], top - node.offset[1]],
+                painted,
+            )?;
+            if node.translucent {
+                strip_opaque(native, first_child);
+            }
+            result.extend(children);
             continue;
         };
+        if node.auto && node.children.is_empty() {
+            native.extend(visible.map(Coverage::Native));
+            continue;
+        }
         if node.opaque && !native.is_empty() {
             native.extend(visible.map(Coverage::Opaque));
         }
@@ -259,14 +327,7 @@ fn draw(
             [rect.left, rect.top],
         )?;
         if node.translucent {
-            let mut index = first_child;
-            for i in first_child..native.len() {
-                if matches!(native[i], Coverage::Native(_)) {
-                    native.swap(index, i);
-                    index += 1;
-                }
-            }
-            native.truncate(index);
+            strip_opaque(native, first_child);
         }
         if rect == frame {
             children.extend(node.text.clone());
