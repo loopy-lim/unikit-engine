@@ -116,7 +116,7 @@ void WindowHost::endPan(double time, bool cancelled) {
   }
 }
 
-#ifdef UNIKIT_CLAY
+#if defined(UNIKIT_CLAY) || defined(UNIKIT_SKIA)
 void WindowHost::scrollTo(const fb_scroll_command &command) {
   const auto &node = scene.nodes.at(command.tag);
   Target target{command.tag, command.generation, bool(node.props.horizontal)};

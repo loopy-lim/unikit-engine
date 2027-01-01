@@ -30,7 +30,7 @@ fn valid_runs(text: &str, runs: &[TextRun]) -> bool {
         let end = r.end as usize;
         if end <= start
             || !text.is_char_boundary(end)
-            || r.bold > 1
+            || !(r.bold <= 1 || (100..=1000).contains(&r.bold))
             || r.italic > 1
             || r.decoration > 3
             || r.decoration_style > 4
@@ -176,12 +176,21 @@ fn styled_paragraph(
             .set_letter_spacing(run.letter_spacing)
             .set_font_size(run.size)
             .set_color(color(run.rgba))
-            .set_font_style(match (run.bold, run.italic) {
-                (1, 1) => skia_safe::FontStyle::bold_italic(),
-                (1, 0) => skia_safe::FontStyle::bold(),
-                (0, 1) => skia_safe::FontStyle::italic(),
-                _ => skia_safe::FontStyle::normal(),
-            })
+            .set_font_style(skia_safe::FontStyle::new(
+                skia_safe::font_style::Weight::from(if run.bold >= 100 {
+                    run.bold as i32
+                } else if run.bold == 1 {
+                    700
+                } else {
+                    400
+                }),
+                skia_safe::font_style::Width::NORMAL,
+                if run.italic != 0 {
+                    skia_safe::font_style::Slant::Italic
+                } else {
+                    skia_safe::font_style::Slant::Upright
+                },
+            ))
             .set_height(run.line_height / run.size)
             .set_height_override(run.line_height > 0.);
         b.push_style(&style);

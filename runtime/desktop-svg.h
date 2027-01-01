@@ -87,17 +87,13 @@ enum class SvgBrushKind : uint8_t {
   Solid = 1,
   CurrentColor = 2,
   Unsupported = 3,
-#ifdef UNIKIT_CLAY
   Reference = 4,
-#endif
 };
 
 struct SvgBrush {
   SvgBrushKind kind{SvgBrushKind::None};
   uint32_t argb{0};
-#ifdef UNIKIT_CLAY
   std::string reference{};
-#endif
 
   bool operator==(const SvgBrush &) const = default;
 };
@@ -124,14 +120,12 @@ inline void fromRawValue(const PropsParserContext &context, const RawValue &valu
         result = {SvgBrushKind::Solid, color.argb};
       return;
     }
-#ifdef UNIKIT_CLAY
     if (type == 1) {
       auto ref = fields.find("brushRef");
       if (ref != fields.end() && ref->second.hasType<std::string>())
         result = {SvgBrushKind::Reference, 0, static_cast<std::string>(ref->second)};
       return;
     }
-#endif
     if (type == 2) {
       result = {SvgBrushKind::CurrentColor, 0};
       return;
@@ -419,7 +413,6 @@ public:
         ry(convertRawProp(context, raw, "ry", source.ry, SvgLength{})) {}
 };
 
-#ifdef UNIKIT_CLAY
 inline constexpr char svgDefsName[] = "RNSVGDefs";
 inline constexpr char svgLinearName[] = "RNSVGLinearGradient";
 inline constexpr char svgRadialName[] = "RNSVGRadialGradient";
@@ -452,7 +445,6 @@ public:
 using DesktopSvgDefs = ConcreteViewShadowNode<svgDefsName, ViewProps, ViewEventEmitter>;
 using DesktopSvgLinear = ConcreteViewShadowNode<svgLinearName, DesktopGradientProps, ViewEventEmitter>;
 using DesktopSvgRadial = ConcreteViewShadowNode<svgRadialName, DesktopGradientProps, ViewEventEmitter>;
-#endif
 
 using DesktopSvgView = ConcreteViewShadowNode<svgViewName, DesktopSvgViewProps, ViewEventEmitter>;
 using DesktopSvgGroup = ConcreteViewShadowNode<svgGroupName, DesktopSvgGroupProps, ViewEventEmitter>;
@@ -618,11 +610,9 @@ inline void appendRenderable(uint8_t nodeKind, const DesktopSvgRenderableProps &
 } // namespace detail
 
 inline void addDesktopSvg(auto &providers) {
-#ifdef UNIKIT_CLAY
   providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSvgDefs>>());
   providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSvgLinear>>());
   providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSvgRadial>>());
-#endif
   providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSvgView>>());
   providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSvgGroup>>());
   providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSvgPath>>());
@@ -633,10 +623,8 @@ inline void addDesktopSvg(auto &providers) {
 }
 
 inline uint32_t desktopSvgKind(ComponentHandle handle) {
-#ifdef UNIKIT_CLAY
   if (handle == DesktopSvgDefs::Handle() || handle == DesktopSvgLinear::Handle() || handle == DesktopSvgRadial::Handle())
     return 13;
-#endif
   if (handle == DesktopSvgView::Handle())
     return 12;
   if (handle == DesktopSvgGroup::Handle() || handle == DesktopSvgPath::Handle() ||
@@ -745,11 +733,9 @@ inline void appendDesktopSvg(const ShadowView &view, std::string &bytes) {
 }
 
 inline void addDesktopSvgConfigs(auto &view) {
-#ifdef UNIKIT_CLAY
   view(svgDefsName, {}, {});
   view(svgLinearName, {"name", "gradient", "gradientUnits", "gradientTransform", "x1", "y1", "x2", "y2"}, {});
   view(svgRadialName, {"name", "gradient", "gradientUnits", "gradientTransform", "cx", "cy", "fx", "fy", "rx", "ry"}, {});
-#endif
   view("RNSVGSvgView",
        {"bbWidth", "bbHeight", "minX", "minY", "vbWidth", "vbHeight", "align", "meetOrSlice", "color",
         "pointerEvents", "hitSlop"},

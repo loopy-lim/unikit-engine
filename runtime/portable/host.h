@@ -3,12 +3,15 @@
 #ifndef UNIKIT_CLAY
 #include "layers.h"
 #include <include/core/SkImage.h>
+#include <include/core/SkImageFilter.h>
 #include <include/core/SkPicture.h>
 #endif
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <span>
@@ -16,7 +19,10 @@
 
 class SkCanvas;
 class SkMatrix;
+class SkRRect;
+class SkSurface;
 class Compositor;
+struct SkRect;
 namespace facebook::jsi { class Runtime; }
 namespace facebook::react { class CallInvoker; }
 #ifndef UNIKIT_CLAY
@@ -28,7 +34,7 @@ struct RemoteImage {
 };
 #endif
 
-#ifdef UNIKIT_CLAY
+#if defined(UNIKIT_CLAY) || defined(UNIKIT_SKIA)
 inline int utf16Units(const std::string &s) {
   int units = 0;
   for (unsigned char c : s) if ((c & 0xc0) != 0x80) units += c >= 0xf0 ? 2 : 1;
@@ -42,14 +48,17 @@ struct Scene {
   struct Node {
     fb_mutation props{};
     std::string text, placeholder;
+    std::string role, label, value;
     int32_t edits = 0, start = -1, end = -1;
     std::shared_ptr<SvgNode> svg;
+    std::string preedit;
+    bool caretAtStart = false;
 #ifdef UNIKIT_CLAY
     std::vector<fb_text_run> runs;
     std::optional<size_t> claySlot;
     bool clayHasAssets = false;
-    bool singleLine = false, caretAtStart = false;
-    std::string preedit, imageUri;
+    bool singleLine = false;
+    std::string imageUri;
     uint64_t remoteImage = 0;
     std::pair<size_t, size_t> selectionBytes() const;
     void layoutText();
@@ -57,6 +66,7 @@ struct Scene {
     sk_sp<SkImage> image;
     std::shared_ptr<RemoteImage> remote;
     sk_sp<SkPicture> paragraph;
+    std::vector<uint8_t> effects, filters;
 #endif
     void replaceInput(std::string value);
     void layoutInput();
@@ -74,10 +84,19 @@ struct Scene {
   std::vector<std::pair<uint64_t, std::string>> imageRequests;
   uint64_t requestImage(const std::string &uri, int tag = 0, uint64_t transaction = 0);
   void releaseImage(uint64_t id);
-  std::vector<fb_scroll> scrollEvents;
-  std::function<void(const fb_scroll_command &)> scrollTo;
 #else
   mutable LayerCache layers;
+  mutable std::unordered_map<std::string, sk_sp<SkImage>> imageCache;
+#endif
+#if defined(UNIKIT_CLAY) || defined(UNIKIT_SKIA)
+  std::vector<fb_scroll> scrollEvents;
+  std::function<void(const fb_scroll_command &)> scrollTo;
+#endif
+#ifdef UNIKIT_SKIA
+  std::function<void(uint64_t, const std::string &)> imageRequest;
+  std::unordered_map<uint64_t, std::weak_ptr<RemoteImage>> transfers;
+  uint64_t nextTransfer = 0;
+  std::optional<int> inputOffsetAt(int tag, float x, float y) const;
 #endif
   std::shared_ptr<AnimationClock> animations;
   std::function<void()> requestFrame;
@@ -90,7 +109,11 @@ struct Scene {
     if (changes) changes->insert(tag);
   }
   bool dirty = false;
+  bool caretVisible = true;
   int activeInput = 0;
+  int focusedTag = 1;
+  float scale = 1.f;
+  uint64_t epoch = 1;
   std::optional<int> focusRequest;
   std::string assetRoot;
   void apply(const fb_batch &batch);
@@ -104,12 +127,46 @@ struct Scene {
   static SkMatrix transform(const fb_mutation &props);
   void paint(SkCanvas &canvas, const Compositor *compositor = nullptr) const;
   void paintSvg(SkCanvas &canvas, int tag) const;
+  uint32_t cursorAt(float x, float y) const;
 #endif
   std::optional<fb_input> hit(float x, float y) const;
   std::vector<fb_scroll> scroll(float x, float y, float dx, float dy);
   fb_scroll metrics(int tag) const;
   std::optional<fb_scroll> setOffset(int tag, float offset, bool programmatic = false);
 };
+
+#ifdef UNIKIT_SKIA
+struct HostInvokerPump {
+  virtual ~HostInvokerPump() = default;
+  virtual void pumpSyncTasks() = 0;
+};
+void paintRedBox(SkCanvas &canvas, float width, float height, std::string_view title,
+                 std::string_view message, std::string_view stack);
+struct SkiaVulkan;
+SkiaVulkan *skiaVulkanCreate();
+void skiaVulkanDestroy(SkiaVulkan *vulkan);
+bool skiaVulkanActive(const SkiaVulkan *vulkan);
+sk_sp<SkSurface> skiaVulkanSurface(SkiaVulkan *vulkan, int width, int height);
+bool skiaVulkanSubmit(SkiaVulkan *vulkan, SkSurface &surface);
+bool skiaVulkanReadPixels(SkiaVulkan *vulkan, SkSurface &surface, uint32_t *pixels, int width, int height);
+bool skiaVulkanAttachSurface(SkiaVulkan *vulkan, uint32_t kind, void *display, uintptr_t window);
+void skiaVulkanDetachSurface(SkiaVulkan *vulkan);
+bool skiaVulkanSwapchainReady(const SkiaVulkan *vulkan);
+bool skiaVulkanPresent(SkiaVulkan *vulkan, int width, int height, const std::function<void(SkSurface &)> &draw);
+#endif
+
+#ifndef UNIKIT_CLAY
+struct SkiaFilter {
+  sk_sp<SkImageFilter> image;
+  bool shadow = false;
+};
+SkiaFilter skiaDecodeFilter(const std::vector<uint8_t> &bytes);
+void skiaDrawBorder(SkCanvas &canvas, const fb_mutation &props, const SkRRect &outer, bool aa, bool clip);
+void skiaDrawEffectsOuter(SkCanvas &canvas, const std::vector<uint8_t> &bytes, const SkRRect &shape);
+void skiaDrawEffectsInner(SkCanvas &canvas, const std::vector<uint8_t> &bytes, const SkRRect &shape);
+bool skiaExpandEffectsBounds(const std::vector<uint8_t> &bytes, const SkRect &local, const SkMatrix &transform, SkRect &bounds);
+bool skiaExpandFilterBounds(const std::vector<uint8_t> &bytes, const SkRect &local, const SkMatrix &transform, SkRect &bounds);
+#endif
 
 struct WindowHost {
   Scene scene;
@@ -123,7 +180,7 @@ struct WindowHost {
   void drag(float x, float y, double time = seconds());
   void cancelGesture();
   void scroll(float x, float y, float dx, float dy);
-#ifdef UNIKIT_CLAY
+#if defined(UNIKIT_CLAY) || defined(UNIKIT_SKIA)
   void scrollTo(const fb_scroll_command &command);
   bool draggingScroll() const { return pan && pan->dragging; }
 #endif
@@ -171,7 +228,12 @@ struct Host final : WindowHost {
   using Install = std::function<void()>(*)(facebook::jsi::Runtime &, std::shared_ptr<facebook::react::CallInvoker>, const std::string &);
   Host(std::unique_ptr<facebook::jsi::Runtime> engine, const char *init, const char *bundle, const char *app,
        float width, float height, float scale, std::string storage, const char *state,
-       std::optional<std::string> source = {}, std::function<void()> frame = {}, std::function<void()> work = {}, Install install = nullptr);
+       std::optional<std::string> source = {}, std::function<void()> frame = {}, std::function<void()> work = {}, Install install = nullptr,
+       std::function<void(uint64_t, const std::string &)> imageRequest = {},
+       std::function<void(const std::string &, const std::string &, const std::string &)> fatal = {});
+  void reportFatal(const std::string &title, const std::string &message, const std::string &stack);
+  std::function<void(const std::string &, const std::string &, const std::string &)> fatal;
+  bool failed = false;
   void appState(const char *state) override;
   void appearance(bool dark) override;
   void openURL(const std::string &url) override;
@@ -181,10 +243,15 @@ struct Host final : WindowHost {
   void dispatchScroll(const fb_scroll &event) override;
   void acceptScroll(const fb_scroll &event, uint64_t sequence);
   void edit(int tag, uint32_t phase, std::string text, int start, int end) override;
-#ifdef UNIKIT_CLAY
+#if defined(UNIKIT_CLAY) || defined(UNIKIT_SKIA)
   bool moving() const;
-  void imageReady(uint64_t id, int width, int height);
   void gesturePointer(const std::string &phase, float x, float y);
+#endif
+#ifdef UNIKIT_CLAY
+  void imageReady(uint64_t id, int width, int height);
+#endif
+#ifdef UNIKIT_SKIA
+  void dispatchInput(const fb_input &input);
 #endif
   void drainPendingTasks();
   void update() override;

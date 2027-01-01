@@ -61,14 +61,14 @@ static PangoLayout *paragraph(const fb_measure_request *r) {
     };
     add(pango_attr_size_new_absolute((run.size > 0 ? run.size : 14) * PANGO_SCALE));
     if (run.font_id) add(pango_attr_family_new(families.at(run.font_id).c_str()));
-    if (run.bold) add(pango_attr_weight_new(PANGO_WEIGHT_BOLD));
+    if (run.bold == 1 || run.bold >= 600) add(pango_attr_weight_new(PANGO_WEIGHT_BOLD));
     if (run.italic) add(pango_attr_style_new(PANGO_STYLE_ITALIC));
     if (run.line_height > 0) add(pango_attr_line_height_new_absolute(run.line_height * PANGO_SCALE));
     if (run.letter_spacing) add(pango_attr_letter_spacing_new(run.letter_spacing * PANGO_SCALE));
     start = run.end;
   };
   for (auto &run : std::span(r->runs, r->run_count)) span(run);
-  if (!r->run_count) span({r->byte_len, 0, r->style.bold_end, 0, 0, r->style.font_size, r->style.line_height});
+  if (!r->run_count) span({r->byte_len, 0, r->style.bold_end ? 1u : 0u, 0, 0, r->style.font_size, r->style.line_height});
   pango_layout_set_attributes(layout, attrs);
   pango_attr_list_unref(attrs);
   return layout;
@@ -184,14 +184,14 @@ dynamic text(const Scene::Node &node, float cutX, float cutY, bool focused) {
   auto font = [](const fb_text_run &run) {
     auto css = fmt::format("font-size:{}px;color:{};", run.size > 0 ? run.size : 14, color(run.rgba));
     if (run.font_id) css += fmt::format("font-family:{};", families.at(run.font_id));
-    if (run.bold) css += "font-weight:bold;";
+    if (run.bold == 1 || run.bold >= 600) css += "font-weight:bold;";
     if (run.italic) css += "font-style:italic;";
     if (run.line_height > 0) css += fmt::format("line-height:{}px;", run.line_height);
     if (run.letter_spacing) css += fmt::format("letter-spacing:{}px;", run.letter_spacing);
     return css;
   };
   auto css = fmt::format("position:absolute;left:{}px;top:{}px;width:{}px;", s.content_x - cutX, s.content_y - cutY, s.content_width);
-  css += font({0, ink, s.bold_end || p.input_bold, 0, 0, s.font_size, s.line_height});
+  css += font({0, ink, (s.bold_end || p.input_bold) ? 1u : 0u, 0, 0, s.font_size, s.line_height});
   if (node.singleLine || (p.kind == 6 && !(p.input_flags & 1))) css += "white-space:nowrap;text-overflow:clip;";
   if ((s.alignment & 7) == 2) css += "text-align:center;";
   if ((s.alignment & 7) == 3) css += "text-align:right;";

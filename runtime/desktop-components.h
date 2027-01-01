@@ -11,7 +11,7 @@ inline constexpr char safeViewName[] = "RNCSafeAreaView";
 using DesktopSafeView = ConcreteViewShadowNode<safeViewName, ViewProps, ViewEventEmitter>;
 inline constexpr char screenContainerName[] = "RNSScreenContainer";
 using DesktopScreenContainer = ConcreteViewShadowNode<screenContainerName, ViewProps, ViewEventEmitter>;
-#ifdef UNIKIT_CLAY
+#if defined(UNIKIT_CLAY) || defined(UNIKIT_SKIA)
 inline constexpr char stackName[] = "RNSScreenStack";
 inline constexpr char contentName[] = "RNSScreenContentWrapper";
 inline constexpr char headerName[] = "RNSScreenStackHeaderConfig";

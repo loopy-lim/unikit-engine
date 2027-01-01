@@ -1,20 +1,22 @@
 #include "mount.h"
-#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE) || defined(UNIKIT_SKIA)
 #include "desktop-components.h"
 #include "desktop-svg.h"
 #endif
-#ifdef UNIKIT_PORTABLE
+#if defined(UNIKIT_PORTABLE) || defined(UNIKIT_SKIA)
 void portableFocus(void *, int32_t, bool);
 #endif
 #ifdef UNIKIT_DESKTOP_COMPONENTS
 #include "desktop-overlays.h"
-#include "desktop-effects.h"
 #include <react/renderer/components/root/RootShadowNode.h>
 #endif
-#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_CLAY)
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_SKIA)
+#include "desktop-effects.h"
+#endif
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_CLAY) || defined(UNIKIT_SKIA)
 #include "desktop-gestures.h"
 #endif
-#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE) || defined(UNIKIT_SKIA)
 #include <react/renderer/components/scrollview/ScrollViewEventEmitter.h>
 #include <react/renderer/components/text/SelectableParagraphShadowNode.h>
 #endif
@@ -80,12 +82,14 @@ static std::vector<fb_text_run> textStyle(const AttributedString &s, fb_style &s
         fb_font_id(reinterpret_cast<const uint8_t *>(a.fontFamily.data()), a.fontFamily.size());
     const bool italic = a.fontStyle == FontStyle::Italic || a.fontStyle == FontStyle::Oblique;
     const float spacing = std::isnan(a.letterSpacing) ? 0 : a.letterSpacing;
+    const auto weightValue = uint32_t(a.fontWeight.value_or(FontWeight::Regular));
+    const auto weight = weightValue == uint32_t(FontWeight::Regular) ? 0u : weightValue;
+    const bool plainBold = weight == 0 || weight == uint32_t(FontWeight::Bold);
     const auto decoration = uint32_t(a.textDecorationLineType.value_or(TextDecorationLineType::None));
-    if (fragments.size() == 1 && !font && !italic && !decoration && spacing == 0) {
-      if (a.fontWeight >= FontWeight::Weight600)
-        style.bold_end = end;
+    if (fragments.size() == 1 && !font && !italic && !decoration && spacing == 0 && plainBold) {
+      style.bold_end = weight ? uint32_t(end) : 0u;
     } else {
-      runs.push_back({uint32_t(end), rgba(a.foregroundColor), uint32_t(a.fontWeight >= FontWeight::Weight600),
+      runs.push_back({uint32_t(end), rgba(a.foregroundColor), weight,
                       font, uint32_t(italic), a.fontSize, std::isnan(a.lineHeight) ? 0.f : a.lineHeight,
                       spacing, decoration, uint32_t(a.textDecorationStyle.value_or(TextDecorationStyle::Solid)),
                       rgba(a.textDecorationColor ? a.textDecorationColor : a.foregroundColor)});
@@ -137,7 +141,7 @@ TextMeasurement TextLayoutManager::measure(const AttributedStringBox &box, const
   });
 }
 
-#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_CLAY)
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_CLAY) || defined(UNIKIT_SKIA)
 LinesMeasurements TextLayoutManager::measureLines(const AttributedStringBox &box, const ParagraphAttributes &attrs,
                                                   const Size &size) const {
   const Size bounded{std::max(0.f, size.width), std::max(0.f, size.height)};
@@ -203,7 +207,7 @@ struct Mount {
   std::unordered_map<Tag, uint64_t> generations;
   uint64_t serial = 0;
   std::unordered_map<Tag, std::shared_ptr<const EventEmitter>> emitters;
-#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE) || defined(UNIKIT_SKIA)
   struct ScrollRegistration {
     ScrollViewShadowNode::ConcreteState::Shared state;
     double interval = 0;
@@ -261,7 +265,7 @@ struct Mount {
   }
 #endif
 
-#ifndef UNIKIT_PORTABLE
+#if !defined(UNIKIT_PORTABLE) && !defined(UNIKIT_SKIA)
   std::vector<std::weak_ptr<const EventEmitter>> observed;
 #endif
   void apply(const MountingTransaction &transaction, void *frameContext = nullptr) {
@@ -301,11 +305,11 @@ struct Mount {
                        .generation = generations.at(view.tag)};
       if (view.componentHandle == ViewShadowNode::Handle())
         item.kind = 1;
-#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_CLAY)
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_CLAY) || defined(UNIKIT_SKIA)
       else if (isDesktopGestureComponent(view.componentHandle))
         item.kind = 1;
 #endif
-#ifdef UNIKIT_CLAY
+#if defined(UNIKIT_CLAY) || defined(UNIKIT_SKIA)
       else if (view.componentHandle == DesktopStack::Handle() || view.componentHandle == DesktopContent::Handle())
         item.kind = 1;
       else if (view.componentHandle == DesktopStackHeader::Handle()) {
@@ -315,7 +319,7 @@ struct Mount {
         item.screen_hidden = true;
       }
 #endif
-#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE) || defined(UNIKIT_SKIA)
       else if (view.componentHandle == DesktopScreen::Handle())
         item.kind = 8;
       else if (view.componentHandle == DesktopRefresh::Handle())
@@ -336,7 +340,7 @@ struct Mount {
       else if (view.componentHandle == DesktopContextMenu::Handle())
         item.kind = 10;
 #endif
-#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE) || defined(UNIKIT_SKIA)
       else if (view.componentHandle == SelectableParagraphShadowNode::Handle())
         item.kind = 2;
       else if (view.componentHandle == ScrollContentViewShadowNode::Handle() ||
@@ -355,7 +359,7 @@ struct Mount {
       else
         throw std::runtime_error(view.componentName);
       if (change.type == M::Create || change.type == M::Update) {
-#ifndef UNIKIT_PORTABLE
+#if !defined(UNIKIT_PORTABLE) && !defined(UNIKIT_SKIA)
         if (change.type == M::Create)
           observed.emplace_back(view.eventEmitter);
 #endif
@@ -397,7 +401,7 @@ struct Mount {
         item.pointer_events = static_cast<uint32_t>(props.pointerEvents);
         item.cursor = static_cast<uint32_t>(props.cursor);
         accessibility(props, item, bytes);
-#ifdef UNIKIT_DESKTOP_COMPONENTS
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_SKIA)
         auto payload = [&](uint32_t &offset, uint32_t &length, auto write) {
           const size_t start = bytes.size();
           write();
@@ -470,7 +474,7 @@ struct Mount {
           item.actions_len = bytes.size() - item.actions_offset;
         }
 #endif
-#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE) || defined(UNIKIT_SKIA)
         if (item.kind == 8) {
           const auto active = static_cast<const ScreenProps &>(*view.props).activityState;
           if (active != 0 && active != 1 && active != 2)
@@ -484,7 +488,7 @@ struct Mount {
           item.style.text_rgba = spinner.animating ? rgba(spinner.color) : 0;
         }
 #endif
-#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE) || defined(UNIKIT_SKIA)
         if (item.kind == 6) {
           const auto &input = static_cast<const TextInputProps &>(*view.props);
           if (input.text.size() > FB_MAX_INPUT_BYTES)
@@ -514,7 +518,7 @@ struct Mount {
           } else {
             append(item, input.text);
           }
-          item.input_bold = attr.fontWeight >= FontWeight::Weight600;
+          item.input_bold = uint32_t(attr.fontWeight.value_or(FontWeight::Regular)) >= uint32_t(FontWeight::Weight600) ? 1u : 0u;
         }
         if (item.kind == 5) {
           const auto &scroll = static_cast<const ScrollViewProps &>(*view.props);
@@ -593,7 +597,7 @@ struct Mount {
       if (change.type == M::Delete) {
         generations.erase(view.tag);
         emitters.erase(view.tag);
-#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE) || defined(UNIKIT_SKIA)
         scrollStates.erase(view.tag);
         remote.erase(view.tag);
 #endif
@@ -603,7 +607,7 @@ struct Mount {
 #endif
       }
     }
-#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE) || defined(UNIKIT_SKIA)
     std::unordered_map<std::string_view, uint32_t> offsets;
     for (auto index : imageUpdates) {
       const auto &view = transaction.getMutations()[index].newChildShadowView;
@@ -636,7 +640,7 @@ struct Mount {
                    results.data()};
     if (fb_mount(frameContext ? frameContext : ctx, &batch))
       throw std::runtime_error("Rust rejected mounting transaction");
-#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE) || defined(UNIKIT_SKIA)
     for (size_t i = 0; i < results.size(); ++i) {
       const auto &change = transaction.getMutations()[imageUpdates[i]];
       const auto &view = change.newChildShadowView;
@@ -792,7 +796,7 @@ MountSink makeMount(void *ctx, uint64_t epoch) {
           emitter->onTouchCancel(event);
         return true;
       },
-#ifdef UNIKIT_PORTABLE
+#if defined(UNIKIT_PORTABLE) || defined(UNIKIT_SKIA)
       {}
 #else
       [mount]() -> size_t {
@@ -802,7 +806,7 @@ MountSink makeMount(void *ctx, uint64_t epoch) {
                              [](auto &ref) { return !ref.expired(); });
       }
 #endif
-#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE)
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE) || defined(UNIKIT_SKIA)
       ,
       [mount](const fb_scroll &s) -> std::optional<ScrollEvent> {
         if (s.epoch != mount->epoch || !mount->generations.contains(s.tag) ||
@@ -846,7 +850,7 @@ MountSink makeMount(void *ctx, uint64_t epoch) {
       },
       [mount](const DesktopCommands::Entry &entry, const std::shared_ptr<const EventEmitter> &emitter) {
         if (const auto *focus = std::get_if<DesktopCommands::Focus>(&entry.command)) {
-#ifdef UNIKIT_PORTABLE
+#if defined(UNIKIT_PORTABLE) || defined(UNIKIT_SKIA)
           auto it = mount->emitters.find(focus->tag);
           if (it != mount->emitters.end() && it->second == emitter &&
               std::dynamic_pointer_cast<const TextInputEventEmitter>(emitter))
@@ -878,7 +882,7 @@ MountSink makeMount(void *ctx, uint64_t epoch) {
             throw std::runtime_error("Text command delivery failed");
           return;
         }
-#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_CLAY)
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_CLAY) || defined(UNIKIT_SKIA)
         if (!std::holds_alternative<fb_scroll_command>(entry.command)) return;
         auto command = std::get<fb_scroll_command>(entry.command);
         if (!mount->scrollStates.contains(command.tag) || mount->emitters.at(command.tag) != emitter)

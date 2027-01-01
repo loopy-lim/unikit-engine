@@ -3,6 +3,35 @@
   const timers = new Map();
   const frames = new Map();
   const idle = new Map();
+  const reportFatal = globalThis.__unikitReportFatal;
+  delete globalThis.__unikitReportFatal;
+  const errorText = error => {
+    if (error == null) return 'Unknown error';
+    if (typeof error === 'string') return error;
+    if (typeof error.message === 'string') return error.message;
+    return String(error);
+  };
+  const errorStack = error => {
+    if (!error || typeof error !== 'object') return '';
+    const raw = error.extraData?.rawStack ?? error.stack;
+    if (typeof raw === 'string') return raw;
+    if (Array.isArray(raw)) return raw.map(frame => typeof frame === 'string' ? frame : `${frame.methodName ?? ''} (${frame.file ?? ''}:${frame.lineNumber ?? ''}:${frame.column ?? ''})`).join('\n');
+    return raw == null ? '' : String(raw);
+  };
+  const fatal = error => {
+    if (!reportFatal) return;
+    const title = String(error?.name || error?.title || 'Fatal JS Error');
+    reportFatal(title, errorText(error), errorStack(error));
+  };
+  if (reportFatal) {
+    if (globalThis.RN$handleException === undefined) {
+      globalThis.RN$handleException = (error, isFatal) => {
+        if (!isFatal) return false;
+        fatal(error);
+        return true;
+      };
+    }
+  }
   let dimensions, storage, id = 0, state = 'active';
   if (typeof globalThis.__openStorage === 'function') {
     Object.defineProperty(nativeModuleProxy, 'RNCAsyncStorage', {
@@ -293,10 +322,15 @@
       setStyle() {}, setHidden() {}, addListener() {}, removeListeners() {},
     },
     ExceptionsManager: {
-      reportFatalException(message) { throw new Error(message); },
+      reportFatalException(message, stack) {
+        if (reportFatal) fatal({name: 'Fatal JS Error', message, stack});
+        else throw new Error(message);
+      },
       reportSoftException(message) { globalThis.console?.warn(message); },
       reportException(error) {
-        if (error.isFatal !== false) throw new Error(error.message);
+        if (error?.isFatal === false) return;
+        if (reportFatal) fatal(error);
+        else throw new Error(error?.message ?? error);
       },
     },
   });
