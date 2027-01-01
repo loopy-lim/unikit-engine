@@ -2,15 +2,16 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { digest, inside, project, resolveEntry, resolveHost } from '../src/project.mjs';
 import { validPackageId } from '../src/package.mjs';
 import { linkEnvironment, linkTarget, listenScheme } from '../src/linking.mjs';
 import { appFonts, assetResponse, hostEnvironment, launchWindows, mergeFonts, run, stageAssets, transformVersion } from '../src/runtime.mjs';
+import { runRust, watchBundle } from '../src/rust.mjs';
 
 function temporary(t) {
   const dir = mkdtempSync(join(tmpdir(), 'unikit-test-'));
@@ -28,14 +29,17 @@ test('engine CLI keeps the desktop alias and checks platform before reading the 
     assert.equal(help.status, 0);
     assert.ok(help.stdout.startsWith(`${name} `));
     assert.match(help.stdout, /--platform macos\|linux/);
-    assert.match(help.stdout, /Clay: default in the source checkout on macOS arm64\/x64, Linux x64 and Windows x64/);
+    assert.match(help.stdout, /Skia: default on Linux x64 in the source checkout\n/);
+    assert.match(help.stdout, /Clay: default in the source checkout on macOS arm64\/x64 and Windows x64; --engine clay selects it on Linux x64\n/);
+    assert.match(help.stdout, /--rustra-plugin PACKAGE\[,PACKAGE\.\.\.\] enables trusted installed plugins on Linux x64 Skia and Clay/);
     assert.match(help.stdout, /--engine legacy/);
+    assert.match(spawnSync(file, ['dev', '--help'], { encoding: 'utf8' }).stdout, /--engine skia\|clay\|rust\|legacy/, name);
   }
   const native = process.platform === 'darwin' ? 'macos' : 'linux';
   for (const [flags, pattern] of [
-    [['--platform', 'ios'], native === 'macos' ? /package.json/ : /requires macOS/],
+    [['--platform', 'ios'], /desktop-only/],
     [['--platform', 'windows'], process.platform === 'win32' ? /package.json/ : /requires a matching desktop host/],
-    [['--platform', 'android'], /package.json/],
+    [['--platform', 'android'], /desktop-only/],
     [['--platform', 'unknown'], /Unsupported platform/],
     [['--platform', native === 'linux' ? 'macos' : 'linux'], /requires a .* host/],
     [['--platform', native, '--platform', native], /--platform macos\|linux/],
@@ -699,4 +703,183 @@ test('only opted-in app executions receive the link target and scheme', t => {
   assert.equal(aot.status, 0, aot.stderr);
   assert.deepEqual(aot.calls.map(({ args, fb }) => [args[0] === 'compile' ? 'compile' : 'run', delivered({ fb })]),
     [['compile', [undefined, undefined, undefined]], ['run', [target(), 'app', undefined]]]);
+});
+
+test('watchBundle rebundles debounced source and asset changes atomically, ignores dependency trees and reports bundle errors', { skip: process.platform === 'win32' }, async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'unikit-watch-')));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'unikit-watch-out-')));
+  t.after(() => { rmSync(root, { recursive: true, force: true }); rmSync(dir, { recursive: true, force: true }); });
+  const write = (path, content) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, content); };
+  const touch = path => write(path, readFileSync(path, 'utf8') + '\n');
+  for (const path of ['index.js', 'src/app.tsx', 'assets/logo.png', 'node_modules/dep/index.js', '.git/config', 'README.md']) write(join(root, path), '');
+  write(join(dir, 'app.bundle.js'), 'v0');
+  mkdirSync(join(dir, 'assets'));
+  write(join(dir, 'assets/stale.png'), 'v0');
+  let builds = 0, failing = false;
+  const rebundle = async staging => {
+    const version = 'v' + ++builds;
+    if (failing) throw new Error('bundle exploded');
+    write(join(staging, 'app.bundle.js'), version);
+    write(join(staging, 'assets/logo.png'), version);
+  };
+  const lines = [];
+  const watcher = watchBundle({ root }, dir, rebundle, line => lines.push(line));
+  t.after(() => watcher.close());
+  const bundle = join(dir, 'app.bundle.js');
+  const current = () => readFileSync(bundle, 'utf8');
+  const until = async (predicate, label) => {
+    const deadline = Date.now() + 8000;
+    while (!predicate() && Date.now() < deadline) await delay(20);
+    assert.ok(predicate(), label);
+  };
+  const ino = statSync(bundle).ino;
+  touch(join(root, 'src/app.tsx'));
+  await until(() => current() === 'v1', 'source change never rebundled');
+  assert.notEqual(statSync(bundle).ino, ino, 'bundle was not replaced atomically');
+  assert.equal(readFileSync(join(dir, 'assets/logo.png'), 'utf8'), 'v1', 'rebundled assets were not swapped in');
+  assert.ok(!existsSync(join(dir, 'assets/stale.png')), 'stale assets were not pruned');
+  assert.match(lines.at(-1), /^UniKit: reloaded app\.bundle\.js in \d+\.\ds$/);
+  assert.deepEqual(readdirSync(dir).filter(name => name.startsWith('.reload-')), [], 'staging directory left behind');
+  for (const path of ['index.js', 'src/app.tsx', 'assets/logo.png']) touch(join(root, path));
+  await delay(700);
+  assert.equal(builds, 2, 'rapid changes were not debounced into one rebuild');
+  assert.equal(current(), 'v2');
+  for (const path of ['node_modules/dep/index.js', '.git/config', 'README.md']) touch(join(root, path));
+  await delay(700);
+  assert.equal(builds, 2, 'ignored paths triggered a rebuild');
+  failing = true;
+  touch(join(root, 'src/app.tsx'));
+  await until(() => lines.length >= 3, 'bundle error was never reported');
+  assert.equal(lines.at(-1), 'UniKit: reload failed: bundle exploded');
+  assert.equal(current(), 'v2', 'a failed bundle replaced the running one');
+  failing = false;
+  touch(join(root, 'src/app.tsx'));
+  await until(() => current() === 'v4', 'watcher stopped after a bundle error');
+  watcher.close();
+  touch(join(root, 'src/app.tsx'));
+  await delay(700);
+  assert.equal(builds, 4, 'closed watcher kept rebuilding');
+});
+
+test('watchBundle swaps assets before publishing the bundle, keeps the old bundle when publishing fails and recovers from a missing bundle directory', { skip: process.platform === 'win32' }, async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'unikit-watch-')));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'unikit-watch-out-')));
+  t.after(() => { rmSync(root, {recursive: true, force: true}); rmSync(dir, {recursive: true, force: true}); });
+  const write = (path, content) => { mkdirSync(dirname(path), {recursive: true}); writeFileSync(path, content); };
+  const source = join(root, 'index.js');
+  const bundle = join(dir, 'app.bundle.js');
+  const logo = join(dir, 'assets/logo.png');
+  const published = () => existsSync(bundle) && statSync(bundle).isFile() ? readFileSync(bundle, 'utf8') : null;
+  const leftovers = () => readdirSync(dir).filter(name => name.startsWith('.reload-'));
+  write(source, '');
+  write(bundle, 'v0');
+  let builds = 0;
+  const rebundle = async staging => {
+    const version = 'v' + ++builds;
+    write(join(staging, 'app.bundle.js'), version);
+    write(join(staging, 'assets/logo.png'), version);
+  };
+  const lines = [];
+  const watcher = watchBundle({root}, dir, rebundle, line => lines.push(line));
+  t.after(() => watcher.close());
+  const until = async (predicate, label) => {
+    const deadline = Date.now() + 8000;
+    while (!predicate() && Date.now() < deadline) await delay(20);
+    assert.ok(predicate(), label);
+  };
+  rmSync(bundle);
+  mkdirSync(join(bundle, 'occupied'), {recursive: true});
+  write(source, '// edited');
+  await until(() => lines.length === 1, 'failed bundle publish was never reported');
+  assert.match(lines[0], /^UniKit: reload failed: EISDIR/);
+  assert.equal(readFileSync(logo, 'utf8'), 'v1', 'assets were not swapped before the bundle was published');
+  assert.deepEqual(leftovers(), [], 'staging directory left behind');
+  rmSync(bundle, {recursive: true});
+  write(bundle, 'v0');
+  write(source, '// edited again');
+  await until(() => published() === 'v2', 'watcher stopped after a failed publish');
+  assert.equal(readFileSync(logo, 'utf8'), 'v2');
+  assert.match(lines.at(-1), /^UniKit: reloaded app\.bundle\.js in \d+\.\ds$/);
+  rmSync(dir, {recursive: true, force: true});
+  write(source, '// edited while the bundle directory is missing');
+  await until(() => lines.length === 3, 'missing bundle directory was never reported');
+  assert.match(lines.at(-1), /^UniKit: reload failed: ENOENT/);
+  assert.equal(builds, 2, 'bundler ran without a staging directory');
+  mkdirSync(dir);
+  write(bundle, 'v0');
+  write(source, '// edited after the bundle directory returned');
+  await until(() => published() === 'v3', 'watcher stayed busy after a missing bundle directory');
+  assert.equal(readFileSync(logo, 'utf8'), 'v3');
+  assert.deepEqual(leftovers(), []);
+});
+
+test('unikit dev with Skia runs the host with live reload, rebundles into the running bundle directory and stops the watcher with the host', { skip: process.platform === 'win32' }, async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'unikit-skia-dev-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const write = (path, content) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, content); };
+  const record = join(root, 'record');
+  const entries = () => existsSync(record) ? readFileSync(record, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)) : [];
+  write(join(root, 'package.json'), JSON.stringify({ name: 'skia-dev', main: 'index.js' }));
+  write(join(root, 'index.js'), '');
+  write(join(root, 'node_modules/metro/package.json'), '{"name":"metro"}');
+  write(join(root, 'node_modules/metro/index.js'), `let version = 0;
+exports.loadConfig = async ({ cwd }, defaults) => ({ ...defaults, projectRoot: cwd });
+exports.runBuild = async (config, { out }) => {
+  require('node:fs').appendFileSync(${JSON.stringify(record)}, JSON.stringify({ out }) + '\\n');
+  require('node:fs').writeFileSync(out, 'v' + ++version);
+  return { assets: [] };
+};`);
+  write(join(root, 'node_modules/@react-native/metro-config/package.json'), '{"name":"@react-native/metro-config"}');
+  write(join(root, 'node_modules/@react-native/metro-config/index.js'), `exports.setFrameworkDefaults = () => {};
+exports.getDefaultConfig = () => ({ watchFolders: [], resolver: {}, serializer: { getModulesRunBeforeMainModule: () => [], getRunModuleStatement: () => '' } });`);
+  write(join(root, 'node_modules/react-native/package.json'), '{"name":"react-native"}');
+  write(join(root, 'node_modules/react-native/setup-env.js'), '');
+  const bin = join(root, 'bin');
+  write(join(bin, 'unikit-skia'), `#!${process.execPath}
+import { appendFileSync, readFileSync, statSync } from 'node:fs';
+const log = entry => appendFileSync(${JSON.stringify(record)}, JSON.stringify(entry) + '\\n');
+const bundle = process.argv[3] + '/app.bundle.js';
+let ino = statSync(bundle).ino;
+log({ host: true, reload: process.env.UNIKIT_DEV_RELOAD, bundle: readFileSync(bundle, 'utf8') });
+setInterval(() => {
+  const next = statSync(bundle);
+  if (next.ino !== ino) { ino = next.ino; log({ bundle: readFileSync(bundle, 'utf8') }); }
+}, 20);
+process.on('SIGTERM', () => { log({ exit: true }); process.exit(0); });
+`);
+  chmodSync(join(bin, 'unikit-skia'), 0o755);
+  const runner = join(root, 'runner.mjs');
+  write(runner, `import { runRust } from ${JSON.stringify(pathToFileURL(fileURLToPath(new URL('../src/rust.mjs', import.meta.url))).href)};
+await runRust(JSON.parse(process.argv[2]));
+`);
+  const proc = spawn(process.execPath, [runner, JSON.stringify({ root, app: 'Skia', entry: 'index.js', desktopFabric: true, engine: 'skia', pluginDir: bin, data: join(root, 'data') })], { stdio: ['ignore', 'ignore', 'pipe'] });
+  t.after(() => proc.kill('SIGKILL'));
+  let errors = '';
+  proc.stderr.setEncoding('utf8').on('data', chunk => { errors += chunk; });
+  const until = async (predicate, label) => {
+    const deadline = Date.now() + 15000;
+    while (!predicate() && Date.now() < deadline) {
+      if (proc.exitCode !== null) throw new Error(`runner exited early (${proc.exitCode}): ${errors}`);
+      await delay(20);
+    }
+    assert.ok(predicate(), label);
+  };
+  await until(() => entries().some(entry => entry.host), 'host never started');
+  const host = entries().find(entry => entry.host);
+  assert.equal(host.reload, '1', 'live reload was not enabled for the host');
+  assert.equal(host.bundle, 'v1');
+  write(join(root, 'index.js'), '// edited');
+  await until(() => entries().some(entry => entry.bundle === 'v2'), 'source change never reached the running host');
+  assert.match(errors, /UniKit: reloaded app\.bundle\.js in \d+\.\ds/);
+  const outs = entries().filter(entry => entry.out).map(entry => entry.out);
+  assert.match(outs[0], /unikit-rust-[^/]+\/app\.bundle\.js$/);
+  assert.match(outs[1], /unikit-rust-[^/]+\/\.reload-[^/]+\/app\.bundle\.js$/);
+  write(join(root, 'node_modules/react-native/setup-env.js'), '// changed');
+  await delay(700);
+  assert.equal(entries().filter(entry => entry.out).length, 2, 'node_modules change triggered a rebuild');
+  proc.kill('SIGTERM');
+  const [code, signal] = await once(proc, 'close');
+  assert.deepEqual([code, signal], [0, null], errors);
+  assert.ok(entries().some(entry => entry.exit), 'SIGTERM was not forwarded to the host');
+  assert.ok(!existsSync(dirname(outs[0])), 'bundle directory left behind');
 });

@@ -24,7 +24,7 @@ const photos = json(join(picker, 'package.json')).name;
 const mmkv = join(root, 'examples/rustra-mmkv');
 const kv = json(join(mmkv, 'package.json')).name;
 const choices = [plugin, memory, storage, netinfo, photos, kv];
-const args = [app, '--rustra-plugin', choices.join(',')];
+const args = [app, '--engine', 'clay', '--rustra-plugin', choices.join(',')];
 const env = {...process.env, XDG_CACHE_HOME: join(tmp, 'cache'), XDG_DATA_HOME: join(tmp, 'data')};
 delete env.UNIKIT_DESKTOP_HOST;
 let build;

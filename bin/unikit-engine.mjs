@@ -14,7 +14,7 @@ const mac = process.platform === 'darwin';
 const platform = mac ? 'macos' : process.platform === 'win32' ? 'windows' : process.platform;
 const name = basename(process.argv[1], '.mjs');
 const legacy = mac ? 'patch, --target, --update-key, --update, --module, --aot' : 'link, --target, --url, --listen-urls, --allow-notifications, --windows, --inspect, --aot, UNIKIT_DESKTOP_HOST';
-const usage = `${name} ${mac ? '<doctor|build|run|dev|package|patch>' : '<doctor|build|run|dev|link|package>'} [project] [--platform macos|linux|windows|ios|android] [--engine clay|rust|legacy] ` +
+const usage = `${name} ${mac ? '<doctor|build|run|dev|package|patch>' : '<doctor|build|run|dev|link|package>'} [project] [--platform macos|linux|windows] [--engine skia|clay|rust|legacy] ` +
   (mac ? '[--entry FILE] [--app NAME] [build|run|package|patch: --output DIR] [patch: --version N --sign-key PRIVATE_PEM] [doctor|dev|build|package: --engine bun|jsc|hermes|hermes-rustra] [dev|build|package: --module PACKAGE] [build|package: --aot --id ID --update-key PUBLIC_PEM] [run: --update HTTPS_URL_OR_FILE]' : '[package: --id ID --output DIR [--target linux-x64|linux-arm64]] [--entry FILE] [--app NAME] [dev|run: --url URL] [dev|run: --listen-urls SCHEME] [dev|run: --allow-notifications] [dev|run: --windows 1..4] [link: --url URL|-] [dev: --aot | --inspect]');
 
 const help = `${name} [project]    Run a React Native app here or at ./path/to/app
@@ -25,17 +25,16 @@ ${name} installer    Create a Linux x64 installer from a package: DIR --output F
 ${name} doctor       Check the project and runtime
 
 Defaults: dev, current folder, current OS. No UniKit config file.
-Overrides: --platform macos|linux|windows|ios|android, --entry FILE, --app NAME
-Clay: default in the source checkout on macOS arm64/x64, Linux x64 and Windows x64
-Linux x64 Clay: RN Fabric on Hermes with Rustra. Mobile Clay: builds the app's own React Native project.
---rustra-plugin PACKAGE[,PACKAGE...] enables trusted installed plugins on Linux x64 Clay (repeatable).
---standalone selects the comparison Clay host on Linux x64, Android or iOS.
-Android ARM64: Clay on supported macOS and Linux build hosts. Set ANDROID_SERIAL for dev/run.
+Overrides: --platform macos|linux|windows, --entry FILE, --app NAME
+Skia: default on Linux x64 in the source checkout
+Clay: default in the source checkout on macOS arm64/x64 and Windows x64; --engine clay selects it on Linux x64
+Linux x64 Skia and Clay: RN Fabric on Hermes with Rustra.
+--rustra-plugin PACKAGE[,PACKAGE...] enables trusted installed plugins on Linux x64 Skia and Clay (repeatable).
+--standalone selects the comparison Clay host on Linux x64.
 First dev/build/package prepares missing hosts and Clay SDKs automatically. doctor is read-only.
-iOS Simulator: RN Fabric with Clay on Apple Silicon and Intel Macs. Set SIMULATOR_UDID for dev/run.
 Rust: --engine rust; default for Windows arm64
 Legacy: --engine legacy keeps the previous engine: Hermes/Rustra on macOS, the C++ host on Linux, Rust on Windows. The npm package, Linux ARM64 and these flags stay legacy: ${legacy}
-Rust package: --id ID --output DIR|APP.app|APP.apk
+Rust package: --id ID --output DIR|APP.app
 Use ${name} dev --help for all options.`;
 
 function checkedURL(raw, initial = false) {
@@ -89,8 +88,8 @@ async function main() {
   if (values.platform && values.platform.length !== 1) throw new Error(usage);
   const requested = values.platform?.[0] ?? platform;
   const route = resolveRoute({ engine: values.engine, command, values, requested, host: platform });
-  if (values['rustra-plugin'] && (route !== 'clay' || requested !== 'linux' || process.arch !== 'x64' || values.standalone)) throw new Error('--rustra-plugin requires Linux x64 Clay with Hermes');
-  if (values.standalone && (route !== 'clay' || !['android', 'ios', 'linux'].includes(requested))) throw new Error('--standalone requires Linux or mobile Clay');
+  if (values['rustra-plugin'] && (requested !== 'linux' || process.arch !== 'x64' || !(route === 'skia' || route === 'clay' && !values.standalone))) throw new Error('--rustra-plugin requires Linux x64 Skia or Clay with Hermes');
+  if (values.standalone && (route !== 'clay' || requested !== 'linux')) throw new Error('--standalone requires Linux Clay');
   if (route !== 'legacy') {
     values.engine = route;
     const {rustCommand} = await import('../src/rust-package.mjs');

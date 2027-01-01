@@ -13,9 +13,10 @@ import tempfile
 import zipfile
 
 
-EXECUTABLES = {'start', 'unikit-fabric', 'unikit-hermes'}
-REQUIRED = EXECUTABLES | {'app.bundle.js', 'runtime.json', 'init.js',
-                          'clay-sdk/lib/liblynx.so', 'clay-sdk/data/icudtl.dat'}
+SHARED = {'start', 'app.bundle.js', 'runtime.json', 'init.js'}
+ENGINE_FILES = {'skia': {'unikit-skia'},
+                'clay': {'unikit-fabric', 'unikit-hermes', 'clay-sdk/lib/liblynx.so', 'clay-sdk/data/icudtl.dat'}}
+EXECUTABLES = {'start', 'unikit-skia', 'unikit-fabric', 'unikit-hermes'}
 
 
 def validate(archive):
@@ -27,13 +28,16 @@ def validate(archive):
                 or name in names or name.split('/')[0] in ('menu.desktop', '.unikit-id')):
             raise ValueError(f'Unsafe package entry: {name!r}')
         names.add(name)
-    if not REQUIRED <= names or any(not archive.getinfo(n).file_size for n in REQUIRED):
+    if not SHARED <= names or any(not archive.getinfo(n).file_size for n in SHARED):
         raise ValueError('Incomplete Hermes Fabric package')
     info = json.loads(archive.read('runtime.json'))
-    expected = dict(target='linux', arch='x64', engine='clay', runtime='hermes-fabric')
-    if (not isinstance(info, dict) or info.get('packaging') is not True
-            or any(info.get(k) != v for k, v in expected.items())):
+    expected = dict(target='linux', arch='x64', runtime='hermes-fabric')
+    if (not isinstance(info, dict) or info.get('packaging') is not True or not isinstance(info.get('engine'), str)
+            or info['engine'] not in ENGINE_FILES or any(info.get(k) != v for k, v in expected.items())):
         raise ValueError('Expected a packaged Linux x64 Hermes Fabric app')
+    required = ENGINE_FILES[info['engine']]
+    if not required <= names or any(not archive.getinfo(n).file_size for n in required):
+        raise ValueError('Incomplete Hermes Fabric package')
     app, key = info.get('app'), info.get('id')
     if (not isinstance(key, str) or len(key) > 239 or '.' not in key
             or not all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', part)

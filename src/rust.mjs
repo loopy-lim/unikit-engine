@@ -1,7 +1,7 @@
 import {execFileSync, spawn} from 'node:child_process';
-import {accessSync, constants, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {accessSync, constants, copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, watch} from 'node:fs';
 import {constants as osConstants, release, tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {extname, join, sep} from 'node:path';
 import {createInterface} from 'node:readline';
 import {randomBytes} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
@@ -33,6 +33,7 @@ export function rustHost(name = 'unikit-engine', dir = debug) {
     return host;
   } catch {
     if (name === 'unikit-fabric' || name === 'unikit-hermes') throw new Error('Missing Clay host: run npm run clay:hermes in the UniKit source checkout');
+    if (name === 'unikit-skia') throw new Error('Missing Skia host: run npm run skia:linux in the UniKit source checkout');
     if (name === 'unikit-clay') throw new Error('Missing Clay host: run npm run clay:build in the UniKit source checkout');
     throw new Error('Missing Rust desktop host: run npm run rust:build in the UniKit source checkout');
   }
@@ -243,21 +244,72 @@ export async function runRust(p) {
       process.off('SIGINT', cancel);
       process.off('SIGTERM', cancel);
     }
-    await launchRust(p, dir);
+    await launchRust(p, dir, undefined, p.desktopFabric && p.engine === 'skia');
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
 }
 
+const reloadExtensions = new Set(['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.json', '.png', '.jpg', '.jpeg', '.gif', '.webp',
+  '.bmp', '.svg', '.ttf', '.otf', '.woff', '.woff2', '.mp3', '.wav', '.m4a', '.mp4']);
+const reloadIgnored = new Set(['node_modules', '.git', '.build', 'android', 'ios', 'dist', 'build', 'tmp']);
+const reloadDebounce = 300;
+
+export function watchBundle(p, dir, rebundle, log = line => console.error(line)) {
+  let timer, busy = false, queued = false, closed = false;
+  const watcher = watch(p.root, {recursive: true}, (_, name) => {
+    if (closed || !name || name.split(sep).some(part => reloadIgnored.has(part)) || !reloadExtensions.has(extname(name))) return;
+    clearTimeout(timer);
+    timer = setTimeout(rebuild, reloadDebounce);
+  });
+  watcher.on('error', error => log(`UniKit: reload watcher failed: ${error.message}`));
+  async function rebuild() {
+    if (busy) {
+      queued = true;
+      return;
+    }
+    busy = true;
+    const started = Date.now();
+    let staging;
+    try {
+      staging = mkdtempSync(join(dir, '.reload-'));
+      await rebundle(staging);
+      const assets = join(dir, 'assets');
+      const staged = join(staging, 'assets');
+      const previous = join(staging, 'previous-assets');
+      if (existsSync(assets)) renameSync(assets, previous);
+      try {
+        if (existsSync(staged)) renameSync(staged, assets);
+      } catch (error) {
+        if (existsSync(previous)) renameSync(previous, assets);
+        throw error;
+      }
+      renameSync(join(staging, 'app.bundle.js'), join(dir, 'app.bundle.js'));
+      log(`UniKit: reloaded app.bundle.js in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+    } catch (error) {
+      log(`UniKit: reload failed: ${error.message}`);
+    } finally {
+      try { if (staging) rmSync(staging, {recursive: true, force: true}); } catch {}
+      busy = false;
+      if (queued && !closed) {
+        queued = false;
+        clearTimeout(timer);
+        timer = setTimeout(rebuild, reloadDebounce);
+      }
+    }
+  }
+  return {close() {
+    closed = true;
+    clearTimeout(timer);
+    watcher.close();
+  }};
+}
+
 const grace = 3000;
 
-async function launchFabric(p, dir, binaries) {
-  const host = rustHost('unikit-fabric', binaries);
-  rustHost('unikit-hermes', binaries);
-  const sdk = (await import('./clay-sdk.mjs')).claySDK(binaries === p.pluginDir ? debug : binaries);
-  const child = spawn(host, [p.app, dir, join(p.data, 'storage.sqlite')], {
-    cwd: p.root, stdio: 'inherit', env: {...process.env, UNIKIT_CLAY_LIBRARY: sdk.library, UNIKIT_CLAY_ICU: sdk.icu},
-  });
+async function launchHost(p, dir, host, env, watch) {
+  const watcher = watch?.();
+  const child = spawn(host, [p.app, dir, join(p.data, 'storage.sqlite')], {cwd: p.root, stdio: 'inherit', env});
   const forward = signal => child.kill(signal);
   process.on('SIGINT', forward);
   process.on('SIGTERM', forward);
@@ -271,13 +323,28 @@ async function launchFabric(p, dir, binaries) {
       });
     });
   } finally {
+    watcher?.close();
     process.off('SIGINT', forward);
     process.off('SIGTERM', forward);
   }
 }
 
-export async function launchRust(p, dir, binaries = p.pluginDir ?? debug) {
-  if (p.desktopFabric) return launchFabric(p, dir, binaries);
+async function launchFabric(p, dir, binaries) {
+  const host = rustHost('unikit-fabric', binaries);
+  rustHost('unikit-hermes', binaries);
+  const sdk = (await import('./clay-sdk.mjs')).claySDK(binaries === p.pluginDir ? debug : binaries);
+  return launchHost(p, dir, host, {...process.env, UNIKIT_CLAY_LIBRARY: sdk.library, UNIKIT_CLAY_ICU: sdk.icu});
+}
+
+async function launchSkia(p, dir, binaries, dev) {
+  const env = dev ? {...process.env, UNIKIT_DEV_RELOAD: '1'} : process.env;
+  const rebundle = dev ? (await import('./portable-bundle.mjs')).bundlePortableApp : undefined;
+  const watch = !dev ? undefined : () => watchBundle(p, dir, staging => rebundle(p, staging, 'hermes'));
+  return launchHost(p, dir, rustHost('unikit-skia', binaries), env, watch);
+}
+
+export async function launchRust(p, dir, binaries = p.pluginDir ?? debug, dev = false) {
+  if (p.desktopFabric) return (p.engine === 'skia' ? launchSkia : launchFabric)(p, dir, binaries, dev);
   const imageRoot = mkdtempSync(join(tmpdir(), 'unikit-images-'));
   let child, lines, signaled;
   const detach = () => { lines?.close(); child?.stdin.end(); };

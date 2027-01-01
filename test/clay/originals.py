@@ -365,7 +365,7 @@ def check(project, name, scenarios, cycles, rounds, tab_stress, soak_seconds, pl
             env.pop(key, None)
         package = tmp/name
         cli = ['node', ROOT/'bin/unikit-engine.mjs']
-        options = []
+        options = ['--engine', 'clay']
         notes_plugin = plugin == 'notes'
         if plugin:
             project = shutil.copytree(project, tmp/'app', symlinks=True)
@@ -387,7 +387,7 @@ def check(project, name, scenarios, cycles, rounds, tab_stress, soak_seconds, pl
             for item in names:
                 pkg.setdefault('devDependencies', {})[item] = '1.0.0'
             manifest.write_text(json.dumps(pkg))
-            options = ['--rustra-plugin', ','.join(names)]
+            options = ['--engine', 'clay', '--rustra-plugin', ','.join(names)]
             if notes_plugin:
                 with (project/'notes-check.js').open('xb') as entry:
                     entry.write((ROOT/'test/clay/notes-check.js').read_bytes())

@@ -167,7 +167,7 @@ def exercise(tmp, display, server, ime):
     (project/'index.js').write_text(source.replace('TEST_PORT', str(port)).replace('TEST_HTTPS', https))
     package = tmp/'package'
     cli = ['node', ROOT/'bin/unikit-engine.mjs']
-    args = [project]
+    args = [project, '--engine', 'clay']
     sp.run([*cli, 'package', *args, '--id', 'dev.unikit.hermes', '--output', package], check=True, env=env)
     doctor = json.loads(sp.check_output([*cli, 'doctor', *args], env=env))
     assert doctor['runtime'] == 'hermes-fabric' and doctor['bridge'] == 'rustra'

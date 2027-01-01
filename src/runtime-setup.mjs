@@ -59,12 +59,14 @@ export async function prepareRuntime(target, clay, desktopFabric = false, projec
     return;
   }
   if (desktopFabric) {
-    const args = ['runtime/portable/build-clay-linux.sh'];
+    const skia = project?.engine === 'skia';
+    const args = [skia ? 'runtime/portable/build-skia-linux.sh' : 'runtime/portable/build-clay-linux.sh'];
     if (project?.pluginKey) {
       (await import('./rustra-plugins.mjs')).generateRustraCrate(project);
       args.push(project.pluginKey);
     }
     run('bash', args);
+    if (skia) return;
     return prepareSDK(false, true);
   }
   run('cargo', ['build', '--locked', '--quiet', '--manifest-path', manifest,

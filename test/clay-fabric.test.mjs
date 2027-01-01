@@ -133,12 +133,13 @@ test('external links cannot redirect native build edits into the source tree', {
   assert.throws(() => stageProject(source, join(source, 'out'), 'android'), /outside/);
 });
 
-test('mobile Clay rejects missing native projects before SDK bootstrap; comparison mode is explicit', t => {
+test('mobile Clay is rejected before SDK bootstrap, including standalone builds', t => {
   const {source} = fixture(t);
   const cli = (...args) => spawnSync(process.execPath, ['bin/unikit-engine.mjs', 'build', source, '--engine', 'clay', ...args], {encoding: 'utf8'});
   const android = cli('--platform', 'android');
   assert.equal(android.status, 1);
-  assert.match(android.stderr, /Missing native React Native project.*--standalone/);
+  assert.match(android.stderr, /desktop-only/);
+  assert.match(cli('--standalone', '--platform', 'ios').stderr, /desktop-only/);
   assert.doesNotMatch(android.stderr, /preparing|cargo|gradlew/);
-  assert.match(cli('--standalone', '--platform', 'windows').stderr, /--standalone requires Linux or mobile Clay/);
+  assert.match(cli('--standalone', '--platform', 'windows').stderr, /--standalone requires Linux Clay/);
 });

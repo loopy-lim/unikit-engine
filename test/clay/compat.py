@@ -24,8 +24,8 @@ def build(tmp):
     shutil.copy('/usr/share/fonts/liberation/LiberationMono-Regular.ttf', app/'assets/fonts/MonoAlias.ttf')
     sp.run(['bun', 'install', '--ignore-scripts', '--frozen-lockfile'], cwd=app, check=True)
     cli = ['node', ROOT/'bin/unikit-engine.mjs']
-    sp.run([*cli, 'build', app, '--output', tmp/'bundle'], check=True)
-    plan = json.loads(sp.check_output([*cli, 'doctor', app]))
+    sp.run([*cli, 'build', app, '--engine', 'clay', '--output', tmp/'bundle'], check=True)
+    plan = json.loads(sp.check_output([*cli, 'doctor', app, '--engine', 'clay']))
     adapters = {item['adapter'] for item in plan['nativePackages'] if item['support'] == 'partial'}
     assert {'RNSScreen', 'RNSVGSvgView', 'RNGestureHandlerModule', 'WorkletsModule', 'ReanimatedModule'} <= adapters
     return tmp/'bundle'

@@ -14,7 +14,7 @@ const example = join(root, 'examples/rustra-webview');
 const plugin = json(join(example, 'package.json')).name;
 const cli = join(root, 'bin/unikit-engine.mjs');
 const secrets = process.argv.includes('--keychain');
-const args = [app, '--rustra-plugin', secrets ? `${plugin},unikit-rustra-keychain` : plugin];
+const args = [app, '--engine', 'clay', '--rustra-plugin', secrets ? `${plugin},unikit-rustra-keychain` : plugin];
 const env = {...process.env, XDG_CACHE_HOME: join(tmp, 'cache'), XDG_DATA_HOME: join(tmp, 'data')};
 for (const key of ['DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'UNIKIT_DESKTOP_HOST']) delete env[key];
 let build;

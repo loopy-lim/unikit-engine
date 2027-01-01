@@ -14,15 +14,17 @@ export function clayCheckout(dir = root) {
 }
 
 export function resolveRoute({ engine, command, values, requested, host, arch = process.arch, env = process.env, checkout = clayCheckout() }) {
-  if (engine === 'clay' || engine === 'rust') return engine;
-  if (engine === 'legacy') return ['windows', 'ios', 'android'].includes(requested) ? 'rust' : 'legacy';
+  if (requested === 'android' || requested === 'ios') {
+    throw new Error('UniKit Engine is desktop-only. Use React Native tooling for Android and iOS.');
+  }
+  if (engine === 'clay' || engine === 'rust' || engine === 'skia') return engine;
+  if (engine === 'legacy') return requested === 'windows' ? 'rust' : 'legacy';
   if (engine !== undefined) return 'legacy';
-  if (requested === 'android') return checkout && host !== 'windows' && clayHosts.has(`${systems[host]}-${arch}`) ? 'clay' : 'rust';
-  if (requested === 'ios') return checkout && host === 'macos' && clayHosts.has(`darwin-${arch}`) ? 'clay' : 'rust';
   if (requested === 'windows' && host !== 'windows') return 'rust';
   if (requested === 'windows') return arch === 'x64' && checkout ? 'clay' : 'rust';
   if (requested !== host || !clayHosts.has(`${systems[host]}-${arch}`) || !checkout) return 'legacy';
   if (legacyCommands.has(command) || legacyFlags.some(flag => values[flag] !== undefined)) return 'legacy';
   if (requested === 'linux' && env.UNIKIT_DESKTOP_HOST) return 'legacy';
-  return 'clay';
+  if (requested === 'linux' && values.standalone) return 'clay';
+  return requested === 'linux' ? 'skia' : 'clay';
 }
