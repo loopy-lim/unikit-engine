@@ -41,6 +41,8 @@ Linux x64 기본 빌드는 `unikit-fabric`과 `unikit-hermes`를 모두 Release�
 
 ## 모바일 RN 프로젝트 통합
 
+> **종료한 실험** — 이 절부터 iOS Simulator 절까지는 과거 구현 기록이다. 현재 UniKit CLI는 Android·iOS 대상을 받지 않는다. 모바일 앱은 기존 React Native 도구로 빌드하고 실행한다. [중단 이유](../STATUS.md#모바일-clay-실험-종료)
+
 모바일에서 `--engine clay`는 앱의 RN 런타임, Fabric, TurboModule, autolinking, codegen을 그대로 사용한다. `src/fabric-mobile.mjs`가 설치된 의존성까지 임시 폴더에 복사해 그 안에서만 빌드한다. 앱 자체의 빌드 스크립트와 모듈을 실행하므로 신뢰하는 프로젝트에서만 사용한다. 앱 밖을 가리키는 심볼릭 링크, 커스텀 진입 Activity 등은 지원하지 않는다. 앱의 네이티브 프로젝트가 없으면 실패한다. 앱을 통째로 대체하는 비교용 호스트는 명시적으로 `--standalone`을 지정해야 한다.
 
 앱의 JS 엔진 설정은 바꾸지 않는다. Hermes를 쓰는 앱에서는 Hermes가 JS를 실행하고 RN과 Fabric이 이벤트·접근성·Yoga 레이아웃·스크롤·애니메이션을 담당한다. Android와 iOS의 `renderer` 빌드는 이미 배치된 `view`·`text`·`raw-text` 트리(`commit`)와 프레임 처리 요청(`tick`)만 받는다. `runtime/rust/clay/src/fabric.lynxml`은 그리기 명령을 반영하고 커밋 번호를 돌려준다. 입력·키보드·스크롤 명령, 독립 애니메이션과 이미지 로더, 네트워크·저장소는 이 브리지에 포함하지 않는다. `TextInput`과 이미지는 앱의 네이티브 뷰를 사용한다.

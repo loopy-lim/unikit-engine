@@ -2,7 +2,11 @@
 
 UniKit Engine은 개발 중인 실험판이다. Linux와 macOS 호스트의 지원 범위가 다르다. 카운터 예제, ABI 검사, 앱 실행을 서로 다른 검증 단계로 구분한다.
 
-## 앱의 React Native 런타임을 유지하는 모바일 Clay 경로
+## 모바일 Clay 실험 종료
+
+UniKit Engine의 실행·빌드 대상은 macOS, Linux, Windows다. 기존 모바일 RN 앱을 데스크톱에서 실행하는 것이 목표이며 Android와 iOS 앱 자체는 기존 RN 도구로 빌드한다.
+
+Android와 iOS Simulator에서 Clay로 그리는 경로를 시험했다. Android 실기기에서는 GPU에 직접 그려도 목록 스크롤이 60 FPS에 미치지 못했다. 모바일에서는 이미 RN이 네이티브 화면과 입력을 처리하므로 별도 렌더링 경로를 유지할 이점이 작다고 판단했다. 아래 모바일 관련 내용은 과거 실험 기록이며 현재 지원 범위가 아니다.
 
 Android는 RN 0.89.1의 표준 Gradle 프로젝트와 UzRatesApp 소스·의존성을 조합한 테스트 앱에서 확인했다. 원본 UzRatesApp의 불완전한 `android/`를 그대로 빌드했다는 뜻은 아니다. 빌드한 ARM64 APK를 API 35 x86_64 전용 에뮬레이터에서 `libndk_translation`으로 실행했다. RN과 Hermes, Fabric, Screens·Safe Area의 codegen, 실제 AsyncStorage를 사용했다. 설정 탭의 다크 모드 변경과 스크롤, 프로세스 종료 후 복원을 확인했다. 원격 환율 데이터 로드는 확인하지 못했다.
 
@@ -12,9 +16,20 @@ iOS는 Xcode 26에서 RN 0.89.1 템플릿을 사용했다. CocoaPods가 AsyncSto
 
 별도의 iOS 템플릿에 UzRatesApp 소스와 의존성을 넣고 네이티브 등록명을 맞췄다. `--engine`·`--entry`·`--id` 없이 `package`와 `run`으로 실행해 설정에서 다크 모드를 선택하고 Converter 탭으로 전환한 뒤 재실행해 테마가 유지됨을 확인했다. `Retry`의 마지막 글자가 잘리던 문제를 수정하고 화면에서 확인했다. 원격 환율은 불러오지 못했다. 두 iOS 테스트 프로젝트 모두 설치된 의존성을 포함한 파일 해시가 빌드 전후 일치했다.
 
-## Linux x64 기본 경로: RN + Hermes + Fabric + Yoga → Clay
+## Linux x64 기본 경로: RN + Hermes + Fabric + Yoga → Skia (`unikit-skia`)
 
-`npm run test:clay:hermes`로 RN 0.89.1의 AppRegistry 자동 선택, Hermes와 Fabric 초기화, Rustra `runtimeInfo`, Yoga의 창 크기별 배치, Rust 네트워크의 루프백 XHR·`fetch` 응답을 확인했다. Xvfb에서 이동한 패키지의 `start`와 CLI `run`을 실행해 클릭, RN 네이티브 투명도 애니메이션, 번들 PNG와 `Image.getSize`, 휠과 영역 잘림, 즉시 `scrollTo`, 애니메이션 `scrollToEnd`, 재실행 후 저장값 복원을 검사했다.
+소스 체크아웃의 Linux x64 기본 엔진은 단일 프로세스 `unikit-skia` (`--engine skia`)다. Hermes, React Native Fabric·Yoga, Rustra, `SkParagraph` 텍스트 측정·그리기, Skia 래스터·효과(`skia-effects.cpp`), `winit`·`accesskit_winit` 창 호스트를 한 실행 파일로 통합해 IPC 직렬화와 Base64 이미지 변환을 없앴다.
+
+- `npm run skia:linux`는 `runtime/portable/setup-skia-linux.sh`로 고정 SHA-256의 `rust-skia/skia-binaries` 0.159.0과 `m159.1` 헤더를 자동 준비(기존 캐시 우선)한 뒤 `unikit-skia`를 빌드한다. 클린 환경(`env -i`, 빈 `HOME`, `.build/cargo` 없음)에서 다운로드·검증·컴파일을 확인했고, 손상된 캐시 파일이 체크섬 실패 뒤 제거되고 재다운로드·재검증되는지는 격리 임시 캐시 하네스로 확인했다. 둘 다 `npm test`에 포함되지 않는다.
+- `npm run test:skia:hermes -- --ime`: 기본 엔진 `doctor`, 6종 라이선스(`HERMES`/`RN`/`REANIMATED`/`WORKLETS`/`RUSTRA`/`SKIA`) 패키지 구성, 이동한 패키지 `./start` 실행, 클릭, RN `Animated`, 번들 PNG·`Image.getSize`, 휠·영역 잘림, `scrollTo`/`scrollToEnd`, Reanimated `withTiming`·`scheduleOnRN`, UTF-16 제어 입력·커서·클립보드·Fcitx5 두벌식 조합/확정, `Ctrl+R` 리로드 뒤 저장값 복원과 입력, 저장값 재실행 복원, 그리고 Skia 시각 요소(`dashed`/`dotted` 테두리, `boxShadow`, `filter` `blur`/`brightness`, `ActivityIndicator`, `ScrollView` 스크롤바, `overflow: hidden` + `transform` 잘림, 문단 줄바꿈 높이)를 Xvfb에서 확인한다. 같은 세션에서 형제 `Modal` 두 개를 동시에 띄워 둘 다 그려지는지, 겹친 영역에서 두 번째(최상위) 모달이 위인지, 최상위 모달의 버튼 클릭과 `TextInput` 포커스·입력, 해제 뒤 남은 모달의 클릭을 확인한다. `--ime`에서는 일반 입력란 → `secureTextEntry` → 일반 입력란 순서로 한글을 조합해 보안 입력란의 `onChangeText`가 한 번도 호출되지 않고 입력란이 비어 있는지, 그 뒤 일반 입력란에서 다시 `한글`이 확정되는지(XIM IC 유지)를 확인한다. 사전 패키지 인자는 이 구성 요소가 든 번들이어야 한다.
+- `npm run test:skia:compat`: 전용 Worklets/Reanimated UI 스레드에서 Gesture Handler 탭·롱프레스·팬, `withTiming` 중단·`withSpring` 완료, 스크롤 경쟁, native-stack 기본·사용자 지정 헤더 및 뒤로 가기, SVG `Defs` 선형·방사형 그라데이션, `@2x` JPEG, 정적 WebP, 번들 TTF를 확인했다.
+- `npm run test:skia:plugins`: `--rustra-plugin`으로 선택한 외부 패키지를 `unikit-skia` 호스트에 연결해 `doctor`·패키징·호스트 불일치 거부·Hermes→Rustra→Fabric 커밋을 Xvfb에서 확인했다.
+- 구현과 검증 계층을 구분한다. `cargo test -p unikit-skia-window`는 AT-SPI JSON → `accesskit` 트리 변환과 잘못된 그래프 거부(빈 `nodes`, 없는 `rootId`, 미등록·중복 자식, 루트를 자식으로 참조, 중복 노드, 순환), 고아 노드 제거와 포커스의 루트 폴백, Wayland `set_ime_allowed(true/false)` 전환과 X11 IC를 한 번만 만들고 해제하지 않는 규칙, `ime_allowed`가 꺼진 동안 `Ime` 이벤트가 호스트에 전달되지 않는 관문을 단위 검사한다. `npm test`는 `watchBundle`의 디바운스·원자 교체·에러 로그, 에셋 교체가 `app.bundle.js` 게시보다 앞서고 게시 실패 때 기존 번들이 유지되는지, 번들 디렉터리가 사라진 뒤 복구, 그리고 `unikit dev`의 Skia 호스트 리로드를 검사한다. 530ms 커서 깜빡임, 클릭 커서 이동·더블/트리플 클릭·마우스 드래그·Shift 선택, Fontconfig 다중 굵기(`fontWeight` 100–900, `Noto Sans` 기준 200/400/500/700/900 구분), 치명적 JS 예외용 Skia RedBox 오버레이와 `unikit_host_reload`는 별도 하네스로 확인했으며 위 세 검사 명령에 포함되지 않는다. `accesskit_winit` AT-SPI 트리·액션(`Focus`/`Click`) 연결은 단위 검사까지만이며 실제 AT-SPI D-Bus 클라이언트 왕복은 미검증이다.
+- GPU 출력: 기본값은 CPU Skia + `softbuffer`이며 `UNIKIT_SKIA_GPU=1`로 Vulkan Ganesh·`VkSwapchainKHR` 직접 출력(CPU `readPixels` 없음)을 켠다. Xlib `VkSwapchainKHR` 직접 출력·리사이즈·분리는 사설 `Xwayland :2` + RADV 하네스에서 확인했고, DRI3가 없는 Xvfb에서는 자동으로 `softbuffer`로 폴백함을 확인했다. 실기기 Wayland/Xcb 스왑체인 출력과 실기기 Wayland `zwp_text_input_v3` IME, macOS·Windows 네이티브 실행은 미검증이다.
+
+## Linux x64 비교 경로: RN + Hermes + Fabric + Yoga → Clay (`--engine clay`)
+
+`--engine clay`로 기존 두 프로세스(`unikit-fabric` + `unikit-hermes` + Lynx Clay) 경로를 명시 선택할 수 있다. `npm run test:clay:hermes`로 RN 0.89.1의 AppRegistry 자동 선택, Hermes와 Fabric 초기화, Rustra `runtimeInfo`, Yoga의 창 크기별 배치, Rust 네트워크의 루프백 XHR·`fetch` 응답을 확인했다. Xvfb에서 이동한 패키지의 `start`와 CLI `run`을 실행해 클릭, RN 네이티브 투명도 애니메이션, 번들 PNG와 `Image.getSize`, 휠과 영역 잘림, 즉시 `scrollTo`, 애니메이션 `scrollToEnd`, 재실행 후 저장값 복원을 검사했다.
 
 - Reanimated 4.8.1과 Worklets 0.14.1: `withTiming`으로 이동하는 뷰의 중간·마지막 픽셀, UI Worklet에서 `scheduleOnRN`으로 보낸 완료 콜백, 스크롤 핸들러, 애니메이션 도중 창 종료를 확인했다. 별도 UI 스레드에서의 독립 실행과 레이아웃 애니메이션은 검증하지 않았다.
 - `npm run test:clay:compat`: Gesture Handler 3.5.1에서 탭·롱프레스·팬, `withTiming` 중단과 `withSpring` 완료, 수동 활성화와 스크롤 경쟁을 확인했다. React Navigation의 native-stack 7.21.2와 Screens 4.31.0에서 전환 효과를 끄고 기본 헤더의 제목·뒤로 가기 아이콘·색상과 사용자 지정·숨김 헤더를 검사했다. 애니메이션 중 화면 이동과 복귀 후 상태 유지도 확인했다. SVG 15.16.2의 원·경로·사각형·뷰박스·잘림, `Defs`의 선형·방사형 그라데이션, 정적 WebP와 번들 TTF 별칭을 픽셀로 검사했다.

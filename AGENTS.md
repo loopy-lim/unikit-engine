@@ -56,7 +56,9 @@
 
 이식 중에는 플랫폼별 실제 경로와 검증 범위를 구분한다. `src/rust.mjs`의 Node/V8 앱 실행과 `runtime/rust/clay/src/bridge.lynxml`의 입력·레이아웃 처리는 기존 독립 호스트의 구현이다. 새 기본 경로에서 사용하지 않는다. 복잡한 네이티브 연산은 Rust에 두고 앱 JS에서 필요한 기능은 `runtime/portable/core/`의 Rustra 명령으로 노출한다. 최적화는 실제 병목과 변경 전후 동작을 확인한 뒤 적용한다.
 
-Linux x64는 `runtime/rust/fabric/`이 창·입력·픽셀 표시를 맡고 `runtime/portable/clay.cpp`가 Hermes, RN과 Rustra를 실행한다. `runtime/portable/clay-tree.cpp`가 마운트된 장면을 `fabric.lynxml`로 보낸다. 데스크톱에서는 커밋 번호를 보내지 않고 Lynx 네이티브 모듈을 호출하지 않는다. Linux의 `image`는 Rust에서 검증한 번들 PNG·JPEG 바이트만 인라인으로 전달한다. 외부 주소나 파일 경로를 Clay의 `src`로 넘기지 않는다. SVG는 허용한 Fabric 도형·숫자·색상·경로만 직렬화한다. 폰트는 번들 내부 파일을 검증하고 측정과 표시 양쪽에 같은 패밀리를 등록한다. 모바일은 커밋 번호로 수신을 확인한다. macOS·Windows의 소스 체크아웃 Clay 경로는 아직 독립 호스트다.
+Linux x64 기본 경로는 단일 프로세스 `unikit-skia`(`--engine skia`)다. `runtime/rust/skia-window/`가 `winit` 창·입력·`accesskit_winit` AT-SPI·`softbuffer` 폴백·리로드 감시를 맡고, `runtime/portable/linux-skia.cpp`가 Hermes·RN Fabric·Yoga·Rustra·전용 Worklets UI 스레드와 Skia(`scene.cpp`, `skia-effects.cpp`, `linux-fonts.cpp`, `linux-vulkan.cpp`)를 같은 프로세스에서 실행한다. `UNIKIT_SKIA_GPU=1`이면 `VkSwapchainKHR` 직접 출력을 사용하고 지원되지 않으면 `softbuffer`로 자동 폴백한다.
+
+Linux x64의 `--engine clay` 비교 경로는 `runtime/rust/fabric/`이 창·입력·픽셀 표시를 맡고 `runtime/portable/clay.cpp`가 Hermes, RN과 Rustra를 실행한다. `runtime/portable/clay-tree.cpp`가 마운트된 장면을 `fabric.lynxml`로 보낸다. 데스크톱에서는 커밋 번호를 보내지 않고 Lynx 네이티브 모듈을 호출하지 않는다. Linux Clay의 `image`는 Rust에서 검증한 번들 PNG·JPEG 바이트만 인라인으로 전달한다. 외부 주소나 파일 경로를 Clay의 `src`로 넘기지 않는다. SVG는 허용한 Fabric 도형·숫자·색상·경로만 직렬화한다. 폰트는 번들 내부 파일을 검증하고 측정과 표시 양쪽에 같은 패밀리를 등록한다. 모바일은 커밋 번호로 수신을 확인한다. macOS·Windows의 소스 체크아웃 Clay 경로는 아직 독립 호스트다.
 
 Linux x64·모바일의 `--standalone`, `--engine rust`, `--engine legacy`는 별도 경로다. 한 경로의 검사 결과를 다른 경로의 지원 근거로 쓰지 않는다. 경로 선택은 `src/engine-defaults.mjs`와 `src/rust-package.mjs`에서 확인한다.
 
@@ -75,6 +77,6 @@ Linux x64·모바일의 `--standalone`, `--engine rust`, `--engine legacy`는 �
 
 - 저장소 루트에서 `npm test`를 실행한다. Rust 변경은 `cargo test --locked --manifest-path runtime/rust/Cargo.toml --workspace`도 실행한다. 데스크톱에서 통과해도 모바일 전용 코드는 별도로 빌드해야 한다.
 - 모바일 렌더러를 바꾸면 [모바일 통합 검사](docs/clay.md#모바일-rn-프로젝트-통합)에 따라 전용 에뮬레이터의 `ANDROID_SERIAL`을 지정해 `node test/clay/fabric-android.mjs <앱 경로>`, 전용 iPhone Simulator의 `SIMULATOR_UDID`를 지정해 `node test/clay/fabric-ios.mjs <앱 경로> --ui`를 실행한다. RN·Hermes 실행, 실제 픽셀, 탭, 스크롤, 입력, 애니메이션, 재실행 후 저장값을 확인한다.
-- `npm run test:clay:compat`로 실제 UI Worklet과 스크롤의 우선순위, 화면 복귀와 SVG·폰트 출력을 검사한다. `npm run test:clay:plugins`는 외부 패키지의 Rustra 명령을 Hermes에서 호출한다.
+- Linux x64 기본 경로(Skia)는 `npm run test:skia:hermes`, `npm run test:skia:compat`, `npm run test:skia:plugins`로 검사한다. 입력 변경 시 `npm run test:skia:hermes -- --ime`으로 Fcitx5 조합과 확정도 확인한다.
 - macOS·Windows의 실험 경로는 `src/fabric-desktop-build.mjs`의 네이티브 빌드 훅, `src/fabric-desktop.mjs`가 만든 마운트 소스 사본, `runtime/fabric/desktop/UniKitMount.h`, `runtime/rust/fabric-desktop/`을 사용한다. Linux에서 `npm run test:clay:desktop-mount`가 통과해도 공통 변환·픽셀 검사에 한정한다. 플랫폼별로 실제 RN 앱을 빌드해 Hermes 실행, 표시, 입력, 네이티브 위젯 합성과 종료를 확인하기 전에는 기본 경로로 전환하지 않는다.
-- Linux x64 기본 경로는 `npm run test:clay:hermes`로 검사한다. 입력 변경 시 `npm run test:clay:hermes -- --ime`으로 Fcitx5 조합과 확정도 확인한다. `npm run test:clay:installed`는 SDK와 독립 호스트를 준비한 뒤 실행하는 별도 회귀 검사다. 빌드, ABI 검사, 기기에서 확인한 동작을 구분하고 실행하지 못한 검사는 명시한다. 지원 범위는 [STATUS.md](STATUS.md)를 기준으로 한다.
+- Linux x64 Clay 비교 경로는 `npm run test:clay:hermes`(입력 변경 시 `-- --ime`), `npm run test:clay:compat`, `npm run test:clay:plugins`로 검사한다. `npm run test:clay:installed`는 SDK와 독립 호스트를 준비한 뒤 실행하는 별도 회귀 검사다. 빌드, ABI 검사, 기기에서 확인한 동작을 구분하고 실행하지 못한 검사는 명시한다. 지원 범위는 [STATUS.md](STATUS.md)를 기준으로 한다.

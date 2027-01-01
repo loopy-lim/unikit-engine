@@ -1,5 +1,7 @@
 # RN + Rust 실행 경로
 
+> 현재 UniKit CLI는 데스크톱 전용이다. 아래 Android·iOS 빌드와 설치 설명은 종료한 실험의 기록이며 모바일 명령은 더 이상 동작하지 않는다.
+
 이 문서는 `--engine rust`의 자체 렌더러를 설명한다. 공식 SDK를 쓰는 [Clay 실행 경로](clay.md)는 RN 브리지와 서비스를 공유하지만 렌더러는 다르다.
 
 기존 앱의 `react-native` import와 `AppRegistry.registerComponent()`를 그대로 사용한다. UniKit이 직접 작성한 C++·Objective-C++ 호스트를 빌드하거나 로드하지 않는다. Node.js/V8과 React Native의 JS 렌더러 등 외부 런타임을 Rust로 다시 만든 것은 아니다. 기존 macOS Hermes + Rustra와 Linux 엔진은 `--engine legacy`로 선택한다. 소스 체크아웃에서 macOS ARM64·x64, Linux x64, Windows x64는 Clay가 기본이다.

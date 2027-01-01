@@ -1,8 +1,8 @@
 <p align="center">
-  <a href="https://unikit.ll3.kr/engine"><img src=".github/engine.svg" alt="UniKit Engine — 데스크톱과 모바일을 위한 React Native 엔진" width="100%" /></a>
+  <a href="https://unikit.ll3.kr/engine"><img src=".github/engine.svg" alt="UniKit Engine — 데스크톱을 위한 React Native 엔진" width="100%" /></a>
 </p>
 
-UniKit Engine은 기존 React Native 앱을 macOS와 Linux에서 웹뷰 없이 실행합니다. Android와 iOS Simulator에서는 앱의 React Native 런타임을 유지하고, Fabric이 배치한 뷰와 텍스트만 Clay로 그립니다.
+UniKit Engine은 기존 React Native 앱을 웹뷰 없이 데스크톱에서 실행하는 엔진입니다. 대상 플랫폼은 macOS, Linux, Windows입니다. Android와 iOS에서는 앱의 기존 React Native 빌드와 렌더러를 그대로 사용하세요.
 
 [제품 페이지](https://unikit.ll3.kr/engine) · [개발 문서](docs/README.md) · [지원 범위](STATUS.md) · [Starter 연결](https://unikit.ll3.kr/docs?topic=engine)
 
@@ -15,9 +15,9 @@ UniKit Engine은 기존 React Native 앱을 macOS와 Linux에서 웹뷰 없이 �
 | 환경 | 처음 한 번 | 앱 폴더에서 실행 |
 | --- | --- | --- |
 | macOS 26 이상 · Apple Silicon | [로컬 패키지 설치](#macos에서-앱-실행) | `npx unikit-engine` |
-| Linux x86_64 | [빌드 도구 준비](docs/clay.md#실행) | `/path/to/unikit-engine/bin/unikit dev` |
+| Linux x86_64 | [빌드 도구 준비](docs/skia.md) | `/path/to/unikit-engine/bin/unikit dev` |
 
-별도 설정 파일이나 초기화 명령 없이 현재 OS, 앱 이름과 진입점을 찾습니다. `doctor`는 설치 상태만 읽으므로 첫 실행 전에는 호스트나 SDK가 없다고 표시할 수 있습니다. 데스크톱에 구현이 없는 플랫폼 전용 모듈은 별도 연결이 필요할 수 있습니다. 모바일 Clay는 앱 자체의 React Native 프로젝트와 네이티브 모듈을 사용합니다.
+별도 설정 파일이나 초기화 명령 없이 현재 OS, 앱 이름과 진입점을 찾습니다. `doctor`는 설치 상태만 읽으므로 첫 실행 전에는 호스트나 SDK가 없다고 표시할 수 있습니다. 데스크톱에 구현이 없는 플랫폼 전용 모듈은 별도 연결이 필요할 수 있습니다.
 
 [UniKit Starter의 저장소 CLI](https://github.com/loopy-lim/unikit/tree/main/starter)를 사용한다면 `unikit engine`도 같은 동작을 합니다. `unikit dev desktop`은 Vite 앱을 Tauri 웹뷰로 여는 별도 명령입니다.
 
@@ -25,18 +25,16 @@ UniKit Engine은 기존 React Native 앱을 macOS와 Linux에서 웹뷰 없이 �
 
 | 환경 | 실행할 수 있는 범위 |
 | --- | --- |
-| Linux x86_64 | Metro 개발 모드, Fast Refresh, AOT 빌드·재실행, 앱 폴더 패키징, [Hermes Fabric 앱용 `.run` 설치 파일](docs/linux-installer.md) |
+| Linux x86_64 | 단일 프로세스 [Skia 기본 경로](docs/skia.md)(`RN + Hermes + Fabric + Yoga + Rustra + Skia`, `dev` 파일 감시 리로드, AT-SPI, `.run` 설치 파일), 비교용 `--engine clay`·`--engine legacy`(Metro·Fast Refresh·AOT) |
 | Linux ARM64 | 네이티브 ABI 검사, 실험용 빌드 경로와 교차 패키징. 앱 검사는 QEMU에서 수행 |
 | macOS | [C++ Fabric·Skia·Metal 호스트](docs/macos.md)로 로컬 npm 설치, `.app` 빌드와 DMG 설치 확인. 번들·HTTPS 이미지와 한글 두벌식 입력 지원 |
 | Windows | x64·ARM64 네이티브 ABI 검사, x64 Win32 카운터 예제. 실험용 Rust 호스트는 x64 교차 빌드 확인 |
-| iOS | Xcode와 CocoaPods로 기존 RN 프로젝트의 Simulator 앱을 빌드합니다. Apple Silicon과 Intel Mac 모두 소스 체크아웃에서 Clay가 기본입니다. |
-| Android | 앱의 Gradle 프로젝트로 빌드한 ARM64 APK. x86_64 에뮬레이터의 ARM 번역 모드에서 RN·Hermes, Clay 화면, 탭·스크롤·테마 설정 복원을 확인했습니다. |
 
-[macOS 사용법](docs/macos.md) · [Linux 사용법](docs/linux.md) · [런타임 빌드와 구조](runtime/README.md) · [Mac 예제](test/macos/README.md) · [Windows 예제](test/windows/README.md) · [ABI 검사](test/abi/README.md)
+[macOS 사용법](docs/macos.md) · [Linux Skia 기본 경로](docs/skia.md) · [Linux 사용법](docs/linux.md) · [런타임 빌드와 구조](runtime/README.md) · [Mac 예제](test/macos/README.md) · [Windows 예제](test/windows/README.md) · [ABI 검사](test/abi/README.md)
 
-## 기존 RN 앱을 Clay로 실행하기
+## 기존 RN 앱을 데스크톱에서 실행하기 (Linux Skia 기본 · macOS/Windows Clay)
 
-소스 체크아웃에서 macOS ARM64·x64, Linux x64, Windows x64의 기본 엔진은 Clay입니다. 앱 소스, Metro 설정, 앱 의존성은 바꾸지 않습니다. [네이티브 빌드 도구](docs/clay.md#실행)를 준비하고 아래처럼 엔진의 `bin`을 현재 셸의 PATH에 추가하세요. 첫 실행 때 엔진이 호스트와 패치된 Lynx 4.3.0 SDK를 빌드합니다. 앱에 UniKit을 설치할 필요는 없습니다.
+소스 체크아웃에서 Linux x64의 기본 엔진은 단일 프로세스 **Skia (`--engine skia`)**이며, macOS ARM64·x64와 Windows x64의 기본 엔진은 Clay입니다. 앱 소스, Metro 설정, 앱 의존성은 바꾸지 않습니다. 첫 실행 때 Linux x64는 [Skia 바이너리·헤더](docs/skia.md)와 `unikit-skia` 호스트를 자동 준비하며, `--engine clay`를 지정하면 기존 패치 Lynx 4.3.0 SDK 경로를 사용할 수 있습니다. 앱에 UniKit을 설치할 필요는 없습니다.
 
 ```sh
 export PATH="/path/to/unikit-engine/bin:$PATH"
@@ -46,22 +44,13 @@ unikit build --platform linux
 unikit run --platform linux
 ```
 
-Linux x64의 기본 Clay 경로는 **RN + Hermes + Fabric + Yoga**입니다. Rust 창이 입력을 RN 호스트에 전달하고, Clay는 이미 배치한 뷰와 텍스트를 그립니다. `unikit doctor`에서 `runtime: hermes-fabric`과 `bridge: rustra`를 확인할 수 있습니다. 기존 앱의 진입점과 Babel 설정을 사용합니다. [Reanimated·Worklets 호환 버전과 네이티브 모듈별 제한](docs/clay.md#linux-x64-기본-경로)을 먼저 확인하세요. 기존 Linux 독립 호스트는 각 명령에 `--standalone`을 붙여 선택합니다. macOS와 Windows의 소스 체크아웃 Clay 경로는 아직 Node/V8 독립 호스트입니다. [플랫폼 RN 빌드 훅과 오프스크린 프레임](docs/desktop-fabric.md)은 별도 실험 경로입니다.
+Linux x64의 기본 Skia 경로는 **RN + Hermes + Fabric + Yoga + Rustra + Skia** 단일 프로세스(`unikit-skia`)입니다. `unikit doctor`에서 `engine: skia`, `runtime: hermes-fabric`, `bridge: rustra`, `renderer: skia`를 확인할 수 있습니다. `unikit dev`는 소스 변경을 감시해 번들을 다시 만들고 실행 중인 창을 자동 리로드하며(`Ctrl+R` 수동 리로드 및 Skia RedBox 지원), 기본 CPU 래스터 외에 `UNIKIT_SKIA_GPU=1`로 Vulkan `VkSwapchainKHR` 직접 GPU 출력을 켤 수 있습니다. 기존 Clay 두 프로세스 경로는 `--engine clay`, 이전 Linux 독립 호스트는 `--standalone`으로 선택합니다. macOS와 Windows의 소스 체크아웃 Clay 경로는 아직 Node/V8 독립 호스트입니다. [플랫폼 RN 빌드 훅과 오프스크린 프레임](docs/desktop-fabric.md)은 별도 실험 경로입니다.
 
 Linux x64에서는 기존 RN 패키지의 JS API를 유지하면서 [외부 Rustra 플러그인](docs/rustra-plugins.md)으로 네이티브 기능을 추가할 수 있습니다. `unikit doctor`로 확인한 뒤 신뢰하는 패키지만 `--rustra-plugin 패키지명`으로 선택하세요. 선택한 Rust 코드와 빌드 스크립트는 사용자 권한으로 실행됩니다.
 
 데스크톱은 빌드할 OS에서 실행하세요. `unikit doctor`의 `nativePackages`는 앱이 선언한 네이티브 패키지와 연결 가능한 어댑터를 보여 줍니다. `adapter: null`은 플랫폼 구현이 연결되지 않았다는 뜻입니다.
 
-macOS ARM64와 Linux x64 컨테이너에서 RN 앱 실행·입력·패키지 재실행을 확인했습니다. Windows x64는 교차 빌드까지 확인했습니다. Android는 ARM64 APK를 생성합니다. iOS는 Simulator용이며 iPhone 실기기용이 아닙니다. `dev`와 `run`에는 부팅한 전용 시뮬레이터의 `SIMULATOR_UDID`를 지정하세요. [Clay 빌드·패키징과 제약](docs/clay.md)
-
-모바일에서는 앱의 `android/` 또는 `ios/` 프로젝트가 필요합니다. 임시 사본에서 빌드하며 앱의 RN 런타임, Fabric, autolinking, TurboModule을 유지합니다. Android는 Fabric이 배치한 뷰와 텍스트를 Lynx + Clay로 그립니다. 입력과 스크롤은 기존 RN 경로를 사용하고, 편집기·이미지 같은 네이티브 위젯은 별도 합성합니다. [구조와 제한](docs/clay.md#모바일-rn-프로젝트-통합)을 확인하세요.
-
-```sh
-unikit build --platform android --output ./Notes.apk
-ANDROID_SERIAL=emulator-5554 unikit run --platform android --output ./Notes.apk
-```
-
-기존 독립 Clay 호스트는 모바일 명령에 `--standalone`을 붙인 경우에만 사용합니다. 네이티브 프로젝트가 없거나 빌드가 실패해도 자동 전환하지 않습니다.
+macOS ARM64와 Linux x64 컨테이너에서 RN 앱 실행·입력·패키지 재실행을 확인했습니다. Windows x64는 교차 빌드까지 확인했습니다. [Clay 빌드·패키징과 제약](docs/clay.md)
 
 ## RN + Rust 엔진 미리 사용하기
 
@@ -72,13 +61,13 @@ npm run rust:build
 node bin/unikit-engine.mjs dev /path/to/app --engine rust
 ```
 
-`Switch`, `Modal`, `SafeAreaView`, `Alert.alert`는 `src/rn/`에서 React Native와 TypeScript로 구현했습니다. 기존 macOS 엔진에서도 사용합니다. `--engine rust`는 자체 렌더러로 장면을 유지하고 변경 영역만 다시 그립니다. 중첩 휠 스크롤, `scrollTo`·`scrollToEnd`, 번들 이미지 캐시를 지원합니다. Rust 데스크톱 경로에서 `TextInput`, 네트워크, SQLite 저장소와 실행 폴더 패키징을 사용할 수 있습니다. 기존 macOS·Linux 호스트는 `--engine legacy`로 선택합니다. GPU 합성, 접근성, 기본 모듈 및 배포 기능은 엔진별로 다릅니다. [모바일 및 패키징 명령](docs/rust.md#빌드와-설치)
+`Switch`, `Modal`, `SafeAreaView`, `Alert.alert`는 `src/rn/`에서 React Native와 TypeScript로 구현했습니다. 기존 macOS 엔진에서도 사용합니다. `--engine rust`는 자체 렌더러로 장면을 유지하고 변경 영역만 다시 그립니다. 중첩 휠 스크롤, `scrollTo`·`scrollToEnd`, 번들 이미지 캐시를 지원합니다. Rust 데스크톱 경로에서 `TextInput`, 네트워크, SQLite 저장소와 실행 폴더 패키징을 사용할 수 있습니다. 기존 macOS·Linux 호스트는 `--engine legacy`로 선택합니다. GPU 합성, 접근성, 기본 모듈 및 배포 기능은 엔진별로 다릅니다. [패키징 명령](docs/rust.md#빌드와-설치)
 
 ## CLI
 
 `unikit-engine`은 `unikit-engine dev`와 같습니다. 다른 앱은 `unikit-engine ./MyApp`처럼 경로를 지정하세요. `doctor`는 실행 환경을 확인하고, `build`는 앱을 빌드하며, `run`은 마지막 빌드를 엽니다.
 
-앱 이름은 `app.json`의 `name`을 사용합니다. 파일이 없으면 `package.json`의 `name`을 사용합니다. 데스크톱과 모바일 독립 호스트는 `package.json`의 `main` 또는 `index`를 사용합니다. 모바일 RN 경로는 기존 Gradle·Xcode 프로젝트의 진입점 설정을 따릅니다. 진입점을 바꾸려면 `--entry FILE`을 지정하세요. `--app NAME`은 데스크톱과 모바일 독립 호스트용입니다. 모바일 RN 경로는 앱 자체의 등록명을 유지합니다. 소스 체크아웃에서는 macOS의 iOS Simulator와 지원되는 macOS·Linux 호스트의 Android 빌드에 Clay를 기본으로 사용합니다. 자체 Rust 렌더러를 쓰려면 `--engine rust`를 지정하세요.
+앱 이름은 `app.json`의 `name`을 사용합니다. 파일이 없으면 `package.json`의 `name`을 사용합니다. 진입점은 `package.json`의 `main` 또는 `index`입니다. 앱 이름과 진입점을 바꾸려면 `--app NAME`과 `--entry FILE`을 지정하세요. 자체 Rust 렌더러를 쓰려면 `--engine rust`를 지정하세요.
 
 기존 `unikit-desktop` 명령과 `bun run desktop`은 호환용으로 남겨 두었습니다. Linux 캐시·저장소 경로와 서명 네임스페이스, `UNIKIT_DESKTOP_*` 환경 변수는 그대로 사용합니다.
 
