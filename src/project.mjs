@@ -106,7 +106,6 @@ export function project(directory, options = {}, env = process.env) {
   const entry = nativeEntry ? null : resolveEntry(root, pkg.main, options.entry, options.platform?.[0]);
   const require = createRequire(manifest);
   const metro = options.nativeBuild ? null : metroRequire(require);
-  if (!options.nativeBuild) require.resolve('react-native/setup-env');
   const versions = {};
   const pins = options.nativeBuild ? {'react-native': '0.89.1'} :
     { react: '19.3.0', 'react-native': '0.89.1', metro: '0.88.2', '@react-native/metro-config': '0.89.1' };
@@ -117,6 +116,7 @@ export function project(directory, options = {}, env = process.env) {
     if (installed !== expected && !compatiblePatch) throw new Error(`${name}: expected ${expected}, found ${installed}`);
     versions[name] = installed;
   }
+  if (!options.nativeBuild) require.resolve('react-native/setup-env');
   const id = digest(JSON.stringify([root, app]));
   const base = (key, fallback) => join(isAbsolute(env[key] || '') ? env[key] : join(homedir(), fallback), 'unikit-desktop', id);
   return { root, app, entry, versions, cache: base('XDG_CACHE_HOME', '.cache'), data: base('XDG_DATA_HOME', '.local/share') };

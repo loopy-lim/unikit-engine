@@ -20,6 +20,7 @@ function temporary(t) {
 }
 
 const cli = fileURLToPath(new URL('../bin/unikit-desktop.mjs', import.meta.url));
+const linuxOnly = process.platform === 'linux' ? {} : {skip: 'Linux C++ host CLI'};
 
 test('engine CLI keeps the desktop alias and checks platform before reading the app', t => {
   const root = temporary(t);
@@ -86,7 +87,12 @@ test('invalid command and missing project fail before launching the host', t => 
   }
 });
 
-test('initial URL is launch-only, rejects invalid inputs without echoing them', t => {
+test('initial URL environment is explicit and never inherited', () => {
+  assert.deepEqual(hostEnvironment({ FB_INITIAL_URL: 'inherited' }), {});
+  assert.deepEqual(hostEnvironment({}, 'demo://open'), { FB_INITIAL_URL: 'demo://open' });
+});
+
+test('initial URL is launch-only, rejects invalid inputs without echoing them', linuxOnly, t => {
   const root = temporary(t);
   for (const command of ['doctor', 'build']) {
     const result = spawnSync(cli, [command, root, '--url', 'app://launch'], { encoding: 'utf8' });
@@ -99,14 +105,15 @@ test('initial URL is launch-only, rejects invalid inputs without echoing them', 
     assert.equal(result.status, 1);
     assert.equal(result.stderr.trim(), 'unikit-desktop: Invalid initial URL');
   }
-  assert.deepEqual(hostEnvironment({ FB_INITIAL_URL: 'inherited' }), {});
-  assert.deepEqual(hostEnvironment({}, 'demo://open'), { FB_INITIAL_URL: 'demo://open' });
 });
 
-test('package requires one stable ID and destination and cannot grant launch permissions', t => {
+test('package ID is a lowercase reverse-domain name with bounded labels', () => {
   for (const id of ['dev.example', 'dev.example.note-pad', `${'a'.repeat(63)}.notes`]) assert.ok(validPackageId(id));
   for (const id of ['app', '.bad', 'dev..test', 'dev.a-', 'a.-b', '../db', 'dev.APP', 'dev.a\n',
     `dev.${'x'.repeat(64)}`, 'ab.'.repeat(85) + 'c']) assert.ok(!validPackageId(id));
+});
+
+test('package requires one stable ID and destination and cannot grant launch permissions', linuxOnly, t => {
   const dir = temporary(t);
   const id = ['--id', 'org.example.app'];
   const output = ['--output', join(dir, 'new')];
@@ -120,7 +127,7 @@ test('package requires one stable ID and destination and cannot grant launch per
   assert.ok(!existsSync(output[1]));
 });
 
-test('cross-packaging requires an explicit matching Linux runtime and never changes launch targets', t => {
+test('cross-packaging requires an explicit matching Linux runtime and never changes launch targets', linuxOnly, t => {
   const { root, invoke, env } = desktop(t);
   const foreign = process.arch === 'x64' ? 'arm64' : 'x64';
   const target = ['--target', `linux-${foreign}`];
@@ -143,12 +150,12 @@ test('cross-packaging requires an explicit matching Linux runtime and never chan
   assert.ok(!existsSync(dest));
 });
 
-test('missing explicit host fails without falling back to a PoC executable', t => {
+test('missing explicit host fails without falling back to a PoC executable', linuxOnly, t => {
   const target = join(temporary(t), 'rn-host');
   assert.throws(() => resolveHost({ UNIKIT_DESKTOP_HOST: target }), /Missing runtime: .*UNIKIT_DESKTOP_HOST/);
 });
 
-test('doctor rejects foreign, truncated and non-64-bit Linux ELF hosts', t => {
+test('doctor rejects foreign, truncated and non-64-bit Linux ELF hosts', linuxOnly, t => {
   const { root, invoke } = desktop(t);
   const target = join(temporary(t), 'rn-host');
   const executable = readFileSync('/usr/bin/true');
@@ -353,6 +360,13 @@ test('mismatched host or AOT stops before execution', t => {
   }
 });
 
+test('project reports a pinned version mismatch before probing setup-env', t => {
+  const {root} = desktop(t);
+  rmSync(join(root, 'node_modules/react-native/setup-env.js'));
+  writeFileSync(join(root, 'node_modules/react-native/package.json'), JSON.stringify({name: 'react-native', version: '0.83.10'}));
+  assert.throws(() => project(root), /react-native: expected 0\.89\.1, found 0\.83\.10/);
+});
+
 test('listen scheme is one normalized lowercase ASCII scheme', () => {
   assert.deepEqual(['MyApp', 'unikit-1', 'x.y+z-q', 'a'.repeat(63)].map(listenScheme), ['myapp', 'unikit-1', 'x.y+z-q', 'a'.repeat(63)]);
   for (const scheme of ['', 'app:', 'app://', '1app', '-app', '+app', 'a b', 'a\nb', 'a/b', 'a\u0000', 'a'.repeat(64), '\u212aapp', '\u017f', '한국어',
@@ -432,7 +446,7 @@ function desktop(t) {
 
 const delivered = ({ fb }) => [fb.FB_LINK_TARGET, fb.FB_LINK_SCHEME, fb.FB_INITIAL_URL];
 
-test('inspector is explicit and only available in a single Metro window', t => {
+test('inspector is explicit and only available in a single Metro window', linuxOnly, t => {
   const { root, invoke } = desktop(t);
   for (const args of [['doctor'], ['run'], ['build'], ['link'], ['package'], ['dev', '--aot'],
     ['dev', '--windows', '2'], ['dev', '--inspect']]) {
@@ -448,7 +462,7 @@ test('inspector is explicit and only available in a single Metro window', t => {
   }
 });
 
-test('window count is bounded, launch-only and rejects ambiguous URL or notification routing', t => {
+test('window count is bounded, launch-only and rejects ambiguous URL or notification routing', linuxOnly, t => {
   const { root, invoke } = desktop(t);
   for (const args of [['build'], ['doctor'], ['link', '--url', 'test://private'], ['run', '--windows', '1']]) {
     const result = invoke([...args, root, '--windows', '2']);
@@ -473,7 +487,7 @@ test('window count is bounded, launch-only and rejects ambiguous URL or notifica
   assert.deepEqual(single.calls.map(delivered), [[undefined, undefined, 'app://inbox']]);
 });
 
-test('independent windows use one Metro session or one validated AOT build without persisting the count', t => {
+test('independent windows use one Metro session or one validated AOT build without persisting the count', linuxOnly, t => {
   const { root, invoke } = desktop(t);
   const { cache, data } = JSON.parse(invoke(['doctor', root]).stdout);
   const dev = invoke(['dev', root, '--windows', '4']);
@@ -516,7 +530,7 @@ test('independent windows use one Metro session or one validated AOT build witho
   assert.match(stale.stderr, /mismatch/);
 });
 
-test('Metro replacement sizes are scoped to one reload and malformed or linked markers fail closed', t => {
+test('Metro replacement sizes are scoped to one reload and malformed or linked markers fail closed', linuxOnly, t => {
   const { root, invoke } = desktop(t);
   const args = ['dev', root];
   const first = invoke(args, { env: { HOST_RESIZE: '620x480' } });
@@ -555,7 +569,7 @@ test('multiple failures report the lowest launch slot even when it finishes last
   assert.deepEqual(errors.mock.calls.map(call => call.arguments[0]), ['Window 2 failed', 'Window 1 failed']);
 });
 
-test('a failed window leaves its sibling running and reports its status after both exit', t => {
+test('a failed window leaves its sibling running and reports its status after both exit', linuxOnly, t => {
   const { root, invoke } = desktop(t);
   const election = join(temporary(t), 'first');
   const result = invoke(['dev', root, '--windows=2'], { env: { HOST_PARTIAL: election, HOST_SLEEP: '250' } });
@@ -566,7 +580,7 @@ test('a failed window leaves its sibling running and reports its status after bo
   assert.ok(result.calls.every(({ fb }) => !existsSync(dirname(fb.FB_BUNDLE_PATH))));
 });
 
-test('interrupting a window group reaps unresponsive children and clears each development bundle', async t => {
+test('interrupting a window group reaps unresponsive children and clears each development bundle', linuxOnly, async t => {
   const { root, env, record } = desktop(t);
   const proc = spawn(cli, ['dev', root, '--windows=2'], { env: { ...env, HOST_HOLD: '1' }, stdio: ['ignore', 'ignore', 'pipe'] });
   let errors = '';
@@ -592,7 +606,7 @@ test('interrupting a window group reaps unresponsive children and clears each de
   }
 });
 
-test('link queues one URL through host stdin without exposing it', t => {
+test('link queues one URL through host stdin without exposing it', linuxOnly, t => {
   const { root, invoke } = desktop(t);
   const { root: project, app, entry } = JSON.parse(invoke(['doctor', root]).stdout);
   const target = (name = app, file = entry) => digest(JSON.stringify([project, name, file]));
@@ -631,7 +645,7 @@ test('link queues one URL through host stdin without exposing it', t => {
   }
 });
 
-test('--listen-urls and --url are accepted only where they apply', t => {
+test('--listen-urls and --url are accepted only where they apply', linuxOnly, t => {
   const { root, invoke } = desktop(t);
   for (const [args, pattern] of [
     [['doctor', root, '--listen-urls', 'app'], /dev\|run: --listen-urls/], [['build', root, '--listen-urls', 'app'], /dev\|run: --listen-urls/],
@@ -654,7 +668,7 @@ test('--listen-urls and --url are accepted only where they apply', t => {
   }
 });
 
-test('notification permission applies only to the opted-in app process', t => {
+test('notification permission applies only to the opted-in app process', linuxOnly, t => {
   const { root, invoke } = desktop(t);
   const flag = '--allow-notifications';
   for (const args of [['build'], ['doctor'], ['link', '--url', 'app://test'], ['dev', flag], ['run', flag]]) {
@@ -679,7 +693,7 @@ test('notification permission applies only to the opted-in app process', t => {
   }
 });
 
-test('only opted-in app executions receive the link target and scheme', t => {
+test('only opted-in app executions receive the link target and scheme', linuxOnly, t => {
   const { root, invoke } = desktop(t);
   const identity = JSON.parse(invoke(['doctor', root]).stdout);
   assert.deepEqual(Object.keys(identity).sort(), ['app', 'cache', 'data', 'entry', 'host', 'platform', 'root', 'versions']);
