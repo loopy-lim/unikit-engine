@@ -21,7 +21,7 @@ bash runtime/portable/build-macos.sh
 ./bin/unikit-engine.mjs dev "$APP" --engine legacy
 ./bin/unikit-engine.mjs build "$APP" --engine legacy
 ./bin/unikit-engine.mjs run "$APP" --engine legacy
-npm run test:macos:bun
+bun run test:macos:bun
 ```
 
 앱 폴더에서 `unikit-engine`만 입력하면 `dev`를 실행한다. 다른 폴더에서 `unikit-engine ./MyApp`처럼 앱을 지정할 수도 있다. 별도 설정 파일 없이 현재 OS를 사용한다. `doctor`, `dev`, `build`, `package`의 기본값은 `hermes-rustra`다. `run`은 마지막 빌드를 검증하고 해당 실행 파일을 연다. 로컬 npm 패키지는 기본 엔진을 포함한다. 소스 빌드에서는 `--engine bun`, `--engine hermes`(Rustra 제외), `--engine jsc`도 선택할 수 있다. `--engine` 없이 `--module` 또는 `--aot`를 지정하면 기존처럼 Bun을 사용한다.
@@ -85,7 +85,7 @@ bash runtime/portable/setup-hermes.sh /path/to/unikit-bridge /path/to/libapp.a /
 node bin/unikit-engine.mjs build /path/to/app --engine hermes-rustra
 ```
 
-이 명령은 **이 체크아웃의 기본 호스트**를 교체한다. 다른 앱을 빌드하기 전에 인수 없이 `bash runtime/portable/setup-hermes.sh`를 실행해 기본 코어로 되돌린다. `build-macos.sh`와 `npm run pack:macos`도 기본 코어를 다시 만든다. Hermes에서는 Bun 전역 API와 `.node` 확장을 사용할 수 없다.
+이 명령은 **이 체크아웃의 기본 호스트**를 교체한다. 다른 앱을 빌드하기 전에 인수 없이 `bash runtime/portable/setup-hermes.sh`를 실행해 기본 코어로 되돌린다. `build-macos.sh`와 `bun run pack:macos`도 기본 코어를 다시 만든다. Hermes에서는 Bun 전역 API와 `.node` 확장을 사용할 수 없다.
 
 ### Hermes OTA
 
@@ -108,7 +108,7 @@ bash runtime/portable/setup-aot.sh
 ./bin/unikit-engine.mjs build "$APP" --aot
 ./bin/unikit-engine.mjs run "$APP" --engine legacy
 ./bin/unikit-engine.mjs package "$APP" --aot
-npm run test:macos:aot
+bun run test:macos:aot
 ```
 
 설치된 Bun을 교체하지 않고 `.build/bun-aot/`에 Bun `1.5.0+9749a871a`를 내려받아 아카이브 SHA-256과 리비전을 확인한다. `--aot`는 `bun compile`로 초기화 코드와 Metro 앱 진입점을 실행기에 컴파일한다. `Contents/Resources`에 별도 `init.js`, `app.bundle.js`가 없다. Node-API 호스트와 확장을 읽기 위해 `--aot-allow-code-from-disk`를 켜므로 디스크 코드 로딩을 차단하는 구성이 아니다. 동적 정규식, 내장 객체 수정 등에서 컴파일러 경고나 호환성 문제가 생길 수 있다. 실패 시 바이트코드로 자동 전환하지 않는다.
@@ -162,8 +162,8 @@ npx unikit-engine package
 
 ```sh
 brew install cmake folly glog fmt
-npm run pack:macos
-npm run test:macos:install -- /absolute/path/to/HelloWorld
+bun run pack:macos
+bun run test:macos:install -- /absolute/path/to/HelloWorld
 ```
 
 `pack:macos`는 `build-macos.sh`로 호스트를 컴파일하고 `.build/macos/`에 현재 CPU용 npm `.tgz`를 만든다. `src/mac-runtime.mjs`가 시스템 외 동적 라이브러리를 재귀적으로 수집하고 로드 경로를 `@executable_path`와 `@loader_path` 기준으로 바꿔 서명한다. 설치 검사는 HelloWorld 복사본에 의존성과 `.tgz`를 설치해 `dev`, `build`, `run`, 빌드 실패 후 이전 결과 보존과 `package`를 확인한다. DMG를 읽기 전용으로 연결하고 `~/Applications` 아래 임시 폴더에 복사한 뒤 연결을 해제한다. 원래 프로젝트 경로를 바꾼 뒤 Launch Services로 설치된 앱을 열어 해당 프로세스의 창이 표시되는지 확인하고 종료한다. 검사 후 임시 설치본을 지운다.
@@ -191,7 +191,7 @@ npm run test:macos:install -- /absolute/path/to/HelloWorld
 - 요청은 동시에 8개까지, 본문 1MiB, 응답 4MiB, 헤더는 각각 64개·16KiB까지 허용한다. XHR `timeout` 기본값은 15초, 최댓값은 60초다. `AbortController`와 XHR `abort()`로 전송을 취소할 수 있다.
 - WSS는 동시 연결 8개, 메시지당 1MiB까지 지원한다. 소켓 인증 헤더와 쿠키는 지원하지 않는다. HTTP와 WS는 기본 차단한다. 로컬 검사에서만 `UNIKIT_DESKTOP_XHR_LOOPBACK_PORT`와 `UNIKIT_DESKTOP_WS_LOOPBACK_PORT`로 각각 `127.0.0.1` 또는 `[::1]`의 포트 하나를 허용한다. 이미지·OTA의 통신 설정은 별도다.
 
-`npm run test:macos:network`는 임시 RN 앱을 두 엔진으로 빌드해 로컬 서버와 통신하고 요청 중 종료를 확인한다. `-- --https`를 붙이면 외부 HTTPS도 검사한다. `-- .build/macos/unikit-bridge-engine-0.1.0-alpha.0.tgz`를 붙이면 소스 빌드 대신 로컬 패키지를 설치해 기본 엔진을 검사한다.
+`bun run test:macos:network`는 임시 RN 앱을 두 엔진으로 빌드해 로컬 서버와 통신하고 요청 중 종료를 확인한다. `-- --https`를 붙이면 외부 HTTPS도 검사한다. `-- .build/macos/unikit-bridge-engine-0.1.0-alpha.0.tgz`를 붙이면 소스 빌드 대신 로컬 패키지를 설치해 기본 엔진을 검사한다.
 
 ## 이미지와 텍스트 입력
 
@@ -211,11 +211,11 @@ node test/macos/apps.mjs /path/to/HelloWorld /path/to/RiderApp
 UNIKIT_TEST_KOREAN=1 node test/macos/apps.mjs /path/to/HelloWorld /path/to/RiderApp
 node test/macos/remote.mjs
 node test/macos/remote.mjs --https
-npm run bench:macos
+bun run bench:macos
 node test/macos/fabric.mjs --benchmark
 ```
 
-첫 검사는 `Nested`를 C++ 호스트에 마운트하고 PNG의 빨강·파랑 픽셀과 크기, 잘못된 경로로 교체 시 오류와 이전 이미지 제거, 대문자 변환을 적용한 제어 입력과 제출, 너비 400→640의 `useWindowDimensions`, 클릭 두 번, 150포인트 스크롤 후 `onScroll`과 새 위치에서의 클릭, 해제를 검사한다. 좌표는 호스트에 직접 주입한다. 텍스트 편집·스크롤·이미지 교체·해제 뒤 부분 갱신한 UI를 워커의 전체 렌더링과 픽셀 단위로 비교한다. 떨어진 두 영역의 이동, 부모 경계 밖 자식, 투명 요소의 겹침, 숨김·삭제와 배율·크기 변경도 비교한다. 연속 스크롤 5,000건, 중첩 드래그, 관성 중단, 태그 재사용, 레이어 이동·배율·색상·해제도 검사한다. 이어서 Bun 워커가 유휴 상태가 되어 디스플레이 링크가 실제로 멈췄는지 확인한다. 타이머로 깨어나 `Animated.timing`을 시작한 뒤 JS를 850ms 동안 동기 루프로 점유한다. 그 사이 AppKit 뷰에 마우스 이벤트를 직접 전달하고, 애니메이션과 관성 이동 중 표본 Metal 프레임 전체를 별도 표면에 처음부터 그린 결과와 대조한다. 실제 표시 시각, 히트 테스트와 캐시 재사용도 확인한다. JS가 재개되면 터치 취소와 스크롤 단계별 이벤트 순서, 최종 위치, 자식 색상 변경을 검사한다. `npm run test:macos:aot`도 테스트 호스트를 포함한 별도 AOT 앱에서 같은 검사를 실행한다. 물리 마우스나 트랙패드를 직접 조작한 검사는 아니다. CLI가 실패하는 JS 진입점을 실행할 때 충돌 없이 오류를 반환하는지도 검사한다.
+첫 검사는 `Nested`를 C++ 호스트에 마운트하고 PNG의 빨강·파랑 픽셀과 크기, 잘못된 경로로 교체 시 오류와 이전 이미지 제거, 대문자 변환을 적용한 제어 입력과 제출, 너비 400→640의 `useWindowDimensions`, 클릭 두 번, 150포인트 스크롤 후 `onScroll`과 새 위치에서의 클릭, 해제를 검사한다. 좌표는 호스트에 직접 주입한다. 텍스트 편집·스크롤·이미지 교체·해제 뒤 부분 갱신한 UI를 워커의 전체 렌더링과 픽셀 단위로 비교한다. 떨어진 두 영역의 이동, 부모 경계 밖 자식, 투명 요소의 겹침, 숨김·삭제와 배율·크기 변경도 비교한다. 연속 스크롤 5,000건, 중첩 드래그, 관성 중단, 태그 재사용, 레이어 이동·배율·색상·해제도 검사한다. 이어서 Bun 워커가 유휴 상태가 되어 디스플레이 링크가 실제로 멈췄는지 확인한다. 타이머로 깨어나 `Animated.timing`을 시작한 뒤 JS를 850ms 동안 동기 루프로 점유한다. 그 사이 AppKit 뷰에 마우스 이벤트를 직접 전달하고, 애니메이션과 관성 이동 중 표본 Metal 프레임 전체를 별도 표면에 처음부터 그린 결과와 대조한다. 실제 표시 시각, 히트 테스트와 캐시 재사용도 확인한다. JS가 재개되면 터치 취소와 스크롤 단계별 이벤트 순서, 최종 위치, 자식 색상 변경을 검사한다. `bun run test:macos:aot`도 테스트 호스트를 포함한 별도 AOT 앱에서 같은 검사를 실행한다. 물리 마우스나 트랙패드를 직접 조작한 검사는 아니다. CLI가 실패하는 JS 진입점을 실행할 때 충돌 없이 오류를 반환하는지도 검사한다.
 
 두 번째 검사는 [공식 템플릿 0.89.1](https://www.npmjs.com/package/@react-native-community/template/v/0.89.1)의 `template` 폴더와 [RiderApp 5c45395](https://github.com/prateek2302/RiderApp/tree/5c45395f4a88acc22cea1483e3db0575b871d123)에 각각 `npm install --ignore-scripts --no-package-lock`과 `npm ci --ignore-scripts`로 의존성을 설치한 뒤 실행한다. 같은 Metro 번들로 시스템 JSC의 `mac-app-test`와 Bun의 `bun-app-test.node`가 각각 앱을 열고 닫는다. HelloWorld에서 환영 문구와 600×600 PNG 로고의 파란색 픽셀을 확인한다. RiderApp에서 마우스 이벤트를 뷰에 직접 전달하고 AppKit 편집기에 `서울역 🚆`를 넣는다. React 상태 반영과 Return 뒤 포커스 해제, 입력 영역의 Metal 픽셀 변경 및 표시 시각을 확인한다. 두 앱 모두 실행 후 원본 아카이브의 모든 파일과 내용을 대조했고 변경은 없었다.
 
@@ -225,9 +225,9 @@ node test/macos/fabric.mjs --benchmark
 
 ## Bun 워커와 Metal 표시 성능
 
-`npm run bench:macos`는 소스 빌드의 Bun 워커로 같은 `Motion` 번들을 실행한다. 전체 다시 그리기와 부분 합성을 교대로 5번씩 검사한다. 창을 가리거나 크기를 바꾸지 않는다. 800×600포인트에 100개 텍스트 셀을 놓고 React의 `requestAnimationFrame`으로 40×60포인트 사각형을 5포인트씩 옮긴다. 워밍업 중 한 프레임을 전체 렌더 결과와 픽셀 단위로 대조하고, 이후 300번의 이동과 Skia GPU 작업을 확인한다.
+`bun run bench:macos`는 소스 빌드의 Bun 워커로 같은 `Motion` 번들을 실행한다. 전체 다시 그리기와 부분 합성을 교대로 5번씩 검사한다. 창을 가리거나 크기를 바꾸지 않는다. 800×600포인트에 100개 텍스트 셀을 놓고 React의 `requestAnimationFrame`으로 40×60포인트 사각형을 5포인트씩 옮긴다. 워밍업 중 한 프레임을 전체 렌더 결과와 픽셀 단위로 대조하고, 이후 300번의 이동과 Skia GPU 작업을 확인한다.
 
-M1 Max 내장 120Hz 화면, 2배율, AC 전원, Release `-O3`, Bun 1.4.5에서 측정했다. 10코어 중 BTLEServer가 약 한 코어를 쓰고 있어 이전 워커의 부분 합성, 수정한 워커의 전체 그리기, 수정한 워커의 부분 합성 순으로 5회 교차했다. `npm run bench:macos -- /path/to/baseline`으로 `bun.mjs`, `bun-worker.mjs`, 측정용 `bun-app-test.node`를 포함한 이전 빌드를 비교에 넣을 수 있다. 그 폴더에 `init.js`도 있으면 이전 빌드만 해당 파일을 쓴다.
+M1 Max 내장 120Hz 화면, 2배율, AC 전원, Release `-O3`, Bun 1.4.5에서 측정했다. 10코어 중 BTLEServer가 약 한 코어를 쓰고 있어 이전 워커의 부분 합성, 수정한 워커의 전체 그리기, 수정한 워커의 부분 합성 순으로 5회 교차했다. `bun run bench:macos -- /path/to/baseline`으로 `bun.mjs`, `bun-worker.mjs`, 측정용 `bun-app-test.node`를 포함한 이전 빌드를 비교에 넣을 수 있다. 그 폴더에 `init.js`도 있으면 이전 빌드만 해당 파일을 쓴다.
 
 워커를 이벤트 기반으로 바꾼 뒤 `60a574b`와 같은 조건으로 부분 합성을 다시 비교했다. 5회 중앙값은 기존 118.02fps(102.46~118.41), 변경 후 119.20fps(118.02~120.00)였다. 두 범위가 겹쳐 속도 향상으로 보지는 않는다. 각각 1,655개 제출 중 표시 시각 누락 10개, 중복 0개였다. 워밍업 이후 측정한 1,490개 간격 중 12.5ms를 넘은 건수는 51→13, 이동 1,500번 중 5포인트씩 움직이지 않은 건수는 32→10이었다. 두 조건 모두 GPU 명령 버퍼 1,500개와 픽셀 대조를 확인했다. 이 검사는 계속 움직이는 화면을 측정하며, 유휴 상태에서 첫 화면을 다시 그리는 지연은 측정하지 않는다.
 

@@ -8,6 +8,18 @@ SkRect textInk(const Scene::Node &node) {
   return node.paragraph && node.props.kind != 6 ? node.paragraph->cullRect() : SkRect::MakeEmpty();
 }
 
+SkRect refreshIndicatorRect(const Scene &scene, const Scene::Node &node) {
+  const auto &p = node.props;
+  if (p.kind != 14 || !(node.refreshing || node.pullDistance > 0)) return SkRect::MakeEmpty();
+  float width = p.layout.width;
+  if (!(width > 0)) {
+    if (auto pit = scene.nodes.find(node.parent); pit != scene.nodes.end()) width = pit->second.props.layout.width;
+  }
+  float cx = width * 0.5f;
+  float cy = p.style.content_y + 18.f;
+  return SkRect::MakeXYWH(cx - 14.f, cy - 14.f, 28.f, 28.f);
+}
+
 SkIRect deviceBounds(SkRect rect, const SkMatrix &matrix, SkIRect clip) {
   if (rect.isEmpty() || clip.isEmpty()) return SkIRect::MakeEmpty();
   auto world = matrix.mapRect(rect);
@@ -38,14 +50,17 @@ SkIRect Compositor::directViewport(const Scene &scene, SkISize pixels, float sca
       bool hasExpanded = false;
       if (!node.effects.empty()) hasExpanded |= skiaExpandEffectsBounds(node.effects, local, matrix, expanded);
       if (!node.filters.empty()) hasExpanded |= skiaExpandFilterBounds(node.filters, local, matrix, expanded);
+      if (p.outline_width > 0) hasExpanded |= skiaExpandOutlineBounds(p, local, matrix, expanded);
       if (hasExpanded) {
         expanded.outset(2, 2);
         auto rect = expanded.isFinite() ? expanded.roundOut() : full;
         if (!rect.intersect(full)) rect = SkIRect::MakeEmpty();
         ink.join(rect);
       }
-      if (background || clipped || node.paragraph || p.kind == 7) {
+      if (background || clipped || node.paragraph || p.kind == 7 ||
+          (p.kind == 14 && (node.refreshing || node.pullDistance > 0))) {
         if (!clipped) local.join(textInk(node));
+        local.join(refreshIndicatorRect(scene, node));
         ink.join(deviceBounds(local, matrix, full));
         if (clipped) return;
       }
@@ -74,15 +89,18 @@ SkIRect Compositor::preroll(const Scene &scene, int tag, SkMatrix matrix, SkIRec
   if (p.screen_hidden || clip.isEmpty()) return SkIRect::MakeEmpty();
   auto &record = records[tag];
   bool editing = scene.activeInput == tag;
-  bool spinning = p.kind == 7 && p.style.text_rgba;
-  bool changed = spinning || !record.frame || record.version != node.paintVersion || record.generation != p.generation ||
-                 record.editing != editing;
+  bool spinning = (p.kind == 7 && p.style.text_rgba) || (p.kind == 14 && (node.refreshing || node.pullDistance > 0));
+  bool flashing = p.kind == 5 && node.flashUntil != std::chrono::steady_clock::time_point{} &&
+                  std::chrono::steady_clock::now() < node.flashUntil;
+  bool changed = spinning || flashing != record.flashing || !record.frame || record.version != node.paintVersion ||
+                 record.generation != p.generation || record.editing != editing;
   record.frame = frame;
   if (changed) {
     invalidate(record.bounds);
     record.version = node.paintVersion;
     record.generation = p.generation;
     record.editing = editing;
+    record.flashing = flashing;
   }
   SkIRect bounds = SkIRect::MakeEmpty();
   if (p.kind == 13) {
@@ -94,6 +112,7 @@ SkIRect Compositor::preroll(const Scene &scene, int tag, SkMatrix matrix, SkIRec
     if (p.style.clip || p.kind == 5 || p.kind == 12 || node.image || (p.kind == 6 && !editing))
       clip = deviceBounds(local, matrix, clip);
     if (!editing) local.join(textInk(node));
+    local.join(refreshIndicatorRect(scene, node));
     bounds = deviceBounds(local, matrix, clip);
     SkRect expanded = matrix.mapRect(SkRect::MakeWH(p.layout.width, p.layout.height));
     bool hasExpanded = false;
@@ -101,6 +120,8 @@ SkIRect Compositor::preroll(const Scene &scene, int tag, SkMatrix matrix, SkIRec
       hasExpanded |= skiaExpandEffectsBounds(node.effects, SkRect::MakeWH(p.layout.width, p.layout.height), matrix, expanded);
     if (!node.filters.empty())
       hasExpanded |= skiaExpandFilterBounds(node.filters, SkRect::MakeWH(p.layout.width, p.layout.height), matrix, expanded);
+    if (p.outline_width > 0)
+      hasExpanded |= skiaExpandOutlineBounds(p, SkRect::MakeWH(p.layout.width, p.layout.height), matrix, expanded);
     if (hasExpanded) {
       expanded.outset(2, 2);
       auto rect = expanded.isFinite() ? expanded.roundOut() : visibleClip;

@@ -2,6 +2,7 @@ file(GLOB portable_modules CONFIGURE_DEPENDS
   "${RN}/react/performance/timeline/*.cpp" "${RN}/react/performance/cdpmetrics/*.cpp"
   "${RN}/react/nativemodule/core/ReactCommon/*.cpp" "${RN}/react/nativemodule/dom/*.cpp"
   "${RN}/react/nativemodule/microtasks/*.cpp" "${RN}/react/nativemodule/featureflags/*.cpp"
+  "${RN}/react/nativemodule/webperformance/*.cpp"
   "${RENDERER}/leakchecker/*.cpp" "${RENDERER}/uimanager/consistency/*.cpp"
   "${RENDERER}/animationbackend/*.cpp" "${RENDERER}/viewtransition/*.cpp"
   "${RENDERER}/components/legacyviewmanagerinterop/*.cpp" "${RN}/jsinspector-modern/ConsoleTask*.cpp")
@@ -93,3 +94,5 @@ target_compile_options(mac-remote-test PRIVATE -fobjc-arc)
 target_link_libraries(mac-remote-test PRIVATE mac_window jsc_host)
 add_executable(fabric-test EXCLUDE_FROM_ALL ../test/macos/fabric.cpp)
 target_link_libraries(fabric-test PRIVATE jsc_host)
+
+set_source_files_properties(portable/svg.cpp PROPERTIES COMPILE_FLAGS "-fno-rtti")

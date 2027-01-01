@@ -51,6 +51,17 @@ struct RemoteImage::Transfer {
   std::string uri;
 };
 
+struct EditSnapshot {
+  std::string text;
+  int start = 0, end = 0;
+};
+
+struct EditHistory {
+  uint64_t generation = 0;
+  std::vector<EditSnapshot> undo;
+  std::vector<EditSnapshot> redo;
+};
+
 struct UnikitHost {
   UnikitHostCallbacks callbacks{};
   void *callback_ctx = nullptr;
@@ -77,6 +88,8 @@ struct UnikitHost {
   bool dark = false;
   std::string fatalError, fatalTitle, fatalMessage, fatalStack;
   int draggingInput = 0, dragAnchor = 0;
+  int draggingText = 0, textDragAnchor = 0;
+  std::unordered_map<int, EditHistory> history;
   bool shiftHeld = false;
   int lastClickTag = 0, clickCount = 0;
   float lastClickX = 0, lastClickY = 0;
@@ -280,6 +293,7 @@ bool staticGifSize(const uint8_t *bytes, size_t length, uint32_t &outW, uint32_t
     pos += table;
   }
   bool hasImage = false, ended = false;
+  int frames = 0;
   while (pos < length) {
     uint8_t marker = bytes[pos++];
     if (marker == 0x3b) {
@@ -290,7 +304,8 @@ bool staticGifSize(const uint8_t *bytes, size_t length, uint32_t &outW, uint32_t
       if (pos >= length || !skipGifSubBlocks(bytes, length, ++pos)) return false;
       continue;
     }
-    if (marker != 0x2c || hasImage || length - pos < 10) return false;
+    if (marker != 0x2c || length - pos < 10) return false;
+    if (++frames > 256) return false;
     uint32_t left = uint32_t(bytes[pos]) | (uint32_t(bytes[pos + 1]) << 8);
     uint32_t top = uint32_t(bytes[pos + 2]) | (uint32_t(bytes[pos + 3]) << 8);
     uint32_t frameW = uint32_t(bytes[pos + 4]) | (uint32_t(bytes[pos + 5]) << 8);
@@ -325,44 +340,59 @@ bool staticGifSize(const uint8_t *bytes, size_t length, uint32_t &outW, uint32_t
   return true;
 }
 
-sk_sp<SkImage> decodeBytes(const uint8_t *bytes, size_t length) {
-  if (!bytes || !length || length > maxImageBytes) return nullptr;
+DecodedImage decodeBytes(const uint8_t *bytes, size_t length) {
+  if (!bytes || !length || length > maxImageBytes) return {};
   auto data = SkData::MakeWithCopy(bytes, length);
-  if (!data) return nullptr;
+  if (!data) return {};
   SkCodec::Result result = SkCodec::kSuccess;
   std::unique_ptr<SkCodec> codec;
-  if (length >= 8 && bytes[0] == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G')
-    codec = SkPngDecoder::Decode(data, &result);
-  else if (length >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff)
-    codec = SkJpegDecoder::Decode(data, &result);
   bool webp = false, gif = false;
   uint32_t validatedW = 0, validatedH = 0;
   if (length >= 12 && std::memcmp(bytes, "RIFF", 4) == 0 && std::memcmp(bytes + 8, "WEBP", 4) == 0) {
     webp = true;
-    if (!staticWebpSize(bytes, length, validatedW, validatedH)) return nullptr;
+    if (!staticWebpSize(bytes, length, validatedW, validatedH)) { validatedW = 0; validatedH = 0; }
     codec = SkWebpDecoder::Decode(data, &result);
   } else if (length >= 6 && (std::memcmp(bytes, "GIF87a", 6) == 0 || std::memcmp(bytes, "GIF89a", 6) == 0)) {
     gif = true;
-    if (!staticGifSize(bytes, length, validatedW, validatedH)) return nullptr;
+    if (!staticGifSize(bytes, length, validatedW, validatedH)) return {};
     codec = SkGifDecoder::Decode(data, &result);
   } else if (length >= 8 && bytes[0] == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') {
     codec = SkPngDecoder::Decode(data, &result);
   } else if (length >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff) {
     codec = SkJpegDecoder::Decode(data, &result);
   } else {
-    return nullptr;
+    return {};
   }
-  if (!codec || result != SkCodec::kSuccess) return nullptr;
+  if (!codec || result != SkCodec::kSuccess) return {};
   auto info = codec->getInfo();
-  if (info.width() <= 0 || info.height() <= 0 || info.width() > 4096 || info.height() > 4096) return nullptr;
-  if (webp || gif) {
-    if (uint32_t(info.width()) != validatedW || uint32_t(info.height()) != validatedH) return nullptr;
-    if (codec->getFrameCount() > 1) return nullptr;
+  if (info.width() <= 0 || info.height() <= 0 || info.width() > 4096 || info.height() > 4096) return {};
+  if (validatedW && (uint32_t(info.width()) != validatedW || uint32_t(info.height()) != validatedH)) return {};
+  const int frames = codec->getFrameCount();
+  if (frames <= 0 || frames > 256) return {};
+  if (frames == 1) {
+    auto image = std::get<0>(codec->getImage(info));
+    if (!image) return {};
+    return {image->makeRasterImage(), nullptr};
   }
-  auto decoded = codec->getImage(info);
-  auto image = std::get<0>(decoded);
-  if (!image || std::get<1>(decoded) != SkCodec::kSuccess) return nullptr;
-  return image->makeRasterImage();
+  auto frameInfos = codec->getFrameInfo();
+  if (int(frameInfos.size()) != frames || uint64_t(info.width()) * info.height() * frames > (64ull << 20)) return {};
+  auto animation = std::make_shared<ImageAnimation>();
+  animation->frames.reserve(frames);
+  animation->durations.reserve(frames);
+  for (int i = 0; i < frames; ++i) {
+    SkCodec::Options options;
+    options.fFrameIndex = i;
+    options.fPriorFrame = SkCodec::kNoFrame;
+    auto [image, frameResult] = codec->getImage(info, &options);
+    if (!image || frameResult != SkCodec::kSuccess) return {};
+    auto raster = image->makeRasterImage();
+    if (!raster) return {};
+    animation->frames.push_back(std::move(raster));
+    int duration = frameInfos[size_t(i)].fDuration;
+    if (duration <= 0) duration = 100;
+    animation->durations.push_back(std::clamp(duration, 1, 60000));
+  }
+  return {animation->frames.front(), std::move(animation)};
 }
 
 bool readImageFile(const std::filesystem::path &path, std::string &bytes) {
@@ -451,7 +481,120 @@ void preedit(Host &host, std::string value) {
   scene.changed(scene.activeInput);
 }
 
-void key(Host &host, const std::string &key, std::string text, bool shift) {
+uint32_t firstCodepoint(std::string_view text);
+int wordClass(std::string_view cluster);
+std::pair<int, int> wordRange(const std::string &text, int offset);
+bool canFocusTag(const Scene &scene, int tag);
+int topModal(const Scene &scene);
+bool inActiveOverlay(const Scene &scene, int tag);
+fb_input makeInput(const Scene &scene, int tag, uint32_t phase, float x, float y, uint32_t flags);
+void requestRedraw(UnikitHost *self);
+
+size_t stepWordLeft(const std::string &text, size_t cursor) {
+  auto prevCluster = [&](size_t pos) {
+    size_t step = unikit_grapheme_bytes(text.data(), pos, true);
+    return step ? pos - step : 0;
+  };
+  while (cursor > 0) {
+    size_t prev = prevCluster(cursor);
+    if (wordClass(std::string_view(text).substr(prev, cursor - prev)) != 0) break;
+    cursor = prev;
+  }
+  if (cursor == 0) return 0;
+  size_t first = prevCluster(cursor);
+  int cls = wordClass(std::string_view(text).substr(first, cursor - first));
+  cursor = first;
+  while (cursor > 0) {
+    size_t prev = prevCluster(cursor);
+    if (wordClass(std::string_view(text).substr(prev, cursor - prev)) != cls) break;
+    cursor = prev;
+  }
+  return cursor;
+}
+
+size_t stepWordRight(const std::string &text, size_t cursor) {
+  auto nextCluster = [&](size_t pos) {
+    size_t step = unikit_grapheme_bytes(text.data() + pos, text.size() - pos, false);
+    return step ? pos + step : text.size();
+  };
+  while (cursor < text.size()) {
+    size_t next = nextCluster(cursor);
+    if (wordClass(std::string_view(text).substr(cursor, next - cursor)) != 0) break;
+    cursor = next;
+  }
+  if (cursor >= text.size()) return text.size();
+  size_t first = nextCluster(cursor);
+  int cls = wordClass(std::string_view(text).substr(cursor, first - cursor));
+  cursor = first;
+  while (cursor < text.size()) {
+    size_t next = nextCluster(cursor);
+    if (wordClass(std::string_view(text).substr(cursor, next - cursor)) != cls) break;
+    cursor = next;
+  }
+  return cursor;
+}
+
+size_t stepVerticalLine(const std::string &text, size_t cursor, bool up) {
+  size_t lineStart = text.rfind('\n', cursor == 0 ? 0 : cursor - 1);
+  if (cursor == 0 || lineStart == std::string::npos) lineStart = 0;
+  else ++lineStart;
+  size_t col = 0;
+  for (size_t p = lineStart; p < cursor;) {
+    size_t step = unikit_grapheme_bytes(text.data() + p, cursor - p, false);
+    if (!step) break;
+    ++col;
+    p += step;
+  }
+  size_t targetStart = 0, targetEnd = 0;
+  if (up) {
+    if (lineStart == 0) return 0;
+    targetEnd = lineStart - 1;
+    size_t prevBreak = targetEnd == 0 ? std::string::npos : text.rfind('\n', targetEnd - 1);
+    targetStart = prevBreak == std::string::npos ? 0 : prevBreak + 1;
+  } else {
+    size_t nextBreak = text.find('\n', cursor);
+    if (nextBreak == std::string::npos) return text.size();
+    targetStart = nextBreak + 1;
+    size_t endBreak = text.find('\n', targetStart);
+    targetEnd = endBreak == std::string::npos ? text.size() : endBreak;
+  }
+  size_t p = targetStart;
+  for (size_t c = 0; c < col && p < targetEnd; ++c) {
+    size_t step = unikit_grapheme_bytes(text.data() + p, targetEnd - p, false);
+    if (!step) break;
+    p += step;
+  }
+  return p;
+}
+
+void pruneHistory(UnikitHost *self) {
+  if (!self || !self->host) return;
+  const auto &nodes = self->host->scene.nodes;
+  std::erase_if(self->history, [&](const auto &entry) {
+    auto it = nodes.find(entry.first);
+    if (it == nodes.end()) return true;
+    const auto &p = it->second.props;
+    return p.kind != 6 || (p.input_flags & 2) != 0 || p.generation != entry.second.generation;
+  });
+}
+
+void pushHistory(UnikitHost *self, int tag, uint64_t generation, uint32_t inputFlags, const std::string &text, int start, int end) {
+  if (inputFlags & 2) {
+    self->history.erase(tag);
+    return;
+  }
+  auto &h = self->history[tag];
+  if (h.generation != generation) {
+    h.generation = generation;
+    h.undo.clear();
+    h.redo.clear();
+  }
+  if (h.undo.size() >= 64) h.undo.erase(h.undo.begin());
+  h.undo.push_back({text, start, end});
+  h.redo.clear();
+}
+
+void key(UnikitHost *self, Host &host, const std::string &key, std::string text, bool shift) {
   int tag = host.scene.activeInput;
   if (!tag) return;
   auto it = host.scene.nodes.find(tag);
@@ -463,16 +606,55 @@ void key(Host &host, const std::string &key, std::string text, bool shift) {
   int units = utf16Length(value);
   int start = std::clamp(node.start, 0, units), end = std::clamp(node.end, start, units);
   auto [first, last] = selectionBytes(node);
-  if (key == "SelectAll" || key == "ArrowLeft" || key == "ArrowRight" || key == "Home" || key == "End") {
+  if (key == "Undo" || key == "Redo") {
+    if (p.input_flags & 2) {
+      self->history.erase(tag);
+      return;
+    }
+    auto hit = self->history.find(tag);
+    if (hit == self->history.end() || hit->second.generation != p.generation) return;
+    auto &h = hit->second;
+    auto &from = key == "Undo" ? h.undo : h.redo;
+    auto &to = key == "Undo" ? h.redo : h.undo;
+    if (from.empty()) return;
+    auto snap = std::move(from.back());
+    from.pop_back();
+    int restoredUnits = utf16Length(snap.text);
+    if (snap.text.size() > FB_MAX_INPUT_BYTES || restoredUnits > int(p.input_limit)) return;
+    to.push_back({value, start, end});
+    node.caretAtStart = false;
+    node.start = std::clamp(snap.start, 0, restoredUnits);
+    node.end = std::clamp(snap.end, node.start, restoredUnits);
+    host.edit(tag, 2, std::move(snap.text), node.start, node.end);
+    return;
+  }
+  bool multiline = (p.input_flags & 1) && !(p.input_flags & 2);
+  if (key == "SelectAll" || key == "ArrowLeft" || key == "ArrowRight" || key == "ArrowUp" || key == "ArrowDown" ||
+      key == "Home" || key == "End" || key == "WordLeft" || key == "WordRight") {
     int anchor = node.caretAtStart ? end : start;
     auto cursor = node.caretAtStart ? first : last;
     if (key == "SelectAll") {
       anchor = 0;
       cursor = value.size();
       shift = true;
-    } else if (key == "Home") cursor = 0;
-    else if (key == "End") cursor = value.size();
-    else if (!shift && first != last) cursor = key == "ArrowLeft" ? first : last;
+    } else if (key == "Home") {
+      if (multiline) {
+        size_t lb = cursor == 0 ? std::string::npos : value.rfind('\n', cursor - 1);
+        cursor = lb == std::string::npos ? 0 : lb + 1;
+      } else cursor = 0;
+    } else if (key == "End") {
+      if (multiline) {
+        size_t nb = value.find('\n', cursor);
+        cursor = nb == std::string::npos ? value.size() : nb;
+      } else cursor = value.size();
+    } else if (key == "ArrowUp" || key == "ArrowDown") {
+      if (!multiline) cursor = key == "ArrowUp" ? 0 : value.size();
+      else cursor = stepVerticalLine(value, cursor, key == "ArrowUp");
+    } else if (key == "WordLeft") {
+      cursor = stepWordLeft(value, cursor);
+    } else if (key == "WordRight") {
+      cursor = stepWordRight(value, cursor);
+    } else if (!shift && first != last) cursor = key == "ArrowLeft" ? first : last;
     else if (key == "ArrowLeft") cursor -= unikit_grapheme_bytes(value.data(), cursor, true);
     else cursor += unikit_grapheme_bytes(value.data() + cursor, value.size() - cursor, false);
     int next = utf16Length(value.substr(0, cursor));
@@ -488,9 +670,22 @@ void key(Host &host, const std::string &key, std::string text, bool shift) {
     auto content = readClipboard();
     if (!content || content->empty()) return;
     text = std::move(*content);
-    if (!(p.input_flags & 1)) {
+    if (!multiline) {
       std::erase(text, '\r');
       std::replace(text.begin(), text.end(), '\n', ' ');
+    } else {
+      std::string normalized;
+      normalized.reserve(text.size());
+      for (size_t i = 0; i < text.size(); ++i) {
+        unsigned char c = static_cast<unsigned char>(text[i]);
+        if (c == '\r') {
+          if (i + 1 < text.size() && text[i + 1] == '\n') ++i;
+          normalized.push_back('\n');
+        } else if (c == '\n' || c >= 32) {
+          normalized.push_back(static_cast<char>(c));
+        }
+      }
+      text = std::move(normalized);
     }
     if (text.empty()) return;
   } else if (key == "Copy" || key == "Cut") {
@@ -505,7 +700,7 @@ void key(Host &host, const std::string &key, std::string text, bool shift) {
     }
     if (!(flags & 1)) return;
     text = "\n";
-  } else if (key == "Backspace" || key == "Delete") {
+  } else if (key == "Backspace" || key == "Delete" || key == "WordBackspace" || key == "WordDelete") {
     text.clear();
   } else if (text.empty() || static_cast<unsigned char>(text[0]) < 32) return;
   if (key == "Copy" || key == "Cut") {
@@ -513,10 +708,14 @@ void key(Host &host, const std::string &key, std::string text, bool shift) {
   }
   if (first == last) {
     if (key == "Backspace") first -= unikit_grapheme_bytes(value.data(), first, true);
-    if (key == "Delete") last += unikit_grapheme_bytes(value.data() + last, value.size() - last, false);
+    else if (key == "Delete") last += unikit_grapheme_bytes(value.data() + last, value.size() - last, false);
+    else if (key == "WordBackspace") first = stepWordLeft(value, first);
+    else if (key == "WordDelete") last = stepWordRight(value, last);
   }
+  std::string before = value;
   value.replace(first, last - first, text);
   if (value.size() > FB_MAX_INPUT_BYTES || utf16Length(value) > int(p.input_limit)) return;
+  if (value != before) pushHistory(self, tag, p.generation, p.input_flags, before, start, end);
   node.caretAtStart = false;
   node.start = node.end = utf16Length(value.substr(0, first + text.size()));
   host.edit(tag, 2, std::move(value), node.start, node.end);
@@ -541,6 +740,7 @@ void notifyIme(UnikitHost *self) {
 
 void syncFocus(UnikitHost *self) {
   if (!self || !self->host) return;
+  pruneHistory(self);
   auto &scene = self->host->scene;
   if (auto tag = std::exchange(scene.focusRequest, {})) focus(*self->host, *tag);
   if (scene.activeInput != self->blinkInput) {
@@ -744,6 +944,7 @@ void clickTextInput(UnikitHost *self, int tag, float x, float y, bool extend) {
   self->lastClickY = y;
   int anchor = extend ? (scene.nodes.at(tag).caretAtStart ? scene.nodes.at(tag).end : scene.nodes.at(tag).start)
                       : head;
+  bool multiClick = !extend && self->clickCount >= 2;
   if (!extend && self->clickCount == 2) {
     auto [wordStart, wordEnd] = wordRange(scene.nodes.at(tag).text, head);
     anchor = wordStart;
@@ -754,7 +955,7 @@ void clickTextInput(UnikitHost *self, int tag, float x, float y, bool extend) {
     self->clickCount = 0;
   }
   setInputSelection(self, tag, anchor, head, true);
-  self->draggingInput = tag;
+  self->draggingInput = multiClick ? 0 : tag;
   self->dragAnchor = anchor;
   restartCaretBlink(self);
   requestRedraw(self);
@@ -788,11 +989,15 @@ bool accessVisible(const Scene &scene, int tag) {
   return p.kind == 3 || (p.opacity > 0.f && p.screen_hidden == 0 && (p.accessibility & 1) == 0);
 }
 
+bool isModalNode(const fb_mutation &p) {
+  return p.kind == 9 || (p.view_flags & 2u) != 0;
+}
+
 int modalOwner(const Scene &scene, int tag) {
   for (int current = tag; current != 1;) {
     auto it = scene.nodes.find(current);
     if (it == scene.nodes.end()) return 0;
-    if (it->second.props.kind == 9) return current;
+    if (isModalNode(it->second.props)) return current;
     current = it->second.parent;
     if (!current) return 0;
   }
@@ -808,7 +1013,9 @@ int topModal(const Scene &scene) {
     auto it = scene.nodes.find(tag);
     if (it == scene.nodes.end()) continue;
     const auto &p = it->second.props;
-    if (tag != 1 && p.kind == 9 && p.screen_hidden == 0 && p.opacity > 0.f && (p.overlay_flags & 1)) top = tag;
+    if (tag != 1 && p.screen_hidden == 0 && p.opacity > 0.f &&
+        ((p.kind == 9 && (p.overlay_flags & 1)) || (p.view_flags & 2u)))
+      top = tag;
     for (auto child = it->second.children.rbegin(); child != it->second.children.rend(); ++child)
       stack.push_back(*child);
   }
@@ -834,7 +1041,7 @@ bool canFocusTag(const Scene &scene, int tag) {
     auto cit = scene.nodes.find(current);
     if (cit == scene.nodes.end()) return false;
     const auto &cp = cit->second.props;
-    if (cp.kind == 9) return true;
+    if (isModalNode(cp)) return true;
     if (cp.screen_hidden != 0 || cp.opacity == 0.f || cp.pointer_events == 1 ||
         (current != tag && cp.pointer_events == 3))
       return false;
@@ -1015,7 +1222,7 @@ void collectAccessNode(const Scene &scene, int tag, SkMatrix parent, int top, st
     for (int child : node.children) {
       auto cit = scene.nodes.find(child);
       if (cit == scene.nodes.end() || !accessVisible(scene, child)) continue;
-      if (cit->second.props.kind == 9 && !(tag == 1 && top == child)) continue;
+      if (isModalNode(cit->second.props) && !(tag == 1 && top == child)) continue;
       children.push_back(child);
     }
   }
@@ -1075,8 +1282,15 @@ void collectAccessNode(const Scene &scene, int tag, SkMatrix parent, int top, st
   nodesJson += focusable ? "true" : "false";
   nodesJson += ",\"clickable\":";
   nodesJson += clickable ? "true" : "false";
+  if (p.kind == 6 && p.input_limit == 0) nodesJson += ",\"readOnly\":true";
+  if (p.kind == 6 && !node.placeholder.empty()) {
+    nodesJson += ",\"placeholder\":";
+    appendJsonString(nodesJson, node.placeholder);
+  }
   nodesJson += ",\"live\":";
-  nodesJson += role == "Alert" ? "true" : "false";
+  if (p.view_flags & 8u) nodesJson += "\"assertive\"";
+  else if ((p.view_flags & 4u) || role == "Alert") nodesJson += "\"polite\"";
+  else nodesJson += "false";
   nodesJson += '}';
 }
 
@@ -1098,14 +1312,14 @@ void hoverMove(UnikitHost *self, float x, float y) {
   if (!self->host) return;
   auto &scene = self->host->scene;
   auto hit = scene.hit(x, y);
-  if (hit && hit->tag > 1) {
-    if (self->hoverTag != hit->tag) self->hoverTag = hit->tag;
-    fb_input input = makeInput(scene, hit->tag, 7, x, y, 0);
+  int next = (hit && hit->tag > 1) ? hit->tag : 0;
+  if (next > 1 && scene.nodes.contains(next)) {
+    self->hoverTag = next;
+    fb_input input = makeInput(scene, next, 7, x, y, 0);
     self->host->dispatchInput(input);
-  } else if (self->hoverTag > 1) {
-    int old = self->hoverTag;
-    self->hoverTag = 0;
-    if (scene.nodes.contains(old)) {
+  } else {
+    int old = std::exchange(self->hoverTag, 0);
+    if (old > 1 && scene.nodes.contains(old)) {
       fb_input input = makeInput(scene, old, 8, x, y, 0);
       self->host->dispatchInput(input);
     }
@@ -1117,7 +1331,7 @@ bool sceneHasSpinner(const Scene &scene) {
   for (const auto &[tag, node] : scene.nodes) {
     if (node.props.screen_hidden) continue;
     if (node.props.kind == 7 && node.props.style.text_rgba) return true;
-    if (node.props.kind == 14 && (node.props.overlay_flags & 1)) return true;
+    if (node.props.kind == 14 && (node.refreshing || node.pullDistance > 0)) return true;
   }
   return false;
 }
@@ -1213,37 +1427,41 @@ std::unique_ptr<Host> createHost(UnikitHost *self) {
 }
 }
 
-sk_sp<SkImage> Scene::decode(const std::string &uri) const {
-  if (auto it = imageCache.find(uri); it != imageCache.end()) return it->second;
+DecodedImage Scene::decode(const std::string &uri) const {
+  if (auto it = imageCache.find(uri); it != imageCache.end()) {
+    DecodedImage decoded{it->second, nullptr};
+    if (auto ait = imageAnimations.find(uri); ait != imageAnimations.end()) decoded.animation = ait->second;
+    return decoded;
+  }
   std::string bytes;
   std::string_view expected;
   if (uri.starts_with("data:")) {
     auto marker = uri.find(";base64,");
-    if (marker == std::string::npos) return nullptr;
+    if (marker == std::string::npos) return {};
     auto mime = uri.substr(5, marker - 5);
     if (mime != "image/png" && mime != "image/jpeg" && mime != "image/webp" && mime != "image/gif")
-      return nullptr;
+      return {};
     expected = mime;
     auto payload = std::string_view(uri).substr(marker + 8);
-    if (payload.size() > maxImageBytes / 3 * 4 + 8) return nullptr;
-    if (!decodeBase64(payload, bytes)) return nullptr;
+    if (payload.size() > maxImageBytes / 3 * 4 + 8) return {};
+    if (!decodeBase64(payload, bytes)) return {};
   } else if (uri.starts_with("file:///assets/")) {
-    if (assetRoot.empty()) return nullptr;
+    if (assetRoot.empty()) return {};
     namespace fs = std::filesystem;
     fs::path root(assetRoot);
     auto relative = uri.substr(std::strlen("file:///assets/"));
-    if (relative.empty() || relative.find('\0') != std::string::npos) return nullptr;
+    if (relative.empty() || relative.find('\0') != std::string::npos) return {};
     fs::path path = root / relative;
-    for (const auto &part : fs::path(relative)) if (part == ".." || part == ".") return nullptr;
+    for (const auto &part : fs::path(relative)) if (part == ".." || part == ".") return {};
     std::error_code error;
     auto canonical = fs::canonical(path, error);
     auto canonicalRoot = fs::canonical(root, error);
-    if (error || canonicalRoot.empty()) return nullptr;
+    if (error || canonicalRoot.empty()) return {};
     auto rootText = canonicalRoot.native();
     auto pathText = canonical.native();
     if (pathText.size() <= rootText.size() || pathText.compare(0, rootText.size(), rootText) != 0 ||
         (rootText.back() != '/' && pathText[rootText.size()] != '/'))
-      return nullptr;
+      return {};
     auto extension = canonical.extension().string();
     std::transform(extension.begin(), extension.end(), extension.begin(),
                    [](unsigned char c) { return char(std::tolower(c)); });
@@ -1252,10 +1470,10 @@ sk_sp<SkImage> Scene::decode(const std::string &uri) const {
     else if (extension == "jpg" || extension == "jpeg") expected = "image/jpeg";
     else if (extension == "webp") expected = "image/webp";
     else if (extension == "gif") expected = "image/gif";
-    else return nullptr;
-    if (!readImageFile(canonical, bytes)) return nullptr;
+    else return {};
+    if (!readImageFile(canonical, bytes)) return {};
   } else {
-    return nullptr;
+    return {};
   }
   auto starts = [&](std::initializer_list<unsigned char> prefix) {
     if (bytes.size() < prefix.size()) return false;
@@ -1263,31 +1481,37 @@ sk_sp<SkImage> Scene::decode(const std::string &uri) const {
     for (unsigned char c : prefix) if (static_cast<unsigned char>(bytes[i++]) != c) return false;
     return true;
   };
-  if (expected == "image/png" && !starts({0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a})) return nullptr;
-  if (expected == "image/jpeg" && !starts({0xff, 0xd8, 0xff})) return nullptr;
+  if (expected == "image/png" && !starts({0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a})) return {};
+  if (expected == "image/jpeg" && !starts({0xff, 0xd8, 0xff})) return {};
   if (expected == "image/webp" && !(starts({'R', 'I', 'F', 'F'}) && bytes.size() >= 12 &&
-                                   std::memcmp(bytes.data() + 8, "WEBP", 4) == 0)) return nullptr;
+                                   std::memcmp(bytes.data() + 8, "WEBP", 4) == 0)) return {};
   if (expected == "image/gif" && !(starts({'G', 'I', 'F', '8'}) && bytes.size() >= 6 &&
-                                  (bytes[4] == '7' || bytes[4] == '9') && bytes[5] == 'a')) return nullptr;
-  auto image = decodeBytes(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size());
-  if (!image) return nullptr;
-  if (imageCache.size() >= 128) imageCache.clear();
-  imageCache.emplace(uri, image);
-  return image;
+                                  (bytes[4] == '7' || bytes[4] == '9') && bytes[5] == 'a')) return {};
+  auto decoded = decodeBytes(reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size());
+  if (!decoded.image) return {};
+  if (imageCache.size() >= 128) {
+    imageCache.clear();
+    imageAnimations.clear();
+  }
+  imageCache.emplace(uri, decoded.image);
+  if (decoded.animation) imageAnimations.emplace(uri, decoded.animation);
+  return decoded;
 }
 
-std::shared_ptr<RemoteImage> Scene::request(const std::string &uri) {
-  if (!allowedRemote(uri)) return {};
-  auto &slot = downloads[uri];
+std::shared_ptr<RemoteImage> Scene::request(const ImageFetch &source) {
+  if (!allowedRemote(source.uri)) return {};
+  auto key = encodeImageFetch(source);
+  auto &slot = downloads[key];
   if (auto existing = slot.lock(); existing && (!existing->done || existing->pixels)) return existing;
   auto image = std::make_shared<RemoteImage>();
+  image->request = source;
   auto transfer = std::make_shared<RemoteImage::Transfer>();
   transfer->id = ++nextTransfer;
-  transfer->uri = uri;
+  transfer->uri = source.uri;
   image->transfer = transfer;
   slot = image;
   transfers[transfer->id] = image;
-  if (imageRequest) imageRequest(transfer->id, uri);
+  if (imageRequest) imageRequest(transfer->id, key);
   return image;
 }
 
@@ -1371,6 +1595,9 @@ bool unikit_host_reload(UnikitHost *host) {
     host->pointerDown = false;
     host->draggingInput = 0;
     host->dragAnchor = 0;
+    host->draggingText = 0;
+    host->textDragAnchor = 0;
+    host->history.clear();
     host->lastClickTag = 0;
     host->clickCount = 0;
     host->lastClickAt = Clock::time_point::min();
@@ -1415,6 +1642,7 @@ void unikit_host_tick(UnikitHost *host) {
     syncFocus(host);
     auto now = Clock::now();
     updateCaretBlink(host, now);
+    if (host->host->scene.expireScrollFlashes(now)) requestRedraw(host);
     if (sceneHasSpinner(host->host->scene)) host->host->scene.dirty = true;
     auto step = host->uncapped ? std::chrono::microseconds(0) : host->frameInterval;
     host->frameDeadline = host->lastFrame + step;
@@ -1438,7 +1666,8 @@ int64_t unikit_host_next_deadline_ms(const UnikitHost *host) {
   merge(host->deadline);
   bool continuous = false;
   if (host->host) {
-    continuous = host->host->moving() || host->host->scene.animating() || sceneHasSpinner(host->host->scene);
+    continuous = host->host->moving() || host->host->scene.animating() || sceneHasSpinner(host->host->scene) || host->host->scene.imageFading();
+    merge(host->host->scene.nextFlashDeadline());
     if (host->host->scene.activeInput && host->host->scene.nodes.contains(host->host->scene.activeInput))
       merge(host->caretBlinkAt);
   }
@@ -1479,11 +1708,193 @@ void unikit_host_resize(UnikitHost *host, float width, float height, float scale
   }
 }
 
+void clickSelectableText(UnikitHost *self, int tag, float x, float y, bool extend) {
+  auto &scene = self->host->scene;
+  auto it = scene.nodes.find(tag);
+  if (it == scene.nodes.end() || it->second.props.kind != 2 || !it->second.props.selectable) return;
+  float lx = x, ly = y;
+  if (!localPoint(scene, tag, x, y, lx, ly)) return;
+  auto offset = scene.textOffsetAt(tag, lx, ly);
+  if (!offset) return;
+  int head = *offset;
+  auto now = Clock::now();
+  bool same = self->lastClickTag == tag && self->lastClickAt != Clock::time_point::min() &&
+              now - self->lastClickAt <= std::chrono::milliseconds(400) &&
+              std::hypot(x - self->lastClickX, y - self->lastClickY) <= 6.f;
+  self->clickCount = same ? std::min(self->clickCount + 1, 3) : 1;
+  self->lastClickTag = tag;
+  self->lastClickAt = now;
+  self->lastClickX = x;
+  self->lastClickY = y;
+  int old = scene.selectionTag;
+  int anchor = (extend && old == tag) ? scene.selectionAnchor : head;
+  bool multiClick = !extend && self->clickCount >= 2;
+  if (!extend && self->clickCount == 2) {
+    auto [ws, we] = wordRange(it->second.text, head);
+    anchor = ws;
+    head = we;
+  } else if (!extend && self->clickCount >= 3) {
+    anchor = 0;
+    head = utf16Length(it->second.text);
+    self->clickCount = 0;
+  }
+  scene.selectionTag = tag;
+  scene.selectionAnchor = anchor;
+  scene.selectionFocus = head;
+  if (old && old != tag && scene.nodes.contains(old)) scene.changed(old);
+  scene.changed(tag);
+  self->draggingText = multiClick ? 0 : tag;
+  self->textDragAnchor = anchor;
+  requestRedraw(self);
+}
+
+void dragSelectableText(UnikitHost *self, float x, float y) {
+  int tag = self->draggingText;
+  if (!tag) return;
+  auto &scene = self->host->scene;
+  auto it = scene.nodes.find(tag);
+  if (it == scene.nodes.end() || it->second.props.kind != 2 || !it->second.props.selectable) {
+    self->draggingText = 0;
+    return;
+  }
+  float lx = x, ly = y;
+  if (!localPoint(scene, tag, x, y, lx, ly)) return;
+  auto offset = scene.textOffsetAt(tag, lx, ly);
+  if (!offset) return;
+  if (scene.selectionTag != tag || scene.selectionFocus != *offset) {
+    scene.selectionTag = tag;
+    scene.selectionAnchor = self->textDragAnchor;
+    scene.selectionFocus = *offset;
+    scene.changed(tag);
+    requestRedraw(self);
+  }
+}
+
+void focusView(UnikitHost *self, int next) {
+  auto &h = *self->host;
+  auto &scene = h.scene;
+  int prev = scene.activeInput ? scene.activeInput : scene.focusedTag;
+  if (next > 1) {
+    if (scene.revealTag(next)) {
+      for (const auto &ev : std::exchange(scene.scrollEvents, {})) h.dispatchScroll(ev);
+    }
+  }
+  if (prev > 1 && prev != next && scene.nodes.contains(prev)) {
+    if (scene.nodes.at(prev).props.kind == 6) {
+      focus(h, 0);
+    } else {
+      h.dispatchInput(makeInput(scene, prev, 5, 0, 0, 0));
+    }
+  }
+  if (next > 1 && scene.nodes.contains(next)) {
+    if (scene.nodes.at(next).props.kind == 6) {
+      focus(h, next);
+      scene.focusedTag = next;
+    } else {
+      scene.focusedTag = next;
+      scene.changed(next);
+      h.dispatchInput(makeInput(scene, next, 4, 0, 0, 0));
+    }
+  } else {
+    scene.focusedTag = 1;
+  }
+  syncFocus(self);
+  requestRedraw(self);
+}
+
+void cycleTabFocus(UnikitHost *self, bool reverse) {
+  auto &scene = self->host->scene;
+  std::vector<int> list;
+  auto collect = [&](auto &rec, int tag) -> void {
+    auto it = scene.nodes.find(tag);
+    if (it == scene.nodes.end()) return;
+    if (tag != 1 && canFocusTag(scene, tag)) list.push_back(tag);
+    for (int child : it->second.children) rec(rec, child);
+  };
+  int top = topModal(scene);
+  collect(collect, top ? top : 1);
+  if (list.empty()) return;
+  int cur = scene.activeInput ? scene.activeInput : scene.focusedTag;
+  auto pos = std::find(list.begin(), list.end(), cur);
+  int next = list.front();
+  if (pos == list.end()) next = reverse ? list.back() : list.front();
+  else {
+    size_t idx = size_t(pos - list.begin());
+    next = list[reverse ? (idx == 0 ? list.size() - 1 : idx - 1) : ((idx + 1) % list.size())];
+  }
+  focusView(self, next);
+}
+
+bool keyboardScroll(UnikitHost *self, const std::string &name) {
+  auto &h = *self->host;
+  auto &scene = h.scene;
+  auto findScroll = [&](int start) -> int {
+    for (int tag = start; tag > 1;) {
+      auto it = scene.nodes.find(tag);
+      if (it == scene.nodes.end()) break;
+      const auto &p = it->second.props;
+      if (p.kind == 5 && !p.scroll_disabled && inActiveOverlay(scene, tag)) {
+        auto m = scene.metrics(tag);
+        float maxOff = p.horizontal ? m.content_width - m.width : m.content_height - m.height;
+        if (maxOff > 0) return tag;
+      }
+      tag = it->second.parent;
+    }
+    return 0;
+  };
+  int scrollTag = findScroll(scene.focusedTag);
+  if (!scrollTag) {
+    int top = topModal(scene);
+    std::vector<int> stack{top ? top : 1};
+    while (!stack.empty()) {
+      int tag = stack.back();
+      stack.pop_back();
+      auto it = scene.nodes.find(tag);
+      if (it == scene.nodes.end()) continue;
+      const auto &p = it->second.props;
+      if (p.kind == 5 && !p.scroll_disabled && inActiveOverlay(scene, tag)) {
+        auto m = scene.metrics(tag);
+        float maxOff = p.horizontal ? m.content_width - m.width : m.content_height - m.height;
+        if (maxOff > 0) {
+          scrollTag = tag;
+          break;
+        }
+      }
+      for (auto cit = it->second.children.rbegin(); cit != it->second.children.rend(); ++cit) stack.push_back(*cit);
+    }
+  }
+  if (!scrollTag) return false;
+  const auto &node = scene.nodes.at(scrollTag);
+  bool horiz = node.props.horizontal != 0;
+  auto m = scene.metrics(scrollTag);
+  float viewport = horiz ? m.width : m.height;
+  float maximum = std::max(0.f, horiz ? m.content_width - m.width : m.content_height - m.height);
+  float delta = 0;
+  float target = node.offset;
+  if (name == "ArrowDown" && !horiz) delta = 40.f;
+  else if (name == "ArrowUp" && !horiz) delta = -40.f;
+  else if (name == "ArrowRight" && horiz) delta = 40.f;
+  else if (name == "ArrowLeft" && horiz) delta = -40.f;
+  else if (name == "PageDown") delta = std::max(40.f, viewport * 0.9f);
+  else if (name == "PageUp") delta = -std::max(40.f, viewport * 0.9f);
+  else if (name == "Home") target = 0.f;
+  else if (name == "End") target = maximum;
+  else return false;
+  if (delta != 0) target = node.props.snap_mode != 0 ? scene.snapStep(scrollTag, node.offset, delta) : node.offset + delta;
+  if (auto ev = scene.setOffset(scrollTag, target)) {
+    h.dispatchScroll(*ev);
+    requestRedraw(self);
+    return true;
+  }
+  return false;
+}
+
 void unikit_host_focus(UnikitHost *host, bool active) {
   if (!host || !host->host) return;
   try {
     if (!active) {
       host->draggingInput = 0;
+      host->draggingText = 0;
       preedit(*host->host, {});
       if (!host->host->failed) host->host->gesturePointer("cancel", 0, 0);
     }
@@ -1525,6 +1936,8 @@ void unikit_host_pointer(UnikitHost *host, uint32_t phase, float x, float y) {
         host->host->gesturePointer("move", x, y);
         if (host->draggingInput && !host->host->draggingScroll()) dragTextInput(host, x, y);
         else if (host->draggingInput && host->host->draggingScroll()) host->draggingInput = 0;
+        if (host->draggingText && !host->host->draggingScroll()) dragSelectableText(host, x, y);
+        else if (host->draggingText && host->host->draggingScroll()) host->draggingText = 0;
         syncFocus(host);
         updateCursor(host, x, y);
         return;
@@ -1543,7 +1956,13 @@ void unikit_host_pointer(UnikitHost *host, uint32_t phase, float x, float y) {
       host->pointerDown = true;
       if (hit && hit->tag > 1 && scene.nodes.contains(hit->tag) && scene.nodes.at(hit->tag).props.kind == 6 &&
           scene.nodes.at(hit->tag).props.input_limit != 0) {
+        scene.clearSelection();
         clickTextInput(host, hit->tag, x, y, host->shiftHeld);
+      } else if (hit && hit->tag > 1 && scene.nodes.contains(hit->tag) && scene.nodes.at(hit->tag).props.kind == 2 &&
+                 scene.nodes.at(hit->tag).props.selectable != 0) {
+        clickSelectableText(host, hit->tag, x, y, host->shiftHeld);
+      } else if (scene.clearSelection()) {
+        requestRedraw(host);
       }
       host->shiftHeld = false;
       if (hit && hit->tag > 1 && scene.nodes.contains(hit->tag)) {
@@ -1561,11 +1980,17 @@ void unikit_host_pointer(UnikitHost *host, uint32_t phase, float x, float y) {
         dragTextInput(host, x, y);
         host->draggingInput = 0;
       }
+      if (host->draggingText) {
+        dragSelectableText(host, x, y);
+        host->draggingText = 0;
+      }
       auto hit = scene.hit(x, y);
       int target = hit ? hit->tag : host->pressedTag;
       if (target > 1 && scene.nodes.contains(target)) {
         fb_input input = makeInput(scene, target, 10, x, y, 0);
         host->host->dispatchInput(input);
+      } else if (host->pressedTag > 1) {
+        host->host->cancelPointer();
       }
       host->pointerDown = false;
       host->host->gesturePointer("up", x, y);
@@ -1577,10 +2002,13 @@ void unikit_host_pointer(UnikitHost *host, uint32_t phase, float x, float y) {
     }
     if (phase == 3) {
       host->draggingInput = 0;
+      host->draggingText = 0;
       int target = host->pressedTag;
       if (target > 1 && scene.nodes.contains(target)) {
         fb_input input = makeInput(scene, target, 11, x, y, 0);
         host->host->dispatchInput(input);
+      } else if (target > 1) {
+        host->host->cancelPointer();
       }
       host->pointerDown = false;
       host->host->gesturePointer("cancel", x, y);
@@ -1650,8 +2078,57 @@ void unikit_host_key(UnikitHost *host, const char *key_utf8, size_t key_len, con
     if (text_utf8 && text_len <= FB_MAX_INPUT_BYTES) text.assign(text_utf8, text_len);
     if (!ime) host->shiftHeld = shift;
     auto &h = *host->host;
+    auto &scene = h.scene;
+    if (!ime && name == "Tab") {
+      if (!scene.activeInput || scene.nodes.at(scene.activeInput).preedit.empty()) {
+        cycleTabFocus(host, shift);
+        return;
+      }
+    }
+    if (!ime && name == "Escape") {
+      if (scene.clearSelection()) {
+        requestRedraw(host);
+        return;
+      }
+      if (topModal(scene) && h.requestModalClose()) {
+        syncFocus(host);
+        requestRedraw(host);
+        return;
+      }
+      if (scene.activeInput) {
+        focus(h, 0);
+        syncFocus(host);
+        requestRedraw(host);
+        return;
+      }
+    }
     preedit(h, {});
-    int tag = h.scene.activeInput;
+    int tag = scene.activeInput;
+    if (!tag && !ime) {
+      if (scene.selectionTag) {
+        if (name == "Copy") {
+          auto selected = scene.selectedText();
+          if (!selected.empty()) unikit_clipboard_write(selected.data(), selected.size());
+          return;
+        }
+        if (name == "SelectAll" && scene.nodes.contains(scene.selectionTag)) {
+          scene.selectionAnchor = 0;
+          scene.selectionFocus = utf16Length(scene.nodes.at(scene.selectionTag).text);
+          scene.changed(scene.selectionTag);
+          requestRedraw(host);
+          return;
+        }
+      }
+      if ((name == "Enter" || name == "Space") && scene.focusedTag > 1 && scene.nodes.contains(scene.focusedTag) &&
+          canFocusTag(scene, scene.focusedTag) && scene.nodes.at(scene.focusedTag).props.kind != 6) {
+        h.dispatchInput(makeInput(scene, scene.focusedTag, 6, 0, 0, 0));
+        syncFocus(host);
+        requestRedraw(host);
+        return;
+      }
+      if (keyboardScroll(host, name)) return;
+      return;
+    }
     if (tag && !ime) {
       if (name == "Backspace") h.edit(tag, 6, {}, 0, 0);
       else if (name == "Enter") h.edit(tag, 6, "\n", 0, 0);
@@ -1662,7 +2139,7 @@ void unikit_host_key(UnikitHost *host, const char *key_utf8, size_t key_len, con
         return;
       }
     }
-    key(h, ime ? std::string{} : name, std::move(text), shift);
+    key(host, h, ime ? std::string{} : name, std::move(text), shift);
     syncFocus(host);
     restartCaretBlink(host);
     requestRedraw(host);
@@ -1679,7 +2156,9 @@ void unikit_host_image_ready(UnikitHost *host, uint64_t id, const uint8_t *bytes
     auto image = it != scene.transfers.end() ? it->second.lock() : nullptr;
     if (it != scene.transfers.end()) scene.transfers.erase(it);
     if (!image) return;
-    image->pixels = (bytes && len) ? decodeBytes(bytes, len) : nullptr;
+    auto decoded = (bytes && len) ? decodeBytes(bytes, len) : DecodedImage{};
+    image->pixels = std::move(decoded.image);
+    image->animation = std::move(decoded.animation);
     image->done = true;
     image->transfer.reset();
     if (scene.requestFrame) scene.requestFrame();
@@ -1845,16 +2324,7 @@ bool unikit_host_accessibility_action(UnikitHost *host, uint64_t node_id, uint32
     if ((p.accessibility & 4) != 0) return false;
     if (action == 1) {
       if (!canFocusTag(scene, tag)) return false;
-      if (p.kind == 6) {
-        focus(*host->host, tag);
-      } else {
-        if (scene.activeInput) focus(*host->host, 0);
-        scene.focusedTag = tag;
-        scene.changed(tag);
-      }
-      syncFocus(host);
-      scene.focusedTag = tag;
-      requestRedraw(host);
+      focusView(host, tag);
       return true;
     }
     if (action == 2) {

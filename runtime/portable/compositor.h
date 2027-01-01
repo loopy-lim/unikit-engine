@@ -11,6 +11,7 @@ class Compositor {
     uint64_t frame = 0, version = 0, generation = 0;
     SkIRect bounds = SkIRect::MakeEmpty();
     bool editing = false;
+    bool flashing = false;
   };
   std::unordered_map<int, Record> records;
   sk_sp<SkSurface> backing;

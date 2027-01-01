@@ -159,7 +159,7 @@ static void checkTextRecording() {
                    .layout = {100, 80, 100, 30, 2},
                    .style = {.text_rgba = 0xff0000ff, .font_size = 16, .content_x = 3, .content_width = 96},
                    .affine = {1, 0, 0, 1}, .opacity = 1};
-  fb_batch batch{.abi_version = 19, .surface = 1, .items = &text, .count = 1,
+  fb_batch batch{.abi_version = 23, .surface = 1, .items = &text, .count = 1,
                  .payload = reinterpret_cast<const uint8_t *>(label.data()), .byte_len = text.text_len};
   scene.apply(batch);
   scene.nodes.at(1).children = {2};

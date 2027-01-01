@@ -28,4 +28,4 @@ chmod +x ./Notes.run  # 전송 중 실행 권한이 사라졌을 때만
 
 설치기는 `DATA/unikit-apps`에 새 버전을 전부 푼 다음 현재 버전을 가리키는 링크를 한 번의 rename으로 교체한다. 메뉴 항목도 이 링크를 통해 새 버전을 참조한다. 교체 전 오류가 나면 기존 버전이 유지된다. 교체 후 이전 파일을 삭제하므로 먼저 앱을 종료한다. 강제 종료나 전원 손실 시 임시 디렉터리가 남을 수 있다. 시스템 패키지 관리자 등록이나 자동 업데이트는 제공하지 않는다.
 
-검사: `node --test test/linux-installer.test.mjs`는 임시 HOME/XDG에서 설치 중단 후 복구, 무관한 파일·링크·체크섬 오류 거부와 제거를 검사한다. `npm run test:clay:plugins -- --window`는 Xvfb에서 두 버전의 실제 RN 앱을 각각 설치 파일로 만들고 원본 폴더와 빌드 캐시 없이 실행한다. 별도 데이터 루트의 초기 상태, 업데이트 후 RNFS·AsyncStorage·MMKV 값, 제거 후 저장 파일 보존을 확인한다. 별도 배포판 또는 새 PC에서 시스템 라이브러리 설치까지 검증하는 검사는 아니다.
+검사: `node --test test/linux-installer.test.mjs`는 임시 HOME/XDG에서 설치 중단 후 복구, 무관한 파일·링크·체크섬 오류 거부와 제거를 검사한다. `bun run test:clay:plugins -- --window`는 Xvfb에서 두 버전의 실제 RN 앱을 각각 설치 파일로 만들고 원본 폴더와 빌드 캐시 없이 실행한다. 별도 데이터 루트의 초기 상태, 업데이트 후 RNFS·AsyncStorage·MMKV 값, 제거 후 저장 파일 보존을 확인한다. 별도 배포판 또는 새 PC에서 시스템 라이브러리 설치까지 검증하는 검사는 아니다.

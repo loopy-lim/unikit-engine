@@ -31,11 +31,11 @@ export function patchAndroid(src, env, shutdown) {
 
 export function androidClaySDK(dir = dest) {
   const manifest = join(dir, 'clay-sdk.json');
-  if (!lstatSync(dir, {throwIfNoEntry: false})?.isDirectory() || !file(manifest)) throw new Error('Missing Android Clay SDK: run npm run clay:android');
+  if (!lstatSync(dir, {throwIfNoEntry: false})?.isDirectory() || !file(manifest)) throw new Error('Missing Android Clay SDK: run bun run clay:android');
   const info = JSON.parse(readFileSync(manifest, 'utf8'));
   if (info.source !== ANDROID_SOURCE || info.shutdown !== CLAY_PATCH || info.patch !== hash(patch) || info.gn !== hash(gn) ||
       !files.every(name => file(join(dir, name)) && hash(join(dir, name)) === info.files?.[name])) {
-    throw new Error('Invalid Android Clay SDK: run npm run clay:android');
+    throw new Error('Invalid Android Clay SDK: run bun run clay:android');
   }
   return {dir, platform: 'android-arm64', source: info.source, sha256: info.files[library]};
 }

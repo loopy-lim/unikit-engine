@@ -20,6 +20,7 @@ let nextID = 0;
 const queue: Dialog[] = [];
 const listeners = new Set<() => void>();
 const current = () => queue[0];
+(globalThis as typeof globalThis & {__unikitAlertOpen?: () => boolean}).__unikitAlertOpen = () => queue.length > 0;
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
@@ -69,7 +70,7 @@ function DialogView({dialog}: {dialog: Dialog}) {
             const disabled = args.disabledButtonIndices?.includes(Number(key));
             const destructive = args.destructiveButtonKey === key || args.destructiveButtonIndices?.includes(Number(key));
             return (
-              <Pressable key={key} accessibilityRole="button" disabled={disabled} onPress={() => select(key)}
+              <Pressable key={key} accessibilityRole="button" focusable={!disabled} disabled={disabled} onPress={() => select(key)}
                 style={{padding: 14, borderTopWidth: 1, borderColor: '#ddd'}}>
                 <Text style={{
                   textAlign: 'center', fontSize: 16,

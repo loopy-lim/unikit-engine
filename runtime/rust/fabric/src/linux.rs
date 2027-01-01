@@ -34,7 +34,7 @@ static PROXY: OnceLock<EventLoopProxy<Event>> = OnceLock::new();
 pub(super) enum Event {
     Commit,
     ImeAllowed(bool),
-    Image(u64, String),
+    Image(u64, images::Request),
     ImageReady(u64, Option<(unikit_assets::Raster, Instant)>),
     Output(Value),
     Frame,
@@ -206,7 +206,34 @@ fn read(stdout: ChildStdout, pending: Pending) -> Result<()> {
                     .as_str()
                     .filter(|s| s.len() <= 8192)
                     .ok_or("Invalid image URI")?;
-                dispatch(Event::Image(id, uri.to_owned()));
+                let method = message
+                    .get("method")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let body = message
+                    .get("body")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let mut headers = Vec::new();
+                if let Some(map) = message.get("headers").and_then(Value::as_object) {
+                    for (name, value) in map {
+                        headers.push((
+                            name.clone(),
+                            value.as_str().ok_or("Invalid image header")?.to_owned(),
+                        ));
+                    }
+                }
+                dispatch(Event::Image(
+                    id,
+                    images::Request {
+                        uri: uri.to_owned(),
+                        method,
+                        body,
+                        headers,
+                    },
+                ));
             }
             Some("keyboard") => {
                 let active = message["active"]
@@ -299,6 +326,92 @@ fn mount_assets(message: &mut Value, root: &std::path::Path, images: &Images) ->
                 continue;
             }
             pixels -= image.width * image.height;
+            let caps = node.get("caps").and_then(Value::as_array).filter(|c| c.len() == 4).and_then(|c| {
+                Some([
+                    c[0].as_f64()?,
+                    c[1].as_f64()?,
+                    c[2].as_f64()?,
+                    c[3].as_f64()?,
+                ])
+            });
+            if let Some(caps) = caps {
+                let bounds = node.get("bounds").and_then(Value::as_array).filter(|b| b.len() == 6).and_then(|b| {
+                    Some([b[0].as_f64()?, b[1].as_f64()?])
+                });
+                let offset = node.get("capsOffset").and_then(Value::as_array).filter(|o| o.len() == 2).and_then(|o| {
+                    Some([o[0].as_f64()?, o[1].as_f64()?])
+                }).unwrap_or([0.0, 0.0]);
+                let Some([w, h]) = bounds else { continue; };
+                if !(w > 0.0 && h > 0.0 && caps.iter().all(|v| v.is_finite() && *v >= 0.0)) {
+                    continue;
+                }
+                let source_scale = node.get("scale").and_then(Value::as_f64).unwrap_or(1.0).max(0.0);
+                let iw = f64::from(image.width);
+                let ih = f64::from(image.height);
+                let dl = caps[1].min(w);
+                let dr = caps[3].min((w - dl).max(0.0));
+                let dt = caps[0].min(h);
+                let db = caps[2].min((h - dt).max(0.0));
+                let sl = (caps[1] * source_scale).min(iw);
+                let sr = (caps[3] * source_scale).min((iw - sl).max(0.0));
+                let st = (caps[0] * source_scale).min(ih);
+                let sb = (caps[2] * source_scale).min((ih - st).max(0.0));
+                let sx = [0.0, sl, iw - sr];
+                let sw = [sl, (iw - sl - sr).max(0.0), sr];
+                let sy = [0.0, st, ih - sb];
+                let sh = [st, (ih - st - sb).max(0.0), sb];
+                let dx = [0.0, dl, w - dr];
+                let dw = [dl, (w - dl - dr).max(0.0), dr];
+                let dy = [0.0, dt, h - db];
+                let dh = [dt, (h - dt - db).max(0.0), db];
+                let tint = node.get("tint").and_then(Value::as_u64).and_then(|v| u32::try_from(v).ok());
+                let mut children = Vec::new();
+                let mut total_cost = 0usize;
+                let mut failed = false;
+                for row in 0..3 {
+                    if !(sh[row] > 0.0 && dh[row] > 0.0) { continue; }
+                    for col in 0..3 {
+                        if !(sw[col] > 0.0 && dw[col] > 0.0) { continue; }
+                        let (x0, x1) = (sx[col].floor() as u32, ((sx[col] + sw[col]).ceil() as u32).min(image.width));
+                        let (y0, y1) = (sy[row].floor() as u32, ((sy[row] + sh[row]).ceil() as u32).min(image.height));
+                        let Some(slice) = image.clone().crop(x0, y0, x1, y1) else { failed = true; break; };
+                        let slice = match tint {
+                            Some(rgba) => match slice.tint(rgba) {
+                                Some(slice) => slice,
+                                None => { failed = true; break; }
+                            },
+                            None => slice,
+                        };
+                        total_cost += slice.bytes.len();
+                        let style = format!(
+                            "position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;",
+                            dx[col] - offset[0],
+                            dy[row] - offset[1],
+                            dw[col],
+                            dh[row]
+                        );
+                        children.push(json!({
+                            "kind":"image","style":style,
+                            "attrs":{"mode":"scaleToFill","src":format!("data:{};base64,{}", slice.mime, STANDARD.encode(slice.bytes))},
+                            "children":[]
+                        }));
+                    }
+                    if failed { break; }
+                }
+                let extra = total_cost.saturating_sub(cost);
+                if failed || children.is_empty() || extra > bytes {
+                    continue;
+                }
+                bytes -= extra;
+                node["kind"] = json!("view");
+                node["style"] = Value::String(format!("position:absolute;left:0px;top:0px;width:{}px;height:{}px;", w, h));
+                node["attrs"] = json!({});
+                node["children"] = Value::Array(children);
+                if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+                    nodes.extend(children.iter_mut());
+                }
+                continue;
+            }
             let Some((image, style, mode)) = visible_image(node, image) else {
                 continue;
             };
@@ -558,7 +671,7 @@ impl App {
         let display = self.display.as_mut().ok_or("Clay window unavailable")?;
         match event {
             Event::Commit => {}
-            Event::Image(id, uri) => self.images.request(&self.input, id, uri)?,
+            Event::Image(id, request) => self.images.request(&self.input, id, request)?,
             Event::ImageReady(job, image) => self.images.finish(&self.input, job, image)?,
             Event::ImeAllowed(active) => display.window.set_ime_allowed(active),
             Event::Output(value) => {

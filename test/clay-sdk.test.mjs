@@ -280,13 +280,13 @@ hostTest('claySDK validates the manifest, required files, and the library header
   assert.deepEqual(claySDK(dir), { library: join(dir, 'clay-sdk', spec.library), icu: join(dir, 'clay-sdk', spec.icu), core: join(dir, 'clay-sdk', spec.core[0]),
     dir: join(dir, 'clay-sdk'), platform: host, version: CLAY_RELEASE });
   rmSync(join(dir, 'clay-sdk', spec.icu));
-  assert.throws(() => claySDK(dir), /Incomplete Clay SDK in .*: missing data\/icudtl\.dat: run npm run clay:build in the UniKit source checkout$/);
+  assert.throws(() => claySDK(dir), /Incomplete Clay SDK in .*: missing data\/icudtl\.dat: run bun run clay:build in the UniKit source checkout$/);
   fakeSDK(dir, host);
   rmSync(join(dir, 'clay-sdk', spec.core[1]));
-  assert.throws(() => claySDK(dir), new RegExp(`Incomplete Clay SDK in .*: missing ${escape(spec.core[1])}: run npm run clay:build in the UniKit source checkout$`));
+  assert.throws(() => claySDK(dir), new RegExp(`Incomplete Clay SDK in .*: missing ${escape(spec.core[1])}: run bun run clay:build in the UniKit source checkout$`));
   fakeSDK(dir, host);
   rmSync(join(dir, 'clay-sdk', 'clay-sdk.json'), { force: true });
-  assert.throws(() => claySDK(dir), /Missing Clay SDK .*: run npm run clay:build in the UniKit source checkout$/);
+  assert.throws(() => claySDK(dir), /Missing Clay SDK .*: run bun run clay:build in the UniKit source checkout$/);
   assert.throws(() => claySDK(join(dir, 'nope')), /Missing Clay SDK/);
   writeFileSync(join(dir, 'clay-sdk', 'clay-sdk.json'), '{');
   assert.throws(() => claySDK(dir), /Invalid Clay SDK manifest/);
@@ -304,7 +304,7 @@ hostTest('claySDK validates the manifest, required files, and the library header
     const mixed = join(dir, `mixed-${platform}`);
     fakeSDK(mixed, platform, binary(other(platform)));
     assert.throws(() => claySDK(mixed, platform), /is not a .* binary/);
-    assert.throws(() => claySDK(mixed, other(platform)), new RegExp(`expected 4\\.3\\.0 ${other(platform)}: run npm run clay:build in the UniKit source checkout$`));
+    assert.throws(() => claySDK(mixed, other(platform)), new RegExp(`expected 4\\.3\\.0 ${other(platform)}: run bun run clay:build in the UniKit source checkout$`));
   }
 });
 
@@ -433,7 +433,7 @@ hostTest('the clay-sdk CLI prints usage, checks and reports failures under its n
   assert.ok(help.stdout.includes(CLAY_DIR));
   const missing = run('--check', '--dir', join(dir, 'x'));
   assert.equal(missing.status, 1);
-  assert.match(missing.stderr, /^clay-sdk: Missing Clay SDK in .*: run npm run clay:build in the UniKit source checkout\n$/);
+  assert.match(missing.stderr, /^clay-sdk: Missing Clay SDK in .*: run bun run clay:build in the UniKit source checkout\n$/);
   assert.equal(missing.stdout, '');
   for (const args of [['--bogus'], ['extra'], ['--check', '--force'], ['--check', '--cache', 'x'], ['--platform', 'linux'], ['--platform', 'linux', '--check']]) {
     const result = run(...args);
@@ -448,6 +448,6 @@ hostTest('the clay-sdk CLI prints usage, checks and reports failures under its n
     dir: join(dir, 'host', 'clay-sdk'), platform: host, version: CLAY_RELEASE, status: 'present' });
   const mismatch = run('--check', '--platform', other(host), '--dir', join(dir, 'host'));
   assert.equal(mismatch.status, 1);
-  assert.match(mismatch.stderr, new RegExp(`^clay-sdk: Clay SDK in .* is 4\\.3\\.0 ${host}, expected 4\\.3\\.0 ${other(host)}: run npm run clay:build in the UniKit source checkout\\n$`));
+  assert.match(mismatch.stderr, new RegExp(`^clay-sdk: Clay SDK in .* is 4\\.3\\.0 ${host}, expected 4\\.3\\.0 ${other(host)}: run bun run clay:build in the UniKit source checkout\\n$`));
   assert.equal(statSync(join(dir, 'x'), { throwIfNoEntry: false }), undefined);
 });

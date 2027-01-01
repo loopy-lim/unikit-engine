@@ -14,7 +14,7 @@ crate-type = ["rlib", "staticlib"]
 external-entry = []
 
 [dependencies]
-unikit-engine-network = { path = "network" }
+unikit-engine-network = { path = "network", features = ["cookies"] }
 unikit-bridge = "=0.13.1"
 serde = { version = "1", features = ["derive"] }
 schemars = "0.8"

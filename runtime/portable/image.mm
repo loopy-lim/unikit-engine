@@ -86,8 +86,8 @@ NSURL *remoteURL(const std::string &uri) {
 }
 }
 
-sk_sp<SkImage> Scene::decode(const std::string &uri) const {
-  return decodeImage(readImage(assetRoot, uri), nil);
+DecodedImage Scene::decode(const std::string &uri) const {
+  return {decodeImage(readImage(assetRoot, uri), nil), nullptr};
 }
 
 @interface ImageReceiver : NSObject <NSURLSessionDataDelegate> {
@@ -135,10 +135,51 @@ sk_sp<SkImage> Scene::decode(const std::string &uri) const {
 }
 @end
 
+NSMutableURLRequest *imageRequestURL(const ImageFetch &source) {
+  NSURL *url = remoteURL(source.uri);
+  if (!url || source.method.size() > 16 || source.body.size() > (1u << 20) || source.headers.size() > 64) return nil;
+  std::string method = source.method.empty() ? "GET" : source.method;
+  bool bodyAllowed = method == "POST" || method == "PUT" || method == "PATCH";
+  if (!bodyAllowed && (method != "GET" && method != "HEAD" && method != "DELETE")) return nil;
+  if (!bodyAllowed && !source.body.empty()) return nil;
+  auto nsString = [](const std::string &text) {
+    return [[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding] ?: @"";
+  };
+  NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
+      cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:15];
+  request.HTTPMethod = nsString(method);
+  if (!source.body.empty())
+    request.HTTPBody = [NSData dataWithBytes:source.body.data() length:source.body.size()];
+  NSMutableSet<NSString *> *seen = [NSMutableSet set];
+  size_t total = 0;
+  auto valid = [](const std::string &text, size_t limit) {
+    if (text.empty() || text.size() > limit) return false;
+    for (unsigned char c : text) if (c < 0x20 || c == 0x7f) return false;
+    return true;
+  };
+  bool https = source.uri.starts_with("https://");
+  for (const auto &[rawName, value] : source.headers) {
+    if (!valid(rawName, 256) || value.size() > 4096 || (!value.empty() && !valid(value, 4096))) return nil;
+    total += rawName.size() + value.size();
+    if (total > 16384) return nil;
+    NSString *name = [nsString(rawName) lowercaseString];
+    if ([seen containsObject:name]) return nil;
+    if (name.length == 0 || [name hasPrefix:@"proxy-"] ||
+        [@[@"host", @"connection", @"content-length", @"transfer-encoding", @"te", @"trailer", @"upgrade",
+           @"keep-alive", @"expect", @"accept-encoding", @"content-encoding", @"cookie", @"cookie2",
+           @"__proto__"] containsObject:name] ||
+        ([name isEqualToString:@"authorization"] && !https))
+      return nil;
+    [seen addObject:name];
+    [request setValue:nsString(value) forHTTPHeaderField:name];
+  }
+  return request;
+}
+
 struct RemoteImage::Transfer {
   ImageReceiver *receiver = [ImageReceiver new];
   NSURLSession *session;
-  Transfer(NSURL *url, const std::function<void()> &notify) {
+  Transfer(NSMutableURLRequest *request, const std::function<void()> &notify) {
     receiver->wake = notify;
     auto config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     config.HTTPCookieStorage = nil;
@@ -147,17 +188,19 @@ struct RemoteImage::Transfer {
     config.connectionProxyDictionary = @{};
     config.timeoutIntervalForResource = 15;
     session = [NSURLSession sessionWithConfiguration:config delegate:receiver delegateQueue:nil];
-    [[session dataTaskWithURL:url] resume];
+    [[session dataTaskWithRequest:request] resume];
   }
   ~Transfer() { [session invalidateAndCancel]; }
 };
 
-std::shared_ptr<RemoteImage> Scene::request(const std::string &uri) {
-  if (!remoteURL(uri)) return {};
+std::shared_ptr<RemoteImage> Scene::request(const ImageFetch &source) {
+  auto key = encodeImageFetch(source);
+  if (!imageRequestURL(source)) return {};
   if (requestFrame) requestFrame();
-  auto &slot = downloads[uri];
+  auto &slot = downloads[key];
   if (auto existing = slot.lock(); existing && (!existing->done || existing->pixels)) return existing;
   auto image = std::make_shared<RemoteImage>();
+  image->request = source;
   slot = image;
   return image;
 }
@@ -177,11 +220,13 @@ void Scene::pollDownloads() {
     image->done = true;
     image->transfer.reset();
   }
-  for (auto &[uri, weak] : downloads) {
+  for (auto &[key, weak] : downloads) {
     if (active >= 4) break;
     auto image = weak.lock();
     if (image->done || image->transfer) continue;
-    image->transfer = std::make_shared<RemoteImage::Transfer>(remoteURL(uri), requestFrame);
+    auto request = imageRequestURL(image->request);
+    if (!request) continue;
+    image->transfer = std::make_shared<RemoteImage::Transfer>(request, requestFrame);
     ++active;
   }
 }

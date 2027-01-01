@@ -77,6 +77,21 @@ unsafe extern "C" fn abi_probe(
         || paragraph.border_styles != [0, 1, 2, 1]
         || paragraph.vertical_radii[3] != 4.5
         || paragraph.filter_count != 7
+        || paragraph.z_index != -3
+        || paragraph.view_flags != 3
+        || paragraph.hit_slop[2] != 6.5
+        || paragraph.outline_width != 2.5
+        || paragraph.image_blur != 4.25
+        || paragraph.input_weight != 600
+        || paragraph.input_letter_spacing != 1.25
+        || paragraph.mix_blend_mode != 5
+        || paragraph.image_fallback_len != 3
+        || paragraph.image_method_len != 3
+        || paragraph.image_body_len != 2
+        || paragraph.image_headers_len != 4
+        || paragraph.image_fade_ms != 12.5
+        || paragraph.cap_insets[1] != 3.25
+        || paragraph.attachment_count != 2
         || image.tag != 12
         || retained.keep_image != 1
     {

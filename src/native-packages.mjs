@@ -4,12 +4,46 @@ import {dirname, join} from 'node:path';
 import {json} from './project.mjs';
 
 const linuxModules = new Map([
-  ['react-native-gesture-handler', {version: '3.5.1', adapter: 'RNGestureHandlerModule'}],
-  ['react-native-svg', {version: '15.16.2', adapter: 'RNSVGSvgView'}],
-  ['react-native-screens', {version: '4.31.0', adapter: 'RNSScreen'}],
-  ['react-native-reanimated', {version: '4.8.1', adapter: 'ReanimatedModule'}],
-  ['react-native-worklets', {version: '0.14.1', adapter: 'WorkletsModule'}],
+  ['react-native-gesture-handler', {min: '3.0.0', max: '4.0.0', adapter: 'RNGestureHandlerModule'}],
+  ['react-native-svg', {min: '15.0.0', max: '16.0.0', adapter: 'RNSVGSvgView'}],
+  ['react-native-screens', {min: '4.0.0', max: '5.0.0', adapter: 'RNSScreen'}],
+  ['react-native-reanimated', {min: '4.0.0', max: '5.0.0', adapter: 'ReanimatedModule'}],
+  ['react-native-worklets', {min: '0.14.1', max: '0.15.0', adapter: 'WorkletsModule'}],
 ]);
+
+function parseVersion(value) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/.exec(String(value));
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3]), match[4] ? match[4].split('.') : []];
+}
+
+function compareVersion(left, right) {
+  for (let i = 0; i < 3; ++i) {
+    if (left[i] !== right[i]) return left[i] < right[i] ? -1 : 1;
+  }
+  if (!left[3].length || !right[3].length) return left[3].length === right[3].length ? 0 : left[3].length ? -1 : 1;
+  for (let i = 0; i < Math.max(left[3].length, right[3].length); ++i) {
+    if (left[3][i] === undefined) return -1;
+    if (right[3][i] === undefined) return 1;
+    const a = /^\d+$/.test(left[3][i]) ? Number(left[3][i]) : left[3][i];
+    const b = /^\d+$/.test(right[3][i]) ? Number(right[3][i]) : right[3][i];
+    if (a === b) continue;
+    if (typeof a === 'number' && typeof b === 'number') return a < b ? -1 : 1;
+    if (typeof a === 'number') return -1;
+    if (typeof b === 'number') return 1;
+    return a < b ? -1 : 1;
+  }
+  return 0;
+}
+
+function versionRange(pin) {
+  return `>=${pin.min} <${pin.max}`;
+}
+
+function supportsVersion(version, pin) {
+  const parsed = parseVersion(version);
+  return parsed !== null && compareVersion(parsed, parseVersion(pin.min)) >= 0 && compareVersion(parsed, parseVersion(pin.max)) < 0;
+}
 
 export function checkLinuxModule(name, file) {
   const pkgName = name.split('/')[0];
@@ -21,7 +55,7 @@ export function checkLinuxModule(name, file) {
     const pkg = json(manifest);
     if (!pkg.name) continue;
     if (pkg.name !== pkgName) break;
-    if (pkg.version !== pin.version) throw new Error(`${pkg.name}: Linux Hermes requires ${pin.version}, found ${pkg.version}`);
+    if (!supportsVersion(pkg.version, pin)) throw new Error(`${pkg.name}: Linux Hermes requires ${versionRange(pin)}, found ${pkg.version}`);
     return;
   }
   throw new Error(`${pkgName}: cannot verify Metro resolution for ${name}`);
@@ -57,11 +91,11 @@ export function nativePackages(root, platform, engine) {
     if (adapter === 'IntlLocalize' && !existsSync(join(dir, 'dist/module/module.js'))) adapter = undefined;
     if (engine === 'hermes-fabric') {
       if (!['RNCAsyncStorage', 'RNCSafeAreaContext', 'IntlLocalize', 'RNCClipboard'].includes(adapter)) adapter = undefined;
-      if (pin && dep.version === pin.version) adapter = pin.adapter;
+      if (pin && supportsVersion(dep.version, pin)) adapter = pin.adapter;
       if (adapter === 'RNCAsyncStorage' && dep.version === '3.2.1') adapter = 'RNAsyncStorage';
     } else if (engine !== 'clay' && ['RNSVGSvgView', 'RNSScreen'].includes(adapter)) adapter = undefined;
     result.push({name, version: dep.version, codegen, android, apple, adapter: adapter ?? null,
-      ...(pin && {requiredVersion: pin.version}),
+      ...(pin && {requiredVersion: versionRange(pin)}),
       ...(engine === 'hermes-fabric' && {support: adapter ? 'partial' : pin ? 'version-mismatch' : 'no-adapter'})});
   }
   return result;

@@ -1,5 +1,5 @@
 use crate::access;
-use crate::images::{Fetched, Images};
+use crate::images::{Fetched, ImageFetch, Images};
 use accesskit::Action;
 use accesskit_winit::Adapter;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
@@ -25,7 +25,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const MAX_EDGE: u32 = 16384;
 const MAX_PIXELS: u64 = 16_777_216;
-const MAX_URI: usize = 8192;
+const MAX_IMAGE_REQUEST: usize = (1 << 20) + 96 * 1024;
 
 mod phase {
     pub const MOVE: u32 = 0;
@@ -132,7 +132,7 @@ enum Event {
     Reload,
     ImeAllowed(bool),
     Cursor(u32),
-    Image(u64, String),
+    Image(u64, Vec<u8>),
     Loaded(Fetched),
     Access(accesskit_winit::Event),
 }
@@ -163,16 +163,15 @@ unsafe extern "C" fn set_cursor(ctx: *mut c_void, cursor: u32) {
     unsafe { post(ctx, Event::Cursor(cursor)) };
 }
 
-unsafe fn image_uri(uri: *const c_char, len: usize) -> String {
-    if uri.is_null() || len == 0 {
-        return String::new();
+unsafe fn image_request(data: *const c_char, len: usize) -> Vec<u8> {
+    if data.is_null() || len == 0 {
+        return Vec::new();
     }
-    let bytes = unsafe { std::slice::from_raw_parts(uri.cast::<u8>(), len.min(MAX_URI + 1)) };
-    String::from_utf8_lossy(bytes).into_owned()
+    unsafe { std::slice::from_raw_parts(data.cast::<u8>(), len.min(MAX_IMAGE_REQUEST)).to_vec() }
 }
 
-unsafe extern "C" fn request_image(ctx: *mut c_void, id: u64, uri: *const c_char, len: usize) {
-    unsafe { post(ctx, Event::Image(id, image_uri(uri, len))) };
+unsafe extern "C" fn request_image(ctx: *mut c_void, id: u64, data: *const c_char, len: usize) {
+    unsafe { post(ctx, Event::Image(id, image_request(data, len))) };
 }
 
 unsafe fn post(ctx: *mut c_void, event: Event) {
@@ -573,18 +572,33 @@ impl<D: Fn(Fetched) + Clone + Send + 'static> App<D> {
             return;
         }
         if self.modifiers.control_key() && !self.modifiers.alt_key() {
-            let Key::Character(c) = &event.logical_key else {
-                return;
-            };
-            let action = match c.to_ascii_lowercase().as_str() {
-                "a" => "SelectAll",
-                "c" => "Copy",
-                "x" => "Cut",
-                "v" => "Paste",
-                "r" => return self.reload(),
+            let shift = self.modifiers.shift_key();
+            match &event.logical_key {
+                Key::Character(c) => {
+                    let action = match c.to_ascii_lowercase().as_str() {
+                        "a" => "SelectAll",
+                        "c" => "Copy",
+                        "x" => "Cut",
+                        "v" => "Paste",
+                        "z" => if shift { "Redo" } else { "Undo" },
+                        "y" => "Redo",
+                        "r" => return self.reload(),
+                        _ => return,
+                    };
+                    return self.key(action, "", false, false);
+                }
+                Key::Named(name) => {
+                    let action = match format!("{name:?}").as_str() {
+                        "ArrowLeft" => "WordLeft",
+                        "ArrowRight" => "WordRight",
+                        "Backspace" => "WordBackspace",
+                        "Delete" => "WordDelete",
+                        _ => return,
+                    };
+                    return self.key(action, "", shift, false);
+                }
                 _ => return,
-            };
-            return self.key(action, "", false, false);
+            }
         }
         let key = match event.logical_key {
             Key::Named(name) => format!("{name:?}"),
@@ -806,11 +820,13 @@ impl<D: Fn(Fetched) + Clone + Send + 'static> App<D> {
                     }
                 }
             }
-            Event::Image(id, uri) => {
+            Event::Image(id, wire) => {
                 if let Some(images) = self.images.as_mut() {
-                    images.request(id, uri, &mut |user, bytes| unsafe {
-                        deliver(host, user, bytes)
-                    });
+                    if let Some(request) = ImageFetch::decode(&wire) {
+                        images.request_image(id, request, &mut |user, bytes| unsafe {
+                            deliver(host, user, bytes)
+                        });
+                    }
                 }
             }
             Event::Loaded((id, bytes)) => {
@@ -1055,18 +1071,31 @@ mod tests {
     }
 
     #[test]
-    fn image_uris_are_capped_and_empty_only_for_release() {
-        let long = vec![b'a'; MAX_URI * 2];
-        let uri = |len| unsafe { image_uri(long.as_ptr().cast(), len) };
-        assert_eq!(unsafe { image_uri(std::ptr::null(), 5) }, "");
-        assert_eq!(uri(0), "");
-        assert_eq!(uri(17), "a".repeat(17));
-        assert_eq!(uri(MAX_URI).len(), MAX_URI);
-        assert_eq!(uri(MAX_URI * 2).len(), MAX_URI + 1);
+    fn image_requests_are_capped_and_decode_options() {
+        let long = vec![b'a'; MAX_IMAGE_REQUEST * 2];
+        assert!(unsafe { image_request(std::ptr::null(), 5) }.is_empty());
         assert_eq!(
-            unsafe { image_uri([0xffu8, 0xfe].as_ptr().cast(), 2) },
-            "\u{FFFD}\u{FFFD}"
+            unsafe { image_request(long.as_ptr().cast(), long.len()) }.len(),
+            MAX_IMAGE_REQUEST
         );
+        let mut wire = Vec::new();
+        for value in ["https://example.com/a.png", "POST", "body"] {
+            wire.extend_from_slice(&(value.len() as u32).to_ne_bytes());
+            wire.extend_from_slice(value.as_bytes());
+        }
+        wire.extend_from_slice(&2u32.to_ne_bytes());
+        for value in ["X-Test", "ok", "X-Other", "two"] {
+            wire.extend_from_slice(&(value.len() as u32).to_ne_bytes());
+            wire.extend_from_slice(value.as_bytes());
+        }
+        let request = ImageFetch::decode(&wire).unwrap();
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.body, "body");
+        assert_eq!(request.headers, vec![
+            ("X-Test".into(), "ok".into()),
+            ("X-Other".into(), "two".into())
+        ]);
+        assert!(ImageFetch::decode(&wire[..wire.len() - 1]).is_none());
     }
 
     #[test]

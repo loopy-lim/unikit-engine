@@ -25,16 +25,16 @@ node -v && bun -v && rustc -V && cargo -V
 unset UNIKIT_DESKTOP_HOST
 ```
 
-처음부터 검증할 때는 빈 작업 디렉터리를 지정한다. 설치된 패치 SDK를 다시 검사할 때는 작업 디렉터리 생성과 `clay:source` 명령 대신 `xvfb-run -a npm run clay:build`를 쓴다. Fontconfig 도입 전의 Linux 패치 SDK는 `--rebuild`가 필요하다. `clay:prebuilt`는 설치된 SDK를 종료 패치가 없는 공식 SDK로 교체하므로 비교용으로만 쓴다.
+처음부터 검증할 때는 빈 작업 디렉터리를 지정한다. 설치된 패치 SDK를 다시 검사할 때는 작업 디렉터리 생성과 `clay:source` 명령 대신 `xvfb-run -a bun run clay:build`를 쓴다. Fontconfig 도입 전의 Linux 패치 SDK는 `--rebuild`가 필요하다. `clay:prebuilt`는 설치된 SDK를 종료 패치가 없는 공식 SDK로 교체하므로 비교용으로만 쓴다.
 
 ```sh
 mkdir -p .build
 WORK=$(mktemp -d "$PWD/.build/clay-native.XXXXXX")
-xvfb-run -a npm run clay:source -- --rebuild --work-dir "$WORK" --jobs 6 --python python3
+xvfb-run -a bun run clay:source -- --rebuild --work-dir "$WORK" --jobs 6 --python python3
 xvfb-run -a node test/clay/shutdown.mjs
-xvfb-run -a npm run test:clay:installed
-npm run rust:build
-xvfb-run -a npm run test:rust:network -- --https
+xvfb-run -a bun run test:clay:installed
+bun run rust:build
+xvfb-run -a bun run test:rust:network -- --https
 node --test test/rust-*.test.mjs test/timers.test.mjs test/clay-*.test.mjs
 cargo test --locked --manifest-path runtime/rust/Cargo.toml --workspace
 cargo fmt --manifest-path runtime/rust/Cargo.toml --all -- --check
@@ -56,8 +56,8 @@ node bin/unikit-engine.mjs package "$APP" --id dev.example.notes --output ./Note
 1. **Linux x64 네이티브 빌드를 확인했다.** Omarchy에서 빈 작업 디렉터리로 Lynx 체크아웃, Habitat 동기화, GN, Ninja 3,973단계, 종료 검사, SDK 설치를 마쳤다. Node 26.13.0, Bun 1.4.3, Rust 1.100.1, Python 3.14.8과 Xvfb를 썼다. 별도 경로에 설치한 공식 SDK에서는 `destroyed thread host`와 `Maybe leaked`를 재현했다. 패치 SDK에서는 빈 창·커밋 대기·편집 중 종료를 5회 반복해 통과했다.
    - RiderApp `5c45395`를 수정하지 않고 `dev`와 이동한 패키지에서 목적지를 `Station`으로 편집하고 Activity 탭을 열었다. 두 프로세스 모두 SIGTERM으로 143을 반환했다. 이미지 70개와 저장값 `서울🚆` 복원은 별도 RN 픽스처로 검사했다.
    - 임시 HOME·DBus·Xvfb에서 Fcitx5 Hangul의 XIM `UseOnTheSpot=True`와 조합 표시를 켰다. 두벌식 `gksrmf`와 공백을 입력해 조합 중 `한`과 확정 후 `한글`을 화면에서 확인했다. RN `topChange`는 `한`, `한글`, `한글 ` 순서였다. Wayland·다른 입력기는 미검증이다.
-2. **Android는 ARM64 대상이다.** [빌드 방법](clay.md#android-arm64)에 따라 `ANDROID_HOME`과 두 NDK를 준비한다. Linux에서 `npm run clay:android`와 [APK 정적 검사](clay.md#android-arm64)를 통과했다. 최신 호스트를 검사하려면 전용 ARM64 에뮬레이터의 `ANDROID_SERIAL`을 지정한 뒤 `node test/clay/android-shutdown.mjs`, `node test/clay/android.mjs`, `node test/macos/network.mjs --android --clay --https`를 실행한다. Mac의 API 36 ARM64 에뮬레이터에서 통과한 것은 이전 빌드다. 일반 Linux x64 KVM의 x86_64 AVD는 이 APK와 ABI가 다르다. `adb reverse`는 필요 없다. 네트워크 검사는 `dev.unikit.networktest`를 재설치한다.
-3. **호환성은 RN API별로 추적한다.** `npm run audit:rust -- --strict`는 기존 Rust 호스트의 미등록 모듈이 남아 실패하는 것이 현재 기준이다. `npm run audit:clay -- --strict`도 통과하지 않는다. RiderApp의 네이티브 애니메이션 완료 콜백과 별도 RN 앱의 이동·투명도 및 SVG 도형·그라데이션 픽셀을 확인했다. 접근성, 나머지 애니메이션과 SVG 기능, 같은 축의 중첩 스크롤과 앱별 네이티브 모듈은 추가 구현·검증이 필요하다. Windows x64는 교차 빌드만 확인했고 macOS x64의 Rosetta 실행은 멈췄다. 실기기 배포·스토어 서명은 검증하지 않았다.
+2. **Android는 ARM64 대상이다.** [빌드 방법](clay.md#android-arm64)에 따라 `ANDROID_HOME`과 두 NDK를 준비한다. Linux에서 `bun run clay:android`와 [APK 정적 검사](clay.md#android-arm64)를 통과했다. 최신 호스트를 검사하려면 전용 ARM64 에뮬레이터의 `ANDROID_SERIAL`을 지정한 뒤 `node test/clay/android-shutdown.mjs`, `node test/clay/android.mjs`, `node test/macos/network.mjs --android --clay --https`를 실행한다. Mac의 API 36 ARM64 에뮬레이터에서 통과한 것은 이전 빌드다. 일반 Linux x64 KVM의 x86_64 AVD는 이 APK와 ABI가 다르다. `adb reverse`는 필요 없다. 네트워크 검사는 `dev.unikit.networktest`를 재설치한다.
+3. **호환성은 RN API별로 추적한다.** `bun run audit:rust -- --strict`는 기존 Rust 호스트의 미등록 모듈이 남아 실패하는 것이 현재 기준이다. `bun run audit:clay -- --strict`도 통과하지 않는다. RiderApp의 네이티브 애니메이션 완료 콜백과 별도 RN 앱의 이동·투명도 및 SVG 도형·그라데이션 픽셀을 확인했다. 접근성, 나머지 애니메이션과 SVG 기능, 같은 축의 중첩 스크롤과 앱별 네이티브 모듈은 추가 구현·검증이 필요하다. Windows x64는 교차 빌드만 확인했고 macOS x64의 Rosetta 실행은 멈췄다. 실기기 배포·스토어 서명은 검증하지 않았다.
 4. **Apple 호스트 회귀 검사는 Mac에서 진행한다.** `runtime/portable/`의 Hermes·Metal·Fabric 변경과 공통 번들러가 함께 동작하는지 [macOS 검사](macos.md#검사)로 확인한다. Hermes와 Hermes + Rustra는 `hermes-stable` 변환을 쓰고 나머지 엔진은 기본 프로필을 쓴다.
 
 ## 코드 위치

@@ -9,7 +9,8 @@ path = "lib.rs"
 crate-type = ["rlib", "staticlib"]
 
 [features]
-desktop-services = []
+cookies = []
+desktop-services = ["cookies"]
 
 [dependencies]
 cookie_store = { version = "=0.22.1", default-features = false }

@@ -4,7 +4,7 @@
 
 UniKit Engine은 기존 React Native 앱을 웹뷰 없이 데스크톱에서 실행하는 엔진입니다. 대상 플랫폼은 macOS, Linux, Windows입니다. Android와 iOS에서는 앱의 기존 React Native 빌드와 렌더러를 그대로 사용하세요.
 
-[제품 페이지](https://unikit.ll3.kr/engine) · [개발 문서](docs/README.md) · [지원 범위](STATUS.md) · [Starter 연결](https://unikit.ll3.kr/docs?topic=engine)
+[제품 페이지](https://unikit.ll3.kr/engine) · [개발 문서](docs/README.md) · [지원 범위](STATUS.md) · [남은 공통 호환성 격차](docs/compatibility-gaps.md) · [Starter 연결](https://unikit.ll3.kr/docs?topic=engine)
 
 [Linux x64 개발 인계: 첫 빌드, 검증, 남은 작업](docs/linux-handoff.md)
 
@@ -57,7 +57,7 @@ macOS ARM64와 Linux x64 컨테이너에서 RN 앱 실행·입력·패키지 재
 직접 작성한 C++ 호스트 없이 실행하는 [실험용 Rust 엔진](docs/rust.md)입니다. 저장소 루트에서 Rust로 창과 렌더러를 빌드한 뒤 기존 RN 앱을 지정하세요.
 
 ```sh
-npm run rust:build
+bun run rust:build
 node bin/unikit-engine.mjs dev /path/to/app --engine rust
 ```
 
@@ -99,7 +99,7 @@ APP=/absolute/path/to/your-react-native-app
 
 ## macOS에서 앱 실행
 
-macOS 26.0 이상 Apple Silicon용 로컬 패키지는 Hermes + Rustra를 사용합니다. [제작 방법](docs/macos.md)에 따라 엔진 저장소에서 `npm run pack:macos`를 한 번 실행합니다. `.build/macos/`에 만들어진 패키지를 **앱 폴더**에서 설치하세요.
+macOS 26.0 이상 Apple Silicon용 로컬 패키지는 Hermes + Rustra를 사용합니다. [제작 방법](docs/macos.md)에 따라 엔진 저장소에서 `bun run pack:macos`를 한 번 실행합니다. `.build/macos/`에 만들어진 패키지를 **앱 폴더**에서 설치하세요.
 
 ```sh
 npm install -D /absolute/path/to/unikit-bridge-engine-0.1.0-alpha.0.tgz
@@ -131,7 +131,7 @@ bash test/windows/check.sh --show
 ## 검사
 
 - Linux: `bun run test`로 CLI를 검사합니다. 호스트 빌드 후 `bun run runtime:test`와 `bun run test:linux`를 실행합니다. [통합 검사 의존성](docs/linux.md#검사)은 별도입니다.
-- macOS: 호스트 빌드 후 `npm run test:macos:network`로 Hermes 네트워크를, `node test/macos/fabric.mjs`로 이미지·입력과 렌더링을, `node test/macos/apps.mjs /path/to/HelloWorld /path/to/RiderApp`으로 원본 앱을 검사합니다.
+- macOS: 호스트 빌드 후 `bun run test:macos:network`로 Hermes 네트워크를, `node test/macos/fabric.mjs`로 이미지·입력과 렌더링을, `node test/macos/apps.mjs /path/to/HelloWorld /path/to/RiderApp`으로 원본 앱을 검사합니다.
 - macOS와 Windows: 각각 `bash test/macos/check.sh`, `bash test/windows/check.sh`로 창을 표시하지 않고 마운트, 크기 변경, 클릭 두 번과 해제를 검사합니다.
 - 각 플랫폼: `python3 -B test/abi/check.py --native`로 현재 CPU에서 C17·C++20과 Rust 사이의 데이터 전달을 검사합니다. Windows에서는 `python`을 사용하세요.
 

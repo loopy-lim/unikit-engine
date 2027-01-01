@@ -13,7 +13,7 @@ rust = ROOT/'runtime/rust'
 target = rust/'target/debug'
 sdk = target/'clay-sdk'
 if not (build/'build.ninja').is_file():
-    sys.exit('Run npm run clay:hermes first')
+    sys.exit('Run bun run clay:hermes first')
 
 for args in [['-p', 'unikit-fabric-desktop'], ['-p', 'unikit-fabric', '--example', 'mount']]:
     sp.run(['cargo', 'build', '--manifest-path', rust/'Cargo.toml', '--locked', *args], check=True)

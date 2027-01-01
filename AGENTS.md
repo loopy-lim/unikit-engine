@@ -75,8 +75,8 @@ Linux x64·모바일의 `--standalone`, `--engine rust`, `--engine legacy`는 �
 
 ## 변경 검증
 
-- 저장소 루트에서 `npm test`를 실행한다. Rust 변경은 `cargo test --locked --manifest-path runtime/rust/Cargo.toml --workspace`도 실행한다. 데스크톱에서 통과해도 모바일 전용 코드는 별도로 빌드해야 한다.
+- 저장소 루트에서 `bun run test`를 실행한다. Rust 변경은 `cargo test --locked --manifest-path runtime/rust/Cargo.toml --workspace`도 실행한다. 데스크톱에서 통과해도 모바일 전용 코드는 별도로 빌드해야 한다.
 - 모바일 렌더러를 바꾸면 [모바일 통합 검사](docs/clay.md#모바일-rn-프로젝트-통합)에 따라 전용 에뮬레이터의 `ANDROID_SERIAL`을 지정해 `node test/clay/fabric-android.mjs <앱 경로>`, 전용 iPhone Simulator의 `SIMULATOR_UDID`를 지정해 `node test/clay/fabric-ios.mjs <앱 경로> --ui`를 실행한다. RN·Hermes 실행, 실제 픽셀, 탭, 스크롤, 입력, 애니메이션, 재실행 후 저장값을 확인한다.
-- Linux x64 기본 경로(Skia)는 `npm run test:skia:hermes`, `npm run test:skia:compat`, `npm run test:skia:plugins`로 검사한다. 입력 변경 시 `npm run test:skia:hermes -- --ime`으로 Fcitx5 조합과 확정도 확인한다.
-- macOS·Windows의 실험 경로는 `src/fabric-desktop-build.mjs`의 네이티브 빌드 훅, `src/fabric-desktop.mjs`가 만든 마운트 소스 사본, `runtime/fabric/desktop/UniKitMount.h`, `runtime/rust/fabric-desktop/`을 사용한다. Linux에서 `npm run test:clay:desktop-mount`가 통과해도 공통 변환·픽셀 검사에 한정한다. 플랫폼별로 실제 RN 앱을 빌드해 Hermes 실행, 표시, 입력, 네이티브 위젯 합성과 종료를 확인하기 전에는 기본 경로로 전환하지 않는다.
-- Linux x64 Clay 비교 경로는 `npm run test:clay:hermes`(입력 변경 시 `-- --ime`), `npm run test:clay:compat`, `npm run test:clay:plugins`로 검사한다. `npm run test:clay:installed`는 SDK와 독립 호스트를 준비한 뒤 실행하는 별도 회귀 검사다. 빌드, ABI 검사, 기기에서 확인한 동작을 구분하고 실행하지 못한 검사는 명시한다. 지원 범위는 [STATUS.md](STATUS.md)를 기준으로 한다.
+- Linux x64 기본 경로(Skia)는 `bun run test:skia:hermes`, `bun run test:skia:compat`, `bun run test:skia:plugins`로 검사한다. 입력 변경 시 `bun run test:skia:hermes -- --ime`으로 Fcitx5 조합과 확정도 확인한다.
+- macOS·Windows의 실험 경로는 `src/fabric-desktop-build.mjs`의 네이티브 빌드 훅, `src/fabric-desktop.mjs`가 만든 마운트 소스 사본, `runtime/fabric/desktop/UniKitMount.h`, `runtime/rust/fabric-desktop/`을 사용한다. Linux에서 `bun run test:clay:desktop-mount`가 통과해도 공통 변환·픽셀 검사에 한정한다. 플랫폼별로 실제 RN 앱을 빌드해 Hermes 실행, 표시, 입력, 네이티브 위젯 합성과 종료를 확인하기 전에는 기본 경로로 전환하지 않는다.
+- Linux x64 Clay 비교 경로는 `bun run test:clay:hermes`(입력 변경 시 `-- --ime`), `bun run test:clay:compat`, `bun run test:clay:plugins`로 검사한다. `bun run test:clay:installed`는 SDK와 독립 호스트를 준비한 뒤 실행하는 별도 회귀 검사다. 빌드, ABI 검사, 기기에서 확인한 동작을 구분하고 실행하지 못한 검사는 명시한다. 지원 범위는 [STATUS.md](STATUS.md)를 기준으로 한다.

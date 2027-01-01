@@ -11,7 +11,7 @@ struct Scene;
 class LayerCache {
   struct Stamp {
     int tag;
-    uint64_t generation, revision;
+    uint64_t generation, revision, paintVersion;
     uint32_t image, background;
     float opacity;
     std::array<float, 6> transform;

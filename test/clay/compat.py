@@ -114,6 +114,9 @@ def exercise(tmp, display, bundle):
             wait(lambda: pixel(10, 40) == 0x009955 and pixel(10, 120) == 0xffbb11
                  and 'EVENT=returned' in log.read_text(), 'default back preserves state and animation')
             wait(lambda: [pixel(x, 320) for x in (40, 120, 220)] == [0xcc3355, 0x1144cc, 0x339966], 'SVG')
+            wait(lambda: 'EVENT=layout' in log.read_text() and pixel(735, 550) == 0x22ccee, 'LayoutAnimation completion')
+            wait(lambda: pixel(520, 440) == 0xff0000 and pixel(540, 440) == 0x00ff00
+                 and pixel(555, 475) == 0x0000ff and pixel(589, 509) == 0xff0000, 'Image capInsets nine-slice')
             assert any(pixel(x, y) == 0xffffff for y in range(362, 386) for x in range(125, 150)), 'bundled font'
             def jpeg():
                 rgb = pixel(320, 320)
@@ -129,6 +132,19 @@ def exercise(tmp, display, bundle):
                         and pixel(560, 340) == 0 and pixel(630, 320) == 0xcf1055)
             wait(gradients, 'linear and radial gradients')
             wait(lambda: pixel(10, 565) == 0x1122aa and pixel(130, 565) == 0x223344, 'clipped SVG')
+            def expanded_svg():
+                if not (pixel(410, 90) == 0xff0000 and pixel(382, 62) == 0x009955): return False
+                if pixel(465, 90) != 0x00ff00: return False
+                if pixel(585, 145) != 0xff8800 or pixel(610, 150) != 0x114477: return False
+                if pixel(645, 195) != 0x3399ff: return False
+                return True
+            move(400, 70)
+            wait(expanded_svg, 'expanded SVG elements')
+            wait(lambda: any((pixel(x, y) >> 16) > 200 and (pixel(x, y) >> 8 & 255) > 180 and (pixel(x, y) & 255) < 80
+                             for x in range(528, 600, 2) for y in range(78, 104, 2)), 'SVG text fill')
+            wait(lambda: any((pixel(x, y) >> 16) > 200 and (pixel(x, y) & 255) > 200 and (pixel(x, y) >> 8 & 255) < 80
+                             for x in range(528, 600, 2) for y in range(108, 134, 2)), 'SVG TSpan fill')
+            wait(lambda: pixel(715, 70) == 0xffffff, 'SVG polygon')
             move(50, 520)
             press(1)
             move(150, 515)
@@ -161,4 +177,4 @@ with tempfile.TemporaryDirectory(prefix='unikit-compat-') as directory:
     bundle = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else build(tmp)
     with virtual_display(tmp) as display:
         exercise(tmp, display, bundle)
-print('Hermes Fabric: gestures, Worklet cancellation and spring, native-stack default/custom back, @2x JPEG, SVG and font passed')
+print('Hermes Fabric: gestures, Worklet cancellation and spring, native-stack default/custom back, @2x JPEG, expanded SVG and font passed')

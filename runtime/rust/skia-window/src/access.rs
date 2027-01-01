@@ -84,8 +84,18 @@ fn node(entry: &Value) -> Option<Node> {
     if flag(entry, "clickable")? {
         node.add_action(Action::Click);
     }
-    if flag(entry, "live")? {
-        node.set_live(Live::Polite);
+    if entry.get("readOnly").and_then(Value::as_bool) == Some(true) {
+        node.set_read_only();
+    }
+    if let Some(placeholder) = text(entry, "placeholder") {
+        node.set_placeholder(placeholder);
+    }
+    match entry.get("live") {
+        Some(Value::Bool(true)) => node.set_live(Live::Polite),
+        Some(Value::String(mode)) if mode == "polite" => node.set_live(Live::Polite),
+        Some(Value::String(mode)) if mode == "assertive" => node.set_live(Live::Assertive),
+        Some(Value::Bool(false)) | Some(Value::String(_)) | None => {}
+        _ => return None,
     }
     for child in entry.get("children")?.as_array()? {
         node.push_child(NodeId(child.as_u64()?));
@@ -234,5 +244,18 @@ mod tests {
         assert_eq!((fallback.tree.as_ref().map(|tree| tree.root), fallback.focus, fallback.tree_id), (Some(NodeId(1)), NodeId(1), TreeId::ROOT));
         let [(id, node)] = &fallback.nodes[..] else { panic!() };
         assert_eq!((*id, node.role()), (NodeId(1), Role::Window));
+    }
+
+    #[test]
+    fn readonly_placeholder_and_assertive_live_region_map_cleanly() {
+        let raw = r#"{"rootId":1,"focusedId":2,"nodes":[
+          {"id":1,"role":"Window","bounds":[0,0,800,600],"children":[2],"disabled":false,"busy":false,"focusable":false,"clickable":false,"live":false},
+          {"id":2,"role":"TextInput","name":"Email","value":"","placeholder":"you@example.com","readOnly":true,"bounds":[0,0,200,40],"children":[],"disabled":false,"busy":false,"focusable":false,"clickable":false,"live":"assertive"}
+        ]}"#;
+        let update = tree(raw.as_bytes()).unwrap();
+        let (_, input) = &update.nodes[1];
+        assert!(input.is_read_only());
+        assert_eq!(input.placeholder(), Some("you@example.com"));
+        assert_eq!(input.live(), Some(Live::Assertive));
     }
 }

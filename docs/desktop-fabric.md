@@ -6,7 +6,7 @@ RN이 원래 창과 입력, 접근성, 네이티브 위젯을 계속 담당한�
 
 ## 빌드
 
-엔진 루트에서 `npm run clay:build`로 해당 OS·CPU의 SDK를 준비한다. Rust 라이브러리는 앱과 같은 아키텍처로 빌드한다. 생성기는 아카이브 이름만 확인하므로 다른 타깃의 결과물을 섞지 않는다.
+엔진 루트에서 `bun run clay:build`로 해당 OS·CPU의 SDK를 준비한다. Rust 라이브러리는 앱과 같은 아키텍처로 빌드한다. 생성기는 아카이브 이름만 확인하므로 다른 타깃의 결과물을 섞지 않는다.
 
 ```sh
 cargo build --locked --release --manifest-path runtime/rust/Cargo.toml -p unikit-fabric-desktop

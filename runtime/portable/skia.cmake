@@ -101,6 +101,7 @@ endif()
 if(NOT EXISTS "${UNIKIT_WINDOW_LIB}")
   message(FATAL_ERROR "Missing ${UNIKIT_WINDOW_LIB}: run cargo build --release -p unikit-skia-window")
 endif()
+set_source_files_properties(portable/svg.cpp PROPERTIES COMPILE_FLAGS "-fno-rtti")
 target_sources(modules PRIVATE ${input_sources} ${image_sources})
 set_source_files_properties(fabric.cpp PROPERTIES COMPILE_DEFINITIONS "UNIKIT_PORTABLE;UNIKIT_SKIA")
 set_property(SOURCE fabric.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${SKIA_INCLUDE}")
@@ -112,9 +113,9 @@ string(REPLACE "#if defined(__APPLE__) || defined(__ANDROID__)\n  auto* nativeIn
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/LinuxRustra.cpp" CONTENT "#include <ReactCommon/CallInvoker.h>\n@rustra_source@" @ONLY)
 add_executable(unikit-skia portable/linux-skia.cpp portable/linux-fonts.cpp portable/linux-vulkan.cpp portable/skia-effects.cpp
   portable/host.cpp portable/worklets.cpp portable/gesture.cpp portable/animation.cpp portable/scene.cpp portable/compositor.cpp
-  portable/layers.cpp portable/svg.cpp portable/network.cpp portable/number-format.cpp "${RN}/jsi/jsi/jsilib-posix.cpp"
-  "${CMAKE_CURRENT_BINARY_DIR}/LinuxRustra.cpp" "${RUSTRA}/unikit-generated-codecs.cpp")
-target_compile_definitions(unikit-skia PRIVATE UNIKIT_PORTABLE UNIKIT_SKIA SK_GANESH SK_VULKAN
+  portable/layers.cpp portable/svg.cpp portable/network.cpp portable/blob.cpp portable/multipart.cpp portable/number-format.cpp
+  "${RN}/jsi/jsi/jsilib-posix.cpp" "${CMAKE_CURRENT_BINARY_DIR}/LinuxRustra.cpp" "${RUSTRA}/unikit-generated-codecs.cpp")
+target_compile_definitions(unikit-skia PRIVATE UNIKIT_PORTABLE UNIKIT_SKIA UNIKIT_HERMES_NETWORK SK_GANESH SK_VULKAN
   SK_USE_INTERNAL_VULKAN_HEADERS SK_SHAPER_HARFBUZZ_AVAILABLE SK_SHAPER_UNICODE_AVAILABLE)
 target_include_directories(unikit-skia PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${RENDERER}/imagemanager/platform/cxx"
   "${input}/platform/ios" "${RN}/../React" "${RN}/../React/FBReactNativeSpec" "${RN}/reactperflogger"

@@ -10,7 +10,7 @@ void portableFocus(void *, int32_t, bool);
 #include "desktop-overlays.h"
 #include <react/renderer/components/root/RootShadowNode.h>
 #endif
-#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_SKIA)
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE) || defined(UNIKIT_SKIA)
 #include "desktop-effects.h"
 #endif
 #if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_CLAY) || defined(UNIKIT_SKIA)
@@ -51,8 +51,15 @@ static_assert(offsetof(fb_mutation, cursor) == 232 && uint32_t(Cursor::Pointer) 
 static_assert(offsetof(fb_mutation, image_mode) == 236 && offsetof(fb_mutation, image_scale) == 244);
 static_assert(sizeof(fb_text_line) == 40 && sizeof(fb_text_run) == 44 && offsetof(fb_mutation, run_offset) == 248);
 static_assert(offsetof(fb_mutation, border_widths) == 264 && offsetof(fb_mutation, border_colors) == 280);
-static_assert(sizeof(fb_mutation) == 392 && offsetof(fb_mutation, generation) == 32);
+static_assert(sizeof(fb_mutation) == 520 && offsetof(fb_mutation, generation) == 32);
 static_assert(sizeof(fb_filter) == 20 && offsetof(fb_mutation, filter_offset) == 384);
+static_assert(offsetof(fb_mutation, z_index) == 392 && offsetof(fb_mutation, view_flags) == 396);
+static_assert(offsetof(fb_mutation, hit_slop) == 400 && offsetof(fb_mutation, outline_width) == 416);
+static_assert(offsetof(fb_mutation, image_blur) == 432 && offsetof(fb_mutation, input_font_id) == 436);
+static_assert(offsetof(fb_mutation, input_letter_spacing) == 448 && offsetof(fb_mutation, mix_blend_mode) == 452);
+static_assert(offsetof(fb_mutation, image_fallback_offset) == 456 && offsetof(fb_mutation, image_headers_len) == 484);
+static_assert(offsetof(fb_mutation, image_fade_ms) == 488 && offsetof(fb_mutation, cap_insets) == 492);
+static_assert(offsetof(fb_mutation, attachment_offset) == 508 && offsetof(fb_mutation, attachment_count) == 512);
 static_assert(uint32_t(FilterType::Blur) == 0 && uint32_t(FilterType::DropShadow) == 9);
 static_assert(offsetof(fb_mutation, svg_offset) == 344 && offsetof(fb_mutation, effects_offset) == 352);
 static_assert(offsetof(fb_mutation, border_styles) == 360 && offsetof(fb_mutation, vertical_radii) == 368);
@@ -61,20 +68,29 @@ static_assert(offsetof(fb_mutation, input_flags) == 296 && offsetof(fb_mutation,
 static_assert(offsetof(fb_mutation, keep_image) == 28);
 static_assert(sizeof(fb_batch) == 72 && offsetof(fb_batch, payload) == 48);
 static_assert(sizeof(fb_image_result) == 8 && offsetof(fb_batch, images) == 64);
-static_assert(sizeof(fb_measure_request) == 104 && offsetof(fb_measure_request, runs) == 80);
+static_assert(sizeof(fb_measure_request) == 120 && offsetof(fb_measure_request, runs) == 80);
 
 static uint32_t rgba(SharedColor c) { return std::rotl(uint32_t(*c), 8); }
 
-static std::vector<fb_text_run> textStyle(const AttributedString &s, fb_style &style) {
+static std::vector<fb_text_run> textStyle(const AttributedString &s, fb_style &style,
+                                          std::vector<fb_placeholder> *placeholders = nullptr) {
   auto &fragments = s.getFragments();
   std::vector<fb_text_run> runs;
+  bool hasAttachment = false;
+  for (const auto &fragment : fragments) if (fragment.isAttachment()) hasAttachment = true;
   size_t offset = 0;
   for (const auto &fragment : fragments) {
     const auto end = offset + fragment.string.size();
     if (end > UINT32_MAX)
       throw std::runtime_error("Text exceeds ABI limit");
-    if (fragment.isAttachment())
-      throw std::runtime_error("Inline attachments unsupported");
+    if (fragment.isAttachment()) {
+      if (placeholders) {
+        const auto &size = fragment.parentShadowView.layoutMetrics.frame.size;
+        const float w = std::isfinite(size.width) && size.width > 0 ? std::min(float(size.width), 4096.f) : 0.f;
+        const float h = std::isfinite(size.height) && size.height > 0 ? std::min(float(size.height), 4096.f) : 0.f;
+        placeholders->push_back({uint32_t(offset), w, h});
+      }
+    }
     if (end == offset)
       continue;
     const auto &a = fragment.textAttributes;
@@ -86,7 +102,7 @@ static std::vector<fb_text_run> textStyle(const AttributedString &s, fb_style &s
     const auto weight = weightValue == uint32_t(FontWeight::Regular) ? 0u : weightValue;
     const bool plainBold = weight == 0 || weight == uint32_t(FontWeight::Bold);
     const auto decoration = uint32_t(a.textDecorationLineType.value_or(TextDecorationLineType::None));
-    if (fragments.size() == 1 && !font && !italic && !decoration && spacing == 0 && plainBold) {
+    if (!hasAttachment && fragments.size() == 1 && !font && !italic && !decoration && spacing == 0 && plainBold) {
       style.bold_end = weight ? uint32_t(end) : 0u;
     } else {
       runs.push_back({uint32_t(end), rgba(a.foregroundColor), weight,
@@ -123,10 +139,15 @@ static auto measureParagraph(const AttributedStringBox &box, const ParagraphAttr
                              limits.maximumSize.height,
                              scale, nullptr, 0,
                              uint32_t(std::max(0, attrs.maximumNumberOfLines)),
-                             uint32_t(attrs.ellipsizeMode == EllipsizeMode::Tail)};
-  auto runs = textStyle(s, request.style);
+                             uint32_t(attrs.ellipsizeMode == EllipsizeMode::Clip ? 0u :
+                               attrs.ellipsizeMode == EllipsizeMode::Tail ? 1u :
+                               attrs.ellipsizeMode == EllipsizeMode::Middle ? 2u : 3u)};
+  std::vector<fb_placeholder> placeholders;
+  auto runs = textStyle(s, request.style, &placeholders);
   request.runs = runs.data();
   request.run_count = runs.size();
+  request.placeholders = placeholders.data();
+  request.placeholder_count = placeholders.size();
   return consume(request);
 }
 
@@ -137,7 +158,27 @@ TextMeasurement TextLayoutManager::measure(const AttributedStringBox &box, const
     fb_measure_result result{};
     if (fb_measure(&request, &result))
       throw std::runtime_error("Text measurement failed");
-    return TextMeasurement{.size = {result.width, result.height}};
+    TextMeasurement measurement{.size = {result.width, result.height}};
+#if defined(UNIKIT_PORTABLE)
+    if (request.placeholder_count) {
+      std::vector<fb_placeholder_rect> rects(request.placeholder_count);
+      uint32_t count = 0;
+      if (request.placeholder_count > 64 ||
+          fb_measure_attachments(&request, rects.data(), uint32_t(rects.size()), &count) || count > rects.size())
+        throw std::runtime_error("Text attachment measurement failed");
+      measurement.attachments.reserve(count);
+      for (uint32_t i = 0; i < count; ++i) {
+        const auto &rect = rects[i];
+        const bool clipped = !(rect.width > 0 && rect.height > 0) || rect.y >= result.height ||
+                             rect.y + rect.height <= 0 || rect.x >= result.width || rect.x + rect.width <= 0;
+        measurement.attachments.push_back({
+            .frame = Rect{{rect.x, rect.y}, {rect.width, rect.height}},
+            .isClipped = clipped,
+        });
+      }
+    }
+#endif
+    return measurement;
   });
 }
 
@@ -261,7 +302,40 @@ struct Mount {
   }
 
   static bool supported(const ImageSource &source) {
-    return source.headers.empty() && source.body.empty() && (source.method.empty() || source.method == "GET");
+    if (source.uri.empty() || source.method.size() > 16 || source.body.size() > (1u << 20) ||
+        source.headers.size() > 64 || source.method.find('\0') != std::string::npos ||
+        source.body.find('\0') != std::string::npos)
+      return false;
+    size_t total = 0;
+    for (const auto &[name, value] : source.headers) {
+      if (name.empty() || name.size() > 256 || value.size() > 4096 || name.find('\0') != std::string::npos ||
+          value.find('\0') != std::string::npos)
+        return false;
+      total += name.size() + value.size();
+      if (total > 16384) return false;
+    }
+    return true;
+  }
+
+  static const ImageSource *selectedImage(const ImageProps &image, const LayoutMetrics &layout) {
+    const auto &sources = image.sources;
+    if (sources.empty()) return nullptr;
+    if (sources.size() == 1) return &sources.front();
+    const auto size = layout.getContentFrame().size;
+    const auto target = size.width * size.height * layout.pointScaleFactor * layout.pointScaleFactor;
+    if (!(target > 0)) return &sources.front();
+    const ImageSource *best = nullptr;
+    auto bestFit = std::numeric_limits<Float>::infinity();
+    for (const auto &source : sources) {
+      const auto scale = source.scale == 0 ? layout.pointScaleFactor : source.scale;
+      const auto area = source.size.width * source.size.height * scale * scale;
+      const auto fit = std::abs(1 - area / target);
+      if (fit < bestFit) {
+        bestFit = fit;
+        best = &source;
+      }
+    }
+    return best ? best : &sources.front();
   }
 #endif
 
@@ -313,8 +387,6 @@ struct Mount {
       else if (view.componentHandle == DesktopStack::Handle() || view.componentHandle == DesktopContent::Handle())
         item.kind = 1;
       else if (view.componentHandle == DesktopStackHeader::Handle()) {
-        if (view.props && !static_cast<const StackHeaderProps &>(*view.props).hidden)
-          throw std::runtime_error("Native stack headers require a custom header or headerShown: false on Linux");
         item.kind = 1;
         item.screen_hidden = true;
       }
@@ -400,8 +472,32 @@ struct Mount {
         }
         item.pointer_events = static_cast<uint32_t>(props.pointerEvents);
         item.cursor = static_cast<uint32_t>(props.cursor);
+        if (props.zIndex) {
+          item.z_index = *props.zIndex;
+          item.view_flags |= 1u;
+        }
+        if (props.accessibilityViewIsModal)
+          item.view_flags |= 2u;
+        if (props.isolation == Isolation::Isolate)
+          item.view_flags |= 32u;
+        item.mix_blend_mode = static_cast<uint32_t>(props.mixBlendMode);
+        if (props.accessibilityLiveRegion == AccessibilityLiveRegion::Polite)
+          item.view_flags |= 4u;
+        else if (props.accessibilityLiveRegion == AccessibilityLiveRegion::Assertive)
+          item.view_flags |= 8u;
+        auto clampSlop = [](Float v) { return std::isfinite(v) && v > 0 ? std::min(float(v), 65536.f) : 0.f; };
+        item.hit_slop[0] = clampSlop(props.hitSlop.top);
+        item.hit_slop[1] = clampSlop(props.hitSlop.right);
+        item.hit_slop[2] = clampSlop(props.hitSlop.bottom);
+        item.hit_slop[3] = clampSlop(props.hitSlop.left);
+        if (std::isfinite(props.outlineWidth) && props.outlineWidth > 0) {
+          item.outline_width = std::min(float(props.outlineWidth), 65536.f);
+          item.outline_offset = std::isfinite(props.outlineOffset) ? std::clamp(float(props.outlineOffset), -65536.f, 65536.f) : 0.f;
+          item.outline_color = props.outlineColor ? rgba(props.outlineColor) : 0x000000ff;
+          item.outline_style = static_cast<uint32_t>(props.outlineStyle);
+        }
         accessibility(props, item, bytes);
-#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_SKIA)
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE) || defined(UNIKIT_SKIA)
         auto payload = [&](uint32_t &offset, uint32_t &length, auto write) {
           const size_t start = bytes.size();
           write();
@@ -412,13 +508,17 @@ struct Mount {
             length = bytes.size() - start;
           }
         };
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_SKIA)
         if (item.kind == 12 || item.kind == 13)
           payload(item.svg_offset, item.svg_len, [&] { appendDesktopSvg(view, bytes); });
+#endif
         if (item.kind != 13 && item.kind != 14)
           payload(item.effects_offset, item.effects_len, [&] { appendDesktopEffects(props, l, bytes); });
         if (view.componentHandle == ViewShadowNode::Handle() || item.kind == 5 || item.kind == 6) {
-          const auto &platform = static_cast<const ViewProps &>(props);
-          item.tab_stop = platform.focusable && !(props.accessibilityState && props.accessibilityState->disabled);
+          if constexpr (requires(const ViewProps &v) { v.focusable; }) {
+            const auto &platform = static_cast<const ViewProps &>(props);
+            item.tab_stop = platform.focusable && !(props.accessibilityState && props.accessibilityState->disabled);
+          }
         }
 #endif
         const auto borders = props.resolveBorderMetrics(l);
@@ -445,13 +545,15 @@ struct Mount {
         item.bottom_right = radii.bottomRight.horizontal;
         item.bottom_left = radii.bottomLeft.horizontal;
         item.style.radius = radii.topLeft.horizontal;
-#ifdef UNIKIT_DESKTOP_COMPONENTS
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE) || defined(UNIKIT_SKIA)
         if (item.kind == 14) {
           const auto &refresh = static_cast<const RefreshProps &>(*view.props);
           item.overlay_flags = refresh.refreshing;
           item.indicator_rgba = refresh.tintColor ? rgba(refresh.tintColor) : 0x2670f0ff;
           item.style.content_y = refresh.progressViewOffset;
         }
+#endif
+#ifdef UNIKIT_DESKTOP_COMPONENTS
         if (item.kind == 11)
           item.overlay_flags = static_cast<const DropProps &>(*view.props).acceptsFiles();
         if (item.kind == 9) {
@@ -501,12 +603,16 @@ struct Mount {
           const auto attr = input.getEffectiveTextAttributes(1);
           item.style.font_size = attr.fontSize;
           item.style.text_rgba = rgba(attr.foregroundColor);
+          item.style.line_height = std::isnan(attr.lineHeight) ? 0.f : attr.lineHeight;
+          item.style.alignment = uint32_t(attr.alignment.value_or(TextAlignment::Natural)) |
+                                 (attr.baseWritingDirection == WritingDirection::RightToLeft ? 8u : 0u);
           item.style.content_width = std::max(0.f, l.getContentFrame().size.width);
           item.content_height = std::max(0.f, l.getContentFrame().size.height);
           item.style.content_x = l.contentInsets.left;
           item.style.content_y = l.contentInsets.top;
           item.event_count = input.mostRecentEventCount;
           item.input_limit = input.editable && !input.readOnly ? std::max(0, input.maxLength) : 0;
+          if (input.autoFocus && item.input_limit > 0) item.view_flags |= 16u;
           item.placeholder_rgba = rgba(input.placeholderTextColor);
           append(item, input.placeholder);
           item.placeholder_offset = item.text_offset;
@@ -518,7 +624,13 @@ struct Mount {
           } else {
             append(item, input.text);
           }
-          item.input_bold = uint32_t(attr.fontWeight.value_or(FontWeight::Regular)) >= uint32_t(FontWeight::Weight600) ? 1u : 0u;
+          const auto weightVal = uint32_t(attr.fontWeight.value_or(FontWeight::Regular));
+          item.input_bold = weightVal >= uint32_t(FontWeight::Weight600) ? 1u : 0u;
+          item.input_weight = weightVal;
+          item.input_italic = attr.fontStyle == FontStyle::Italic || attr.fontStyle == FontStyle::Oblique ? 1u : 0u;
+          item.input_letter_spacing = std::isnan(attr.letterSpacing) ? 0.f : attr.letterSpacing;
+          item.input_font_id = attr.fontFamily.empty() || attr.fontFamily.size() > UINT32_MAX ? 0u :
+              fb_font_id(reinterpret_cast<const uint8_t *>(attr.fontFamily.data()), attr.fontFamily.size());
         }
         if (item.kind == 5) {
           const auto &scroll = static_cast<const ScrollViewProps &>(*view.props);
@@ -555,20 +667,66 @@ struct Mount {
         }
         if (item.kind == 4) {
           const auto &image = static_cast<const ImageProps &>(*view.props);
-          const auto &sources = image.sources;
+          const auto *source = selectedImage(image, l);
+          const auto &fallback = image.defaultSource.uri.empty() ? image.loadingIndicatorSource.uri : image.defaultSource.uri;
           if (change.type == M::Update) {
-            const auto &old = static_cast<const ImageProps &>(*change.oldChildShadowView.props).sources;
-            item.keep_image = old == sources && (sources.size() != 1 || supported(old.front()) == supported(sources.front()));
+            const auto &old = static_cast<const ImageProps &>(*change.oldChildShadowView.props);
+            const auto *previous = selectedImage(old, change.oldChildShadowView.layoutMetrics);
+            const auto &oldFallback = old.defaultSource.uri.empty() ? old.loadingIndicatorSource.uri : old.defaultSource.uri;
+            item.keep_image = previous && source && previous->uri == source->uri &&
+                              previous->headers == source->headers && previous->body == source->body &&
+                              previous->method == source->method && supported(*previous) == supported(*source) &&
+                              oldFallback == fallback;
           }
           if (!item.keep_image) {
             remote.erase(view.tag);
             imageUpdates.push_back(items.size());
           }
           item.image_mode = static_cast<uint32_t>(image.resizeMode);
-          item.image_scale = sources.size() == 1 && sources.front().scale > 0 ? sources.front().scale : 1;
+          item.image_scale = source && source->scale > 0 ? source->scale : 1;
+          item.image_blur = std::isfinite(image.blurRadius) && image.blurRadius > 0 ? std::min(float(image.blurRadius), 256.f) : 0.f;
+          item.image_fade_ms = image.fadeDuration && std::isfinite(*image.fadeDuration) && *image.fadeDuration > 0
+              ? std::min(float(*image.fadeDuration), 60000.f) : 0.f;
+          auto capValue = [](float value) {
+            return std::isfinite(value) && value > 0 ? std::min(value, 65536.f) : 0.f;
+          };
+          item.cap_insets[0] = capValue(image.capInsets.top);
+          item.cap_insets[1] = capValue(image.capInsets.left);
+          item.cap_insets[2] = capValue(image.capInsets.bottom);
+          item.cap_insets[3] = capValue(image.capInsets.right);
           if (image.tintColor) {
             item.image_tinted = 1;
             item.style.text_rgba = rgba(*image.tintColor);
+          }
+          auto appendImage = [&](std::string_view value, uint32_t &offset, uint32_t &length) {
+            if (value.empty()) return;
+            if (value.size() > UINT32_MAX || bytes.size() + value.size() > 16 * 1024 * 1024)
+              throw std::length_error("Image payload exceeds 16 MiB");
+            offset = uint32_t(bytes.size());
+            length = uint32_t(value.size());
+            bytes.append(value);
+          };
+          appendImage(fallback, item.image_fallback_offset, item.image_fallback_len);
+          if (source && supported(*source)) {
+            appendImage(source->method, item.image_method_offset, item.image_method_len);
+            appendImage(source->body, item.image_body_offset, item.image_body_len);
+            if (!source->headers.empty()) {
+              if (bytes.size() + 4 > 16 * 1024 * 1024)
+                throw std::length_error("Image payload exceeds 16 MiB");
+              const size_t start = bytes.size();
+              const uint32_t count = uint32_t(source->headers.size());
+              bytes.append(reinterpret_cast<const char *>(&count), sizeof count);
+              for (const auto &[name, value] : source->headers) {
+                const uint32_t sizes[2] = {uint32_t(name.size()), uint32_t(value.size())};
+                if (bytes.size() + sizeof sizes + name.size() + value.size() > 16 * 1024 * 1024)
+                  throw std::length_error("Image payload exceeds 16 MiB");
+                bytes.append(reinterpret_cast<const char *>(sizes), sizeof sizes);
+                bytes.append(name);
+                bytes.append(value);
+              }
+              item.image_headers_offset = start;
+              item.image_headers_len = bytes.size() - start;
+            }
           }
         }
 #endif
@@ -576,14 +734,26 @@ struct Mount {
           item.selectable = static_cast<const ParagraphProps &>(props).isSelectable;
           auto &data = static_cast<const ParagraphShadowNode::ConcreteState &>(*view.state).getData();
           item.max_lines = std::max(0, data.paragraphAttributes.maximumNumberOfLines);
-          item.tail_ellipsis = data.paragraphAttributes.ellipsizeMode == EllipsizeMode::Tail;
-          auto runs = textStyle(data.attributedString, item.style);
+          const auto mode = data.paragraphAttributes.ellipsizeMode;
+          item.tail_ellipsis = mode == EllipsizeMode::Clip ? 0u :
+                               mode == EllipsizeMode::Tail ? 1u :
+                               mode == EllipsizeMode::Middle ? 2u : 3u;
+          std::vector<fb_placeholder> placeholders;
+          auto runs = textStyle(data.attributedString, item.style, &placeholders);
           if (!runs.empty()) {
             if (runs.size() > (UINT32_MAX - bytes.size()) / sizeof(fb_text_run))
               throw std::length_error("Text runs exceed ABI limit");
             item.run_offset = bytes.size();
             item.run_count = runs.size();
             bytes.append(reinterpret_cast<const char *>(runs.data()), runs.size() * sizeof(fb_text_run));
+          }
+          if (!placeholders.empty()) {
+            if (placeholders.size() > 64 ||
+                placeholders.size() > (UINT32_MAX - bytes.size()) / sizeof(fb_placeholder))
+              throw std::length_error("Text attachments exceed ABI limit");
+            item.attachment_offset = bytes.size();
+            item.attachment_count = placeholders.size();
+            bytes.append(reinterpret_cast<const char *>(placeholders.data()), placeholders.size() * sizeof(fb_placeholder));
           }
           const auto content = l.getContentFrame();
           item.style.content_x = content.origin.x;
@@ -611,10 +781,11 @@ struct Mount {
     std::unordered_map<std::string_view, uint32_t> offsets;
     for (auto index : imageUpdates) {
       const auto &view = transaction.getMutations()[index].newChildShadowView;
-      const auto &sources = static_cast<const ImageProps &>(*view.props).sources;
-      if (sources.size() != 1 || sources.front().uri.empty() || !supported(sources.front()))
+      const auto &image = static_cast<const ImageProps &>(*view.props);
+      const auto *source = selectedImage(image, view.layoutMetrics);
+      if (!source || source->uri.empty() || !supported(*source))
         continue;
-      const auto &uri = sources.front().uri;
+      const auto &uri = source->uri;
       auto &item = items[index];
       if (auto found = offsets.find(uri); found != offsets.end()) {
         item.text_offset = found->second;
@@ -626,7 +797,7 @@ struct Mount {
     }
 #endif
     std::vector<fb_image_result> results(imageUpdates.size());
-    fb_batch batch{19,
+    fb_batch batch{23,
                    sizeof(fb_batch),
                    transaction.getSurfaceId(),
                    1,
@@ -644,16 +815,17 @@ struct Mount {
     for (size_t i = 0; i < results.size(); ++i) {
       const auto &change = transaction.getMutations()[imageUpdates[i]];
       const auto &view = change.newChildShadowView;
-      const auto &sources = static_cast<const ImageProps &>(*view.props).sources;
+      const auto &image = static_cast<const ImageProps &>(*view.props);
+      const auto *source = selectedImage(image, view.layoutMetrics);
       const auto [width, height] = results[i];
-      if (width == -1 || sources.empty() || (sources.size() == 1 && sources.front().uri.empty()))
+      if (width == -1 || !source || (image.sources.size() == 1 && source->uri.empty()))
         continue;
       auto emitter = std::static_pointer_cast<const ImageEventEmitter>(view.eventEmitter);
       emitter->onLoadStart();
       if (width == -2 && height == -2)
-        remote[view.tag] = {batch.transaction, sources.front().uri};
+        remote[view.tag] = {batch.transaction, source->uri};
       else
-        finishImage(*emitter, sources.front().uri, width, height);
+        finishImage(*emitter, source->uri, width, height);
     }
 #endif
   }
@@ -858,7 +1030,7 @@ MountSink makeMount(void *ctx, uint64_t epoch) {
 #endif
           return;
         }
-#ifdef UNIKIT_DESKTOP_COMPONENTS
+#if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE) || defined(UNIKIT_SKIA)
         if (const auto *refresh = std::get_if<DesktopCommands::Refresh>(&entry.command)) {
           auto it = mount->emitters.find(refresh->tag);
           if (it == mount->emitters.end() || it->second != emitter ||
@@ -938,6 +1110,18 @@ MountSink makeMount(void *ctx, uint64_t epoch) {
         Mount::finishImage(*emitter, it->second.second, image.width, image.height);
         mount->remote.erase(it);
       },
+#if !defined(UNIKIT_DESKTOP_COMPONENTS) && (defined(UNIKIT_PORTABLE) || defined(UNIKIT_SKIA))
+      [mount](const fb_input &event, int32_t, const std::string &) {
+        if (mount->epoch != event.epoch || !mount->generations.contains(event.tag) ||
+            mount->generations.at(event.tag) != event.generation)
+          return;
+        if (event.phase == 10) {
+          if (auto refresh = std::dynamic_pointer_cast<const RefreshEmitter>(mount->emitters.at(event.tag)))
+            refresh->onRefresh();
+        }
+      },
+      {}
+#endif
 #endif
 #ifdef UNIKIT_DESKTOP_COMPONENTS
       [mount](const fb_input &event, int32_t index, const std::string &data) {

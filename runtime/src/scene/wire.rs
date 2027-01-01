@@ -94,6 +94,31 @@ pub(super) struct Mutation {
     pub(super) vertical_radii: [f32; 4],
     pub(super) filter_offset: u32,
     pub(super) filter_count: u32,
+    pub(super) z_index: i32,
+    pub(super) view_flags: u32,
+    pub(super) hit_slop: [f32; 4],
+    pub(super) outline_width: f32,
+    pub(super) outline_offset: f32,
+    pub(super) outline_color: u32,
+    pub(super) outline_style: u32,
+    pub(super) image_blur: f32,
+    pub(super) input_font_id: u32,
+    pub(super) input_weight: u32,
+    pub(super) input_italic: u32,
+    pub(super) input_letter_spacing: f32,
+    pub(super) mix_blend_mode: u32,
+    pub(super) image_fallback_offset: u32,
+    pub(super) image_fallback_len: u32,
+    pub(super) image_method_offset: u32,
+    pub(super) image_method_len: u32,
+    pub(super) image_body_offset: u32,
+    pub(super) image_body_len: u32,
+    pub(super) image_headers_offset: u32,
+    pub(super) image_headers_len: u32,
+    pub(super) image_fade_ms: f32,
+    pub(super) cap_insets: [f32; 4],
+    pub(super) attachment_offset: u32,
+    pub(super) attachment_count: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -139,7 +164,7 @@ pub(super) struct Batch {
 }
 impl Batch {
     pub(super) fn valid_header([version, size]: [u32; 2]) -> bool {
-        version == 19 && size as usize == size_of::<Self>()
+        version == 23 && size as usize == size_of::<Self>()
     }
 
     pub(super) unsafe fn contents(&self) -> Option<(&[Mutation], &[u8])> {
@@ -167,6 +192,8 @@ pub(super) struct Request {
     pub(super) run_count: u32,
     pub(super) max_lines: u32,
     pub(super) tail_ellipsis: u32,
+    pub(super) placeholders: *const (),
+    pub(super) placeholder_count: u32,
 }
 #[repr(C)]
 pub(super) struct Measurement {
@@ -193,8 +220,15 @@ const _: () = {
     assert!(
         offset_of!(Mutation, border_widths) == 264 && offset_of!(Mutation, border_colors) == 280
     );
-    assert!(size_of::<Mutation>() == 392 && offset_of!(Mutation, generation) == 32);
+    assert!(size_of::<Mutation>() == 520 && offset_of!(Mutation, generation) == 32);
     assert!(offset_of!(Mutation, filter_offset) == 384);
+    assert!(offset_of!(Mutation, z_index) == 392 && offset_of!(Mutation, view_flags) == 396);
+    assert!(offset_of!(Mutation, hit_slop) == 400 && offset_of!(Mutation, outline_width) == 416);
+    assert!(offset_of!(Mutation, image_blur) == 432 && offset_of!(Mutation, input_font_id) == 436);
+    assert!(offset_of!(Mutation, input_letter_spacing) == 448 && offset_of!(Mutation, mix_blend_mode) == 452);
+    assert!(offset_of!(Mutation, image_fallback_offset) == 456 && offset_of!(Mutation, image_headers_len) == 484);
+    assert!(offset_of!(Mutation, image_fade_ms) == 488 && offset_of!(Mutation, cap_insets) == 492);
+    assert!(offset_of!(Mutation, attachment_offset) == 508 && offset_of!(Mutation, attachment_count) == 512);
     assert!(offset_of!(Mutation, svg_offset) == 344);
     assert!(offset_of!(Mutation, effects_offset) == 352);
     assert!(offset_of!(Mutation, border_styles) == 360);
@@ -206,7 +240,7 @@ const _: () = {
     assert!(offset_of!(Mutation, keep_image) == 28);
     assert!(size_of::<Batch>() == 72 && offset_of!(Batch, bytes) == 48);
     assert!(size_of::<ImageResult>() == 8 && offset_of!(Batch, images) == 64);
-    assert!(size_of::<Request>() == 104 && offset_of!(Request, runs) == 80);
+    assert!(size_of::<Request>() == 120 && offset_of!(Request, runs) == 80 && offset_of!(Request, placeholders) == 104);
 };
 
 pub(super) unsafe fn borrowed<'a, T>(data: *const T, len: u32) -> Option<&'a [T]> {

@@ -13,8 +13,8 @@ export const CLAY_PATCH = '7dce54ad23e4f2d1ba86794e6764e0db2ed23ad00ca720f2820ea
 export const CLAY_FONTCONFIG = '0f7b48a07589035e7d6bcf5231a528815dbf4764ed32b05974a2dd1e3b941ea7';
 const sha256 = file => createHash('sha256').update(readFileSync(file)).digest('hex');
 const origin = `https://github.com/lynx-family/lynx/releases/download/${CLAY_RELEASE}/`;
-const fix = 'run npm run clay:build in the UniKit source checkout';
-const rebuild = 'run npm run clay:source -- --rebuild in the UniKit source checkout';
+const fix = 'run bun run clay:build in the UniKit source checkout';
+const rebuild = 'run bun run clay:source -- --rebuild in the UniKit source checkout';
 const bundles = ['bundles/LynxResources.bundle/Contents/Resources/lynx_core.js', 'bundles/LynxDebugResources.bundle/Contents/Resources/lynx_core_dev.js'];
 const scripts = ['lynx_core.js', 'lynx_core_dev.js'];
 export const CLAY_PLATFORMS = Object.fromEntries([

@@ -11,7 +11,7 @@
 소스 저장소 루트에서 현재 stable Rust와 Node.js를 사용한다. 앱에는 React 19.3.0, RN 0.89.1, Metro 0.88.2, `@react-native/metro-config` 0.89.1 및 앱 의존성이 설치되어 있어야 한다.
 
 ```sh
-npm run rust:build
+bun run rust:build
 node bin/unikit-engine.mjs doctor /path/to/app --engine rust
 node bin/unikit-engine.mjs dev /path/to/app --engine rust
 ```
@@ -81,15 +81,15 @@ node bin/unikit-engine.mjs run /path/to/app --platform android --engine rust --i
 
 ## 검증
 
-`npm run audit:rust`는 잠금 파일의 RN 0.89.1을 임시 설치하고, 데스크톱용 Metro 번들을 실행해 공개 속성과 TurboModule 명세를 대조한다. `absent`는 미등록, `missing`은 등록됐지만 함수가 없는 경우다. 이름 끝의 `?`는 선택 메서드다. iOS와 Android가 같은 이름의 명세를 제공하면 현재 번들과 같은 iOS 명세를 쓴다. 플랫폼 전용·개발용 명세도 집계하며 호출 결과나 UI 동작은 검사하지 않는다. `npm run audit:rust -- --strict`는 접근 예외나 누락이 하나라도 있으면 실패한다.
+`bun run audit:rust`는 잠금 파일의 RN 0.89.1을 임시 설치하고, 데스크톱용 Metro 번들을 실행해 공개 속성과 TurboModule 명세를 대조한다. `absent`는 미등록, `missing`은 등록됐지만 함수가 없는 경우다. 이름 끝의 `?`는 선택 메서드다. iOS와 Android가 같은 이름의 명세를 제공하면 현재 번들과 같은 iOS 명세를 쓴다. 플랫폼 전용·개발용 명세도 집계하며 호출 결과나 UI 동작은 검사하지 않는다. `bun run audit:rust -- --strict`는 접근 예외나 누락이 하나라도 있으면 실패한다.
 
 ```sh
 node --test test/rust-*.test.mjs test/timers.test.mjs
-npm run test:rust
-npm run test:rust:network -- --https
+bun run test:rust
+bun run test:rust:network -- --https
 ```
 
-데스크톱 통합 검사는 Bun과 그래픽 세션이 필요하다. 임시 앱을 설치하고 Metro 진입점별 초기화, 번들 PNG 크기와 로드 이벤트, 한글 카운터, 클릭, 상태 변경, 모달 위치와 Context, 알림 콜백, 창 크기 변경을 검사한다. `ScrollView`에서 `scrollTo` → 휠 → 애니메이션 `scrollToEnd` → 마지막 행 클릭을 실행하며 DOM 좌표를 대조한다. 고정 높이 `FlatList`는 `scrollToIndex({index: 16})` 뒤의 `scrollTop`이 800인지 확인한다. 클릭과 휠은 호스트 메시지로 주입하며 물리 장치 입력 검사가 아니다. Linux에서는 `xvfb-run -a npm run test:rust`를 쓸 수 있다.
+데스크톱 통합 검사는 Bun과 그래픽 세션이 필요하다. 임시 앱을 설치하고 Metro 진입점별 초기화, 번들 PNG 크기와 로드 이벤트, 한글 카운터, 클릭, 상태 변경, 모달 위치와 Context, 알림 콜백, 창 크기 변경을 검사한다. `ScrollView`에서 `scrollTo` → 휠 → 애니메이션 `scrollToEnd` → 마지막 행 클릭을 실행하며 DOM 좌표를 대조한다. 고정 높이 `FlatList`는 `scrollToIndex({index: 16})` 뒤의 `scrollTop`이 800인지 확인한다. 클릭과 휠은 호스트 메시지로 주입하며 물리 장치 입력 검사가 아니다. Linux에서는 `xvfb-run -a bun run test:rust`를 쓸 수 있다.
 
 설치형 카운터와 iOS JavaScriptCore 호스트 검사는 아래 명령으로 실행한다. `--install`은 설치와 시작을 요청한다. 카운터 증가·스크롤·프로세스 재시작 후 값 복원은 기기에서 확인한다. `host.sh`는 별도 시뮬레이터 프로세스에서 같은 브리지에 입력을 주입하며 SpringBoard나 OS 터치 경로를 통과하지 않는다.
 
@@ -109,7 +109,7 @@ ANDROID_SERIAL=emulator-5554 node test/macos/network.mjs --android --https
 
 ```sh
 mkdir -p .build
-npm run test:rust -- .build/counter-tree.json
+bun run test:rust -- .build/counter-tree.json
 rustup target add aarch64-apple-ios-sim aarch64-linux-android
 SIMULATOR_UDID='전용으로-부팅한-시뮬레이터-UDID' test/rust/ios/smoke.sh .build/counter-tree.json
 test/rust/android/smoke.sh emulator-5554 .build/counter-tree.json

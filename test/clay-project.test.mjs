@@ -50,7 +50,7 @@ test('Linux reports the AsyncStorage module used by the installed RN package', t
   }
 });
 
-test('Linux reports only linked adapters and checks the actual bundled Worklets versions', t => {
+test('Linux reports linked adapters within supported version ranges', t => {
   const {root, put} = fixture(t);
   put('package.json', JSON.stringify({dependencies: {
     'react-native-reanimated': '*', 'react-native-worklets': '*', '@react-native-clipboard/clipboard': '*',
@@ -64,14 +64,40 @@ test('Linux reports only linked adapters and checks the actual bundled Worklets 
   assert.deepEqual(deps.map(d => [d.adapter, d.support]), [
     ['RNCClipboard', 'partial'], [null, 'version-mismatch'], ['ReanimatedModule', 'partial'], [null, 'version-mismatch'],
   ]);
-  assert.equal(deps.at(-1).requiredVersion, '0.14.1');
+  assert.equal(deps.at(-1).requiredVersion, '>=0.14.1 <0.15.0');
   assert.throws(() => checkLinuxModule('react-native-worklets', join(root, 'node_modules/react-native-worklets/src/index.ts')),
-    /requires 0.14.1, found 0.13.0/);
+    /requires >=0\.14\.1 <0\.15\.0, found 0\.13\.0/);
   const reanimated = join(root, 'node_modules/react-native-reanimated/src/index.ts');
   checkLinuxModule('react-native-reanimated', reanimated);
   assert.throws(() => checkLinuxModule('react-native-worklets', reanimated), /cannot verify Metro/);
   assert.throws(() => checkLinuxModule('react-native-gesture-handler', undefined), /cannot verify Metro/);
   assert.equal(nativePackages(root, 'linux', 'clay').find(d => d.name === 'react-native-reanimated').adapter, null);
+});
+
+test('Linux compatibility ranges accept newer versions of supported majors and reject outside ranges', t => {
+  const {root, put} = fixture(t);
+  const cases = [
+    ['react-native-screens', '4.30.1', 'RNSScreen'],
+    ['react-native-svg', '15.16.0', 'RNSVGSvgView'],
+    ['react-native-reanimated', '4.9.0', 'ReanimatedModule'],
+    ['react-native-worklets', '0.14.2', 'WorkletsModule'],
+    ['react-native-gesture-handler', '3.6.0', 'RNGestureHandlerModule'],
+    ['react-native-screens', '5.0.0', null],
+    ['react-native-svg', '16.0.0', null],
+    ['react-native-reanimated', '3.19.0', null],
+    ['react-native-worklets', '0.15.0', null],
+  ];
+  for (const [name, version, adapter] of cases) {
+    const dir = join(root, 'node_modules', name);
+    put(`node_modules/${name}/package.json`, JSON.stringify({name, version}));
+    put(`node_modules/${name}/index.js`, '');
+    put('package.json', JSON.stringify({dependencies: {[name]: '*'}}));
+    const [dep] = nativePackages(root, 'linux', 'hermes-fabric');
+    assert.equal(dep.adapter, adapter, `${name}@${version}`);
+    assert.equal(dep.support, adapter ? 'partial' : 'version-mismatch', `${name}@${version}`);
+    if (adapter) checkLinuxModule(name, join(dir, 'index.js'));
+    else assert.throws(() => checkLinuxModule(name, join(dir, 'index.js')), /requires >=/);
+  }
 });
 
 test('mobile startup links safe area metrics and uses only a single unambiguous app registration', () => {

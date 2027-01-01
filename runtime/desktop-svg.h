@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <folly/dynamic.h>
+#include <memory>
 #include <initializer_list>
 #include <limits>
 #include <react/renderer/componentregistry/ComponentDescriptorProvider.h>
@@ -42,6 +44,66 @@ inline constexpr uint16_t kSvgPropStrokeDasharray = 1u << 9;
 inline constexpr uint16_t kSvgPropStrokeDashoffset = 1u << 10;
 inline constexpr uint16_t kSvgPropColor = 1u << 11;
 inline constexpr uint16_t kSvgPropVectorEffect = 1u << 12;
+
+using SvgRawMap = std::unordered_map<std::string, folly::dynamic>;
+
+inline folly::dynamic svgRawValue(const RawValue &value) {
+  if (!value.hasValue()) return nullptr;
+  if (value.hasType<bool>()) return static_cast<bool>(value);
+  if (value.hasType<double>()) return static_cast<double>(value);
+  if (value.hasType<std::string>()) return static_cast<std::string>(value);
+  if (value.hasType<std::vector<RawValue>>()) {
+    auto items = static_cast<std::vector<RawValue>>(value);
+    folly::dynamic out = folly::dynamic::array;
+    for (const auto &item : items) {
+      try {
+        out.push_back(svgRawValue(item));
+      } catch (...) {
+      }
+    }
+    return out;
+  }
+  if (value.hasType<std::unordered_map<std::string, RawValue>>()) {
+    auto fields = static_cast<std::unordered_map<std::string, RawValue>>(value);
+    folly::dynamic out = folly::dynamic::object;
+    for (const auto &[key, item] : fields) {
+      if (key.empty() || key.size() > 128) continue;
+      try {
+        out[key] = svgRawValue(item);
+      } catch (...) {
+      }
+    }
+    return out;
+  }
+  return static_cast<folly::dynamic>(value);
+}
+
+inline std::shared_ptr<const SvgRawMap> captureSvgRaw(const std::shared_ptr<const SvgRawMap> &source,
+                                                      const RawProps &raw) {
+  auto next = source ? std::make_shared<SvgRawMap>(*source) : std::make_shared<SvgRawMap>();
+  raw.forEachItem([&](std::string_view name, const RawValue &value) {
+    if (name.empty() || name.size() > 128 || name[0] == '_' || name.starts_with("on") ||
+        name == "children" || name == "ref" || name == "style")
+      return;
+    if (next->size() >= 256 && !next->contains(std::string(name))) return;
+    try {
+      folly::dynamic converted = svgRawValue(value);
+      auto key = std::string(name);
+      if (converted.isNull())
+        next->erase(key);
+      else
+        (*next)[std::move(key)] = std::move(converted);
+    } catch (...) {
+    }
+  });
+  return next;
+}
+
+struct SvgRawPropsBase {
+  std::shared_ptr<const SvgRawMap> svgRaw;
+  SvgRawPropsBase() = default;
+  SvgRawPropsBase(const SvgRawPropsBase &source, const RawProps &raw) : svgRaw(captureSvgRaw(source.svgRaw, raw)) {}
+};
 
 inline constexpr char svgViewName[] = "RNSVGSvgView";
 inline constexpr char svgGroupName[] = "RNSVGGroup";
@@ -256,7 +318,7 @@ inline void fromRawValue(const PropsParserContext & /*context*/, const RawValue 
   }
 }
 
-class DesktopSvgViewProps final : public ViewProps {
+class DesktopSvgViewProps final : public ViewProps, public SvgRawPropsBase {
 public:
   Float minX{0.f};
   Float minY{0.f};
@@ -271,6 +333,7 @@ public:
   DesktopSvgViewProps() = default;
   DesktopSvgViewProps(const PropsParserContext &context, const DesktopSvgViewProps &source, const RawProps &raw)
       : ViewProps(context, source, raw),
+        SvgRawPropsBase(source, raw),
         minX(convertRawProp(context, raw, "minX", source.minX, Float{0.f})),
         minY(convertRawProp(context, raw, "minY", source.minY, Float{0.f})),
         vbWidth(convertRawProp(context, raw, "vbWidth", source.vbWidth, Float{0.f})),
@@ -282,7 +345,7 @@ public:
         bbHeight(convertRawProp(context, raw, "bbHeight", source.bbHeight, SvgLength{})) {}
 };
 
-class DesktopSvgRenderableProps : public ViewProps {
+class DesktopSvgRenderableProps : public ViewProps, public SvgRawPropsBase {
 public:
   SvgColor color{};
   SvgBrush fill{SvgBrushKind::Solid, 0xff000000u};
@@ -306,6 +369,7 @@ public:
   DesktopSvgRenderableProps(const PropsParserContext &context, const DesktopSvgRenderableProps &source,
                             const RawProps &raw)
       : ViewProps(context, source, raw),
+        SvgRawPropsBase(source, raw),
         color(convertRawProp(context, raw, "color", source.color, SvgColor{})),
         fill(convertRawProp(context, raw, "fill", source.fill, SvgBrush{SvgBrushKind::None, 0})),
         fillOpacity(convertRawProp(context, raw, "fillOpacity", source.fillOpacity, Float{1.f})),
@@ -417,7 +481,7 @@ inline constexpr char svgDefsName[] = "RNSVGDefs";
 inline constexpr char svgLinearName[] = "RNSVGLinearGradient";
 inline constexpr char svgRadialName[] = "RNSVGRadialGradient";
 
-class DesktopGradientProps final : public ViewProps {
+class DesktopGradientProps final : public ViewProps, public SvgRawPropsBase {
 public:
   std::string name;
   std::vector<double> stops, transform;
@@ -427,6 +491,7 @@ public:
   DesktopGradientProps() = default;
   DesktopGradientProps(const PropsParserContext &context, const DesktopGradientProps &source, const RawProps &raw)
       : ViewProps(context, source, raw),
+        SvgRawPropsBase(source, raw),
         name(convertRawProp(context, raw, "name", source.name, std::string{})),
         stops(convertRawProp(context, raw, "gradient", source.stops, std::vector<double>{})),
         transform(convertRawProp(context, raw, "gradientTransform", source.transform, std::vector<double>{})),
@@ -442,6 +507,13 @@ public:
         rx(convertRawProp(context, raw, "rx", source.rx, SvgLength{})),
         ry(convertRawProp(context, raw, "ry", source.ry, SvgLength{})) {}
 };
+class DesktopSvgAnyProps final : public ViewProps, public SvgRawPropsBase {
+public:
+  DesktopSvgAnyProps() = default;
+  DesktopSvgAnyProps(const PropsParserContext &context, const DesktopSvgAnyProps &source, const RawProps &raw)
+      : ViewProps(context, source, raw), SvgRawPropsBase(source, raw) {}
+};
+
 using DesktopSvgDefs = ConcreteViewShadowNode<svgDefsName, ViewProps, ViewEventEmitter>;
 using DesktopSvgLinear = ConcreteViewShadowNode<svgLinearName, DesktopGradientProps, ViewEventEmitter>;
 using DesktopSvgRadial = ConcreteViewShadowNode<svgRadialName, DesktopGradientProps, ViewEventEmitter>;
@@ -453,6 +525,31 @@ using DesktopSvgRect = ConcreteViewShadowNode<svgRectName, DesktopSvgRectProps, 
 using DesktopSvgCircle = ConcreteViewShadowNode<svgCircleName, DesktopSvgCircleProps, ViewEventEmitter>;
 using DesktopSvgLine = ConcreteViewShadowNode<svgLineName, DesktopSvgLineProps, ViewEventEmitter>;
 using DesktopSvgEllipse = ConcreteViewShadowNode<svgEllipseName, DesktopSvgEllipseProps, ViewEventEmitter>;
+
+inline constexpr char svgTextName[] = "RNSVGText";
+using DesktopSvgText = ConcreteViewShadowNode<svgTextName, DesktopSvgAnyProps, ViewEventEmitter>;
+inline constexpr char svgTSpanName[] = "RNSVGTSpan";
+using DesktopSvgTSpan = ConcreteViewShadowNode<svgTSpanName, DesktopSvgAnyProps, ViewEventEmitter>;
+inline constexpr char svgTextPathName[] = "RNSVGTextPath";
+using DesktopSvgTextPath = ConcreteViewShadowNode<svgTextPathName, DesktopSvgAnyProps, ViewEventEmitter>;
+inline constexpr char svgClipPathName[] = "RNSVGClipPath";
+using DesktopSvgClipPath = ConcreteViewShadowNode<svgClipPathName, DesktopSvgAnyProps, ViewEventEmitter>;
+inline constexpr char svgMaskName[] = "RNSVGMask";
+using DesktopSvgMask = ConcreteViewShadowNode<svgMaskName, DesktopSvgAnyProps, ViewEventEmitter>;
+inline constexpr char svgPatternName[] = "RNSVGPattern";
+using DesktopSvgPattern = ConcreteViewShadowNode<svgPatternName, DesktopSvgAnyProps, ViewEventEmitter>;
+inline constexpr char svgUseName[] = "RNSVGUse";
+using DesktopSvgUse = ConcreteViewShadowNode<svgUseName, DesktopSvgAnyProps, ViewEventEmitter>;
+inline constexpr char svgSymbolName[] = "RNSVGSymbol";
+using DesktopSvgSymbol = ConcreteViewShadowNode<svgSymbolName, DesktopSvgAnyProps, ViewEventEmitter>;
+inline constexpr char svgImageName[] = "RNSVGImage";
+using DesktopSvgImage = ConcreteViewShadowNode<svgImageName, DesktopSvgAnyProps, ViewEventEmitter>;
+inline constexpr char svgMarkerName[] = "RNSVGMarker";
+using DesktopSvgMarker = ConcreteViewShadowNode<svgMarkerName, DesktopSvgAnyProps, ViewEventEmitter>;
+inline constexpr char svgPolygonName[] = "RNSVGPolygon";
+using DesktopSvgPolygon = ConcreteViewShadowNode<svgPolygonName, DesktopSvgAnyProps, ViewEventEmitter>;
+inline constexpr char svgPolylineName[] = "RNSVGPolyline";
+using DesktopSvgPolyline = ConcreteViewShadowNode<svgPolylineName, DesktopSvgAnyProps, ViewEventEmitter>;
 
 namespace detail {
 
@@ -620,6 +717,18 @@ inline void addDesktopSvg(auto &providers) {
   providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSvgCircle>>());
   providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSvgLine>>());
   providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSvgEllipse>>());
+  providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSvgText>>());
+  providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSvgTSpan>>());
+  providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSvgTextPath>>());
+  providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSvgClipPath>>());
+  providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSvgMask>>());
+  providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSvgPattern>>());
+  providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSvgUse>>());
+  providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSvgSymbol>>());
+  providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSvgImage>>());
+  providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSvgMarker>>());
+  providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSvgPolygon>>());
+  providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSvgPolyline>>());
 }
 
 inline uint32_t desktopSvgKind(ComponentHandle handle) {
@@ -631,7 +740,67 @@ inline uint32_t desktopSvgKind(ComponentHandle handle) {
       handle == DesktopSvgRect::Handle() || handle == DesktopSvgCircle::Handle() ||
       handle == DesktopSvgLine::Handle() || handle == DesktopSvgEllipse::Handle())
     return 13;
+  if (handle == DesktopSvgText::Handle()) return 13;
+  if (handle == DesktopSvgTSpan::Handle()) return 13;
+  if (handle == DesktopSvgTextPath::Handle()) return 13;
+  if (handle == DesktopSvgClipPath::Handle()) return 13;
+  if (handle == DesktopSvgMask::Handle()) return 13;
+  if (handle == DesktopSvgPattern::Handle()) return 13;
+  if (handle == DesktopSvgUse::Handle()) return 13;
+  if (handle == DesktopSvgSymbol::Handle()) return 13;
+  if (handle == DesktopSvgImage::Handle()) return 13;
+  if (handle == DesktopSvgMarker::Handle()) return 13;
+  if (handle == DesktopSvgPolygon::Handle()) return 13;
+  if (handle == DesktopSvgPolyline::Handle()) return 13;
   return 0;
+}
+
+struct SvgElementInfo {
+  const char *tag{nullptr};
+  std::shared_ptr<const SvgRawMap> raw;
+};
+
+inline bool desktopSvgElement(ComponentHandle handle, const ViewProps &props, SvgElementInfo &out) {
+  auto baseRaw = [&](const SvgRawPropsBase &base) -> bool {
+    out.raw = base.svgRaw;
+    return out.tag != nullptr;
+  };
+  if (handle == DesktopSvgView::Handle()) {
+    out.tag = "svg";
+    return baseRaw(static_cast<const DesktopSvgViewProps &>(props));
+  }
+  if (handle == DesktopSvgDefs::Handle()) {
+    out.tag = "defs";
+    out.raw = nullptr;
+    return true;
+  }
+  if (handle == DesktopSvgLinear::Handle()) {
+    out.tag = "linearGradient";
+    return baseRaw(static_cast<const DesktopGradientProps &>(props));
+  }
+  if (handle == DesktopSvgRadial::Handle()) {
+    out.tag = "radialGradient";
+    return baseRaw(static_cast<const DesktopGradientProps &>(props));
+  }
+  if (handle == DesktopSvgGroup::Handle()) { out.tag = "g"; return baseRaw(static_cast<const DesktopSvgGroupProps &>(props)); }
+  if (handle == DesktopSvgPath::Handle()) { out.tag = "path"; return baseRaw(static_cast<const DesktopSvgPathProps &>(props)); }
+  if (handle == DesktopSvgRect::Handle()) { out.tag = "rect"; return baseRaw(static_cast<const DesktopSvgRectProps &>(props)); }
+  if (handle == DesktopSvgCircle::Handle()) { out.tag = "circle"; return baseRaw(static_cast<const DesktopSvgCircleProps &>(props)); }
+  if (handle == DesktopSvgLine::Handle()) { out.tag = "line"; return baseRaw(static_cast<const DesktopSvgLineProps &>(props)); }
+  if (handle == DesktopSvgEllipse::Handle()) { out.tag = "ellipse"; return baseRaw(static_cast<const DesktopSvgEllipseProps &>(props)); }
+  if (handle == DesktopSvgText::Handle()) { out.tag = "text"; return baseRaw(static_cast<const DesktopSvgAnyProps &>(props)); }
+  if (handle == DesktopSvgTSpan::Handle()) { out.tag = "tspan"; return baseRaw(static_cast<const DesktopSvgAnyProps &>(props)); }
+  if (handle == DesktopSvgTextPath::Handle()) { out.tag = "textPath"; return baseRaw(static_cast<const DesktopSvgAnyProps &>(props)); }
+  if (handle == DesktopSvgClipPath::Handle()) { out.tag = "clipPath"; return baseRaw(static_cast<const DesktopSvgAnyProps &>(props)); }
+  if (handle == DesktopSvgMask::Handle()) { out.tag = "mask"; return baseRaw(static_cast<const DesktopSvgAnyProps &>(props)); }
+  if (handle == DesktopSvgPattern::Handle()) { out.tag = "pattern"; return baseRaw(static_cast<const DesktopSvgAnyProps &>(props)); }
+  if (handle == DesktopSvgUse::Handle()) { out.tag = "use"; return baseRaw(static_cast<const DesktopSvgAnyProps &>(props)); }
+  if (handle == DesktopSvgSymbol::Handle()) { out.tag = "symbol"; return baseRaw(static_cast<const DesktopSvgAnyProps &>(props)); }
+  if (handle == DesktopSvgImage::Handle()) { out.tag = "image"; return baseRaw(static_cast<const DesktopSvgAnyProps &>(props)); }
+  if (handle == DesktopSvgMarker::Handle()) { out.tag = "marker"; return baseRaw(static_cast<const DesktopSvgAnyProps &>(props)); }
+  if (handle == DesktopSvgPolygon::Handle()) { out.tag = "polygon"; return baseRaw(static_cast<const DesktopSvgAnyProps &>(props)); }
+  if (handle == DesktopSvgPolyline::Handle()) { out.tag = "polyline"; return baseRaw(static_cast<const DesktopSvgAnyProps &>(props)); }
+  return false;
 }
 
 inline void appendDesktopSvg(const ShadowView &view, std::string &bytes) {
@@ -778,6 +947,19 @@ inline void addDesktopSvgConfigs(auto &view) {
         "strokeOpacity", "strokeWidth", "strokeLinecap", "strokeLinejoin", "strokeDasharray",
         "strokeDashoffset", "strokeMiterlimit", "vectorEffect", "propList", "filter", "cx", "cy", "rx", "ry"},
        {"SvgLayout"});
+
+  view("RNSVGText", {"name", "opacity", "matrix", "mask", "markerStart", "markerMid", "markerEnd", "clipPath", "clipRule", "responsible", "display", "pointerEvents", "color", "fill", "fillOpacity", "fillRule", "stroke", "strokeOpacity", "strokeWidth", "strokeLinecap", "strokeLinejoin", "strokeDasharray", "strokeDashoffset", "strokeMiterlimit", "vectorEffect", "propList", "filter", "fontSize", "fontWeight", "font", "content", "x", "y", "dx", "dy", "rotate", "textAnchor", "inlineSize", "baselineShift", "verticalAlign", "alignmentBaseline"}, {"SvgLayout"});
+  view("RNSVGTSpan", {"name", "opacity", "matrix", "mask", "markerStart", "markerMid", "markerEnd", "clipPath", "clipRule", "responsible", "display", "pointerEvents", "color", "fill", "fillOpacity", "fillRule", "stroke", "strokeOpacity", "strokeWidth", "strokeLinecap", "strokeLinejoin", "strokeDasharray", "strokeDashoffset", "strokeMiterlimit", "vectorEffect", "propList", "filter", "fontSize", "fontWeight", "font", "content", "x", "y", "dx", "dy", "rotate", "textAnchor", "inlineSize", "baselineShift", "verticalAlign", "alignmentBaseline"}, {"SvgLayout"});
+  view("RNSVGTextPath", {"name", "opacity", "matrix", "mask", "markerStart", "markerMid", "markerEnd", "clipPath", "clipRule", "responsible", "display", "pointerEvents", "color", "fill", "fillOpacity", "fillRule", "stroke", "strokeOpacity", "strokeWidth", "strokeLinecap", "strokeLinejoin", "strokeDasharray", "strokeDashoffset", "strokeMiterlimit", "vectorEffect", "propList", "filter", "fontSize", "fontWeight", "font", "content", "href", "x", "y", "dx", "dy", "rotate", "textAnchor", "startOffset", "method", "spacing", "midLine", "side"}, {"SvgLayout"});
+  view("RNSVGClipPath", {"name", "opacity", "matrix", "mask", "markerStart", "markerMid", "markerEnd", "clipPath", "clipRule", "responsible", "display", "pointerEvents", "color", "fill", "fillOpacity", "fillRule", "stroke", "strokeOpacity", "strokeWidth", "strokeLinecap", "strokeLinejoin", "strokeDasharray", "strokeDashoffset", "strokeMiterlimit", "vectorEffect", "propList", "filter", "fontSize", "fontWeight", "font",}, {"SvgLayout"});
+  view("RNSVGMask", {"name", "opacity", "matrix", "mask", "markerStart", "markerMid", "markerEnd", "clipPath", "clipRule", "responsible", "display", "pointerEvents", "color", "fill", "fillOpacity", "fillRule", "stroke", "strokeOpacity", "strokeWidth", "strokeLinecap", "strokeLinejoin", "strokeDasharray", "strokeDashoffset", "strokeMiterlimit", "vectorEffect", "propList", "filter", "fontSize", "fontWeight", "font", "x", "y", "width", "height", "maskUnits", "maskContentUnits", "maskType"}, {"SvgLayout"});
+  view("RNSVGPattern", {"name", "opacity", "matrix", "mask", "markerStart", "markerMid", "markerEnd", "clipPath", "clipRule", "responsible", "display", "pointerEvents", "color", "fill", "fillOpacity", "fillRule", "stroke", "strokeOpacity", "strokeWidth", "strokeLinecap", "strokeLinejoin", "strokeDasharray", "strokeDashoffset", "strokeMiterlimit", "vectorEffect", "propList", "filter", "fontSize", "fontWeight", "font", "x", "y", "width", "height", "patternUnits", "patternContentUnits", "patternTransform", "minX", "minY", "vbWidth", "vbHeight", "align", "meetOrSlice"}, {"SvgLayout"});
+  view("RNSVGUse", {"name", "opacity", "matrix", "mask", "markerStart", "markerMid", "markerEnd", "clipPath", "clipRule", "responsible", "display", "pointerEvents", "color", "fill", "fillOpacity", "fillRule", "stroke", "strokeOpacity", "strokeWidth", "strokeLinecap", "strokeLinejoin", "strokeDasharray", "strokeDashoffset", "strokeMiterlimit", "vectorEffect", "propList", "filter", "fontSize", "fontWeight", "font", "href", "x", "y", "width", "height"}, {"SvgLayout"});
+  view("RNSVGSymbol", {"name", "opacity", "matrix", "mask", "markerStart", "markerMid", "markerEnd", "clipPath", "clipRule", "responsible", "display", "pointerEvents", "color", "fill", "fillOpacity", "fillRule", "stroke", "strokeOpacity", "strokeWidth", "strokeLinecap", "strokeLinejoin", "strokeDasharray", "strokeDashoffset", "strokeMiterlimit", "vectorEffect", "propList", "filter", "fontSize", "fontWeight", "font", "minX", "minY", "vbWidth", "vbHeight", "align", "meetOrSlice"}, {"SvgLayout"});
+  view("RNSVGImage", {"name", "opacity", "matrix", "mask", "markerStart", "markerMid", "markerEnd", "clipPath", "clipRule", "responsible", "display", "pointerEvents", "color", "fill", "fillOpacity", "fillRule", "stroke", "strokeOpacity", "strokeWidth", "strokeLinecap", "strokeLinejoin", "strokeDasharray", "strokeDashoffset", "strokeMiterlimit", "vectorEffect", "propList", "filter", "fontSize", "fontWeight", "font", "x", "y", "width", "height", "src", "align", "meetOrSlice"}, {"SvgLayout"});
+  view("RNSVGMarker", {"name", "opacity", "matrix", "mask", "markerStart", "markerMid", "markerEnd", "clipPath", "clipRule", "responsible", "display", "pointerEvents", "color", "fill", "fillOpacity", "fillRule", "stroke", "strokeOpacity", "strokeWidth", "strokeLinecap", "strokeLinejoin", "strokeDasharray", "strokeDashoffset", "strokeMiterlimit", "vectorEffect", "propList", "filter", "fontSize", "fontWeight", "font", "refX", "refY", "markerHeight", "markerWidth", "markerUnits", "orient", "minX", "minY", "vbWidth", "vbHeight", "align", "meetOrSlice"}, {"SvgLayout"});
+  view("RNSVGPolygon", {"name", "opacity", "matrix", "mask", "markerStart", "markerMid", "markerEnd", "clipPath", "clipRule", "responsible", "display", "pointerEvents", "color", "fill", "fillOpacity", "fillRule", "stroke", "strokeOpacity", "strokeWidth", "strokeLinecap", "strokeLinejoin", "strokeDasharray", "strokeDashoffset", "strokeMiterlimit", "vectorEffect", "propList", "filter", "fontSize", "fontWeight", "font", "points"}, {"SvgLayout"});
+  view("RNSVGPolyline", {"name", "opacity", "matrix", "mask", "markerStart", "markerMid", "markerEnd", "clipPath", "clipRule", "responsible", "display", "pointerEvents", "color", "fill", "fillOpacity", "fillRule", "stroke", "strokeOpacity", "strokeWidth", "strokeLinecap", "strokeLinejoin", "strokeDasharray", "strokeDashoffset", "strokeMiterlimit", "vectorEffect", "propList", "filter", "fontSize", "fontWeight", "font", "points"}, {"SvgLayout"});
 }
 
 } // namespace facebook::react

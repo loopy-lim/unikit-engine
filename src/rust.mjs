@@ -32,10 +32,10 @@ export function rustHost(name = 'unikit-engine', dir = debug) {
     accessSync(host, constants.X_OK);
     return host;
   } catch {
-    if (name === 'unikit-fabric' || name === 'unikit-hermes') throw new Error('Missing Clay host: run npm run clay:hermes in the UniKit source checkout');
-    if (name === 'unikit-skia') throw new Error('Missing Skia host: run npm run skia:linux in the UniKit source checkout');
-    if (name === 'unikit-clay') throw new Error('Missing Clay host: run npm run clay:build in the UniKit source checkout');
-    throw new Error('Missing Rust desktop host: run npm run rust:build in the UniKit source checkout');
+    if (name === 'unikit-fabric' || name === 'unikit-hermes') throw new Error('Missing Clay host: run bun run clay:hermes in the UniKit source checkout');
+    if (name === 'unikit-skia') throw new Error('Missing Skia host: run bun run skia:linux in the UniKit source checkout');
+    if (name === 'unikit-clay') throw new Error('Missing Clay host: run bun run clay:build in the UniKit source checkout');
+    throw new Error('Missing Rust desktop host: run bun run rust:build in the UniKit source checkout');
   }
 }
 

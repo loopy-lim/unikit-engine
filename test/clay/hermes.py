@@ -40,6 +40,20 @@ class Probe(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b'from-rust')
 
+    def do_POST(self):
+        length = int(self.headers.get('Content-Length', '0'))
+        body = self.rfile.read(length)
+        ok = (self.path == '/image-request' and self.headers.get('X-Image-Token') == 'ok'
+              and body == b'payload')
+        self.server.images.append('/image-request:ok' if ok else '/image-request:bad')
+        self.send_response(200 if ok else 404)
+        if ok:
+            self.send_header('Content-Type', 'image/png')
+            self.end_headers()
+            self.wfile.write(self.server.png)
+        else:
+            self.end_headers()
+
 
 def check_worker(package, env):
     child = sp.Popen([package/'unikit-hermes', 'Counter', package, package/'test.sqlite'], env=env,
@@ -242,7 +256,9 @@ def exercise(tmp, display, server, ime):
                     wait(lambda: pixel(200, 65) == 0x00aa55 and 'SAVED' in log.read_text(), 'Pressable and storage')
                     events = ['REMOTE_SIZE=2x1', 'CACHED_WIDTH=2', 'REMOTE_END', 'REMOTE_ERROR', 'ERROR_END']
                     wait(lambda: pixel(600, 280) == 0xcc3388 and all(event in log.read_text() for event in events), 'remote image')
-                    assert sorted(server.images) == ['/image.png', '/image.png?invalid'], server.images
+                    wait(lambda: pixel(740, 280) == 0xcc3388 and 'POST_IMAGE=loaded' in log.read_text(), 'POST image request options')
+                    wait(lambda: pixel(740, 325) == 0x00ff00, 'defaultSource fallback on image error')
+                    assert sorted(server.images) == ['/image-request:ok', '/image.png', '/image.png?invalid'], server.images
                     if https:
                         wait(lambda: pixel(628, 388) in (0x61dafb, 0x61dbfb) and 'HTTPS=288x288' in log.read_text(), 'HTTPS image')
                     wait(lambda: 60 < pixel(25, 200) >> 16 < 110, 'RN native opacity')

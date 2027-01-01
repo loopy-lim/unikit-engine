@@ -10,7 +10,7 @@
 
 using folly::dynamic;
 
-std::string claySvg(const Scene &, const Scene::Node &, float, float, float, float);
+std::string claySvg(const Scene &, int, const Scene::Node &, float, float, float, float);
 
 namespace {
 std::vector<std::string> families{ "" };
@@ -74,6 +74,28 @@ static PangoLayout *paragraph(const fb_measure_request *r) {
   return layout;
 }
 
+extern "C" int32_t fb_measure_attachments(const fb_measure_request *r, fb_placeholder_rect *out,
+                                                       uint32_t capacity, uint32_t *count) {
+  try {
+    if (!r || !count || !out) return 1;
+    *count = 0;
+    if (!r->placeholder_count) return 0;
+    if (r->placeholder_count > capacity) return 1;
+    auto layout = paragraph(r);
+    for (uint32_t i = 0; i < r->placeholder_count; ++i) {
+      PangoRectangle pos{};
+      pango_layout_index_to_pos(layout, int(r->placeholders[i].offset), &pos);
+      constexpr float unit = 1.f / PANGO_SCALE;
+      out[i] = {pos.x * unit, pos.y * unit, r->placeholders[i].width, r->placeholders[i].height};
+    }
+    *count = r->placeholder_count;
+    g_object_unref(layout);
+    return 0;
+  } catch (...) {
+    return 1;
+  }
+}
+
 extern "C" int32_t fb_measure_lines(const fb_measure_request *r, void *ctx, fb_line_sink sink) {
   auto layout = paragraph(r);
   auto it = pango_layout_get_iter(layout);
@@ -127,11 +149,14 @@ std::optional<fb_input> Scene::hit(float x, float y) const {
       float dx = u - l.x - l.width / 2 - a[4], dy = v - l.y - l.height / 2 - a[5];
       u = (a[3] * dx - a[2] * dy) / det + l.width / 2;
       v = (a[0] * dy - a[1] * dx) / det + l.height / 2;
-      inside = u >= 0 && v >= 0 && u < l.width && v < l.height;
-      if (!inside && (p.style.clip || p.kind == 5)) return {};
+      bool clippedInside = u >= 0 && v >= 0 && u < l.width && v < l.height;
+      inside = u >= -p.hit_slop[3] && v >= -p.hit_slop[0] && u < l.width + p.hit_slop[1] &&
+               v < l.height + p.hit_slop[2];
+      if (!clippedInside && (p.style.clip || p.kind == 5)) return {};
     }
     if (p.pointer_events != 3) {
-      for (auto it = node.children.rbegin(); it != node.children.rend(); ++it)
+      auto ordered = orderedChildren(tag);
+      for (auto it = ordered.rbegin(); it != ordered.rend(); ++it)
         if (auto target = self(self, *it, u + (p.horizontal ? node.offset : 0), v + (p.horizontal ? 0 : node.offset))) return target;
     }
     if (!inside || p.pointer_events == 2) return {};
@@ -191,7 +216,19 @@ dynamic text(const Scene::Node &node, float cutX, float cutY, bool focused) {
     return css;
   };
   auto css = fmt::format("position:absolute;left:{}px;top:{}px;width:{}px;", s.content_x - cutX, s.content_y - cutY, s.content_width);
-  css += font({0, ink, (s.bold_end || p.input_bold) ? 1u : 0u, 0, 0, s.font_size, s.line_height});
+  fb_text_run initial{};
+  initial.rgba = ink;
+  initial.size = s.font_size;
+  initial.line_height = s.line_height;
+  if (p.kind == 6) {
+    initial.bold = p.input_weight ? p.input_weight : (p.input_bold ? 700u : 0u);
+    initial.font_id = p.input_font_id;
+    initial.italic = p.input_italic;
+    initial.letter_spacing = p.input_letter_spacing;
+  } else {
+    initial.bold = s.bold_end ? 1u : 0u;
+  }
+  css += font(initial);
   if (node.singleLine || (p.kind == 6 && !(p.input_flags & 1))) css += "white-space:nowrap;text-overflow:clip;";
   if ((s.alignment & 7) == 2) css += "text-align:center;";
   if ((s.alignment & 7) == 3) css += "text-align:right;";
@@ -266,17 +303,34 @@ std::string clayCommit(Scene &scene, size_t &wireBytes) {
       auto css = fmt::format("position:absolute;box-sizing:border-box;left:{}px;top:{}px;width:{}px;height:{}px;",
           x + visible.left - cutX, y + visible.top - cutY, visible.right - visible.left, visible.bottom - visible.top);
       if (p.style.background_rgba) css += "background-color:" + color(p.style.background_rgba) + ";";
-      if (p.opacity < 1) css += fmt::format("opacity:{};", p.opacity);
+      const float fade = node.imageUri.empty() ? 1.f : scene.imageFadeAlpha(node);
+      const float alpha = std::clamp(p.opacity * fade, 0.f, 1.f);
+      if (alpha < 1.f) css += fmt::format("opacity:{};", alpha);
       if (clipped) css += "overflow:hidden;clip-path:inset(0px);";
       if (p.style.radius || p.top_right || p.bottom_right || p.bottom_left)
         css += fmt::format("border-radius:{}px {}px {}px {}px;", p.style.radius, p.top_right, p.bottom_right, p.bottom_left);
+      if ((p.view_flags & 1u) || p.z_index) css += fmt::format("z-index:{};", p.z_index);
+      if ((p.view_flags & 32u)) css += "isolation:isolate;";
+      if (p.mix_blend_mode) {
+        static constexpr const char *modes[] = {
+            "normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn",
+            "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity",
+            "plus-lighter"};
+        const auto index = p.mix_blend_mode < std::size(modes) ? p.mix_blend_mode : 0u;
+        if (index) css += fmt::format("mix-blend-mode:{};", modes[index]);
+      }
+      if (p.outline_width > 0) {
+        const char *outlineStyle = p.outline_style == 1 ? "dotted" : p.outline_style == 2 ? "dashed" : "solid";
+        css += fmt::format("outline-width:{}px;outline-style:{};outline-color:{};",
+                           p.outline_width, outlineStyle, color(p.outline_color));
+      }
       constexpr const char *edges[] = {"top", "right", "bottom", "left"};
       for (int i = 0; i < 4; ++i) if (p.border_widths[i])
         css += fmt::format("border-{}:{}px solid {};", edges[i], p.border_widths[i], color(p.border_colors[i]));
       if (transformed)
         css += fmt::format("transform:matrix({},{},{},{},{},{});", a[0], a[1], a[2], a[3], a[4], a[5]);
       if (p.kind == 12 && node.svg) {
-        auto svg = claySvg(scene, node, visible.left, visible.top, visible.right - visible.left, visible.bottom - visible.top);
+        auto svg = claySvg(scene, tag, node, visible.left, visible.top, visible.right - visible.left, visible.bottom - visible.top);
         result.push_back(dynamic::object("kind", "svg")("style", std::move(css))
             ("attrs", dynamic::object("content", std::move(svg)))("children", dynamic::array()));
         continue;
@@ -286,11 +340,18 @@ std::string clayCommit(Scene &scene, size_t &wireBytes) {
       if (p.kind == 2 || p.kind == 6) nested.push_back(text(node, visible.left, visible.top, tag == scene.activeInput));
       if (!node.imageUri.empty() && !outside) {
         ++assets;
-        auto bounds = dynamic::array(l.width, l.height, visible.left, visible.top, visible.right, visible.bottom);
-        nested.push_back(dynamic::object("kind", "view")("style", "")("attrs", dynamic::object())
+        const bool caps = p.cap_insets[0] > 0 || p.cap_insets[1] > 0 || p.cap_insets[2] > 0 || p.cap_insets[3] > 0;
+        auto bounds = caps ? dynamic::array(l.width, l.height, 0.f, 0.f, l.width, l.height)
+                           : dynamic::array(l.width, l.height, visible.left, visible.top, visible.right, visible.bottom);
+        dynamic assetNode = dynamic::object("kind", "view")("style", "")("attrs", dynamic::object())
             ("asset", node.imageUri)("resize", int(p.image_mode))("scale", p.image_scale)
-            ("bounds", std::move(bounds))("children", dynamic::array()));
-        if (p.image_tinted) nested[nested.size() - 1]["tint"] = int64_t(p.style.text_rgba);
+            ("bounds", std::move(bounds))("children", dynamic::array());
+        if (caps) {
+          assetNode["caps"] = dynamic::array(p.cap_insets[0], p.cap_insets[1], p.cap_insets[2], p.cap_insets[3]);
+          assetNode["capsOffset"] = dynamic::array(visible.left, visible.top);
+        }
+        if (p.image_tinted) assetNode["tint"] = int64_t(p.style.text_rgba);
+        nested.push_back(std::move(assetNode));
       }
       node.clayHasAssets = assets != before;
       result.push_back(dynamic::object("kind", "view")("style", std::move(css))("attrs", dynamic::object())("children", std::move(nested)));

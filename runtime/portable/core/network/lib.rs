@@ -5,7 +5,7 @@ mod network {
 }
 
 #[cfg(all(feature = "desktop-services", target_os = "linux"))]
-pub use network::ImageTask;
+pub use network::{ImageRequest, ImageTask};
 #[cfg(feature = "desktop-services")]
 pub use network::{ClientSession, Command, Update};
 

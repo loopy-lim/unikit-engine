@@ -4,6 +4,9 @@
 #if defined(UNIKIT_CLAY) || defined(UNIKIT_SKIA)
 #include "worklets.h"
 #endif
+#if defined(UNIKIT_SKIA) || defined(UNIKIT_CLAY)
+#include "desktop-layout.h"
+#endif
 #include <mutex>
 #include "mount.h"
 #include "desktop-components.h"
@@ -21,8 +24,13 @@
 #include <react/nativemodule/dom/NativeDOM.h>
 #include <react/nativemodule/featureflags/NativeReactNativeFeatureFlags.h>
 #include <react/nativemodule/microtasks/NativeMicrotasks.h>
+#include <react/nativemodule/webperformance/NativePerformance.h>
+#include <react/performance/timeline/PerformanceEntryReporter.h>
 #include <react/renderer/componentregistry/ComponentDescriptorProviderRegistry.h>
 #include <react/renderer/components/root/RootComponentDescriptor.h>
+#include <react/renderer/components/view/PointerEvent.h>
+#include <react/renderer/core/EventDispatcher.h>
+#include <react/renderer/core/RawEvent.h>
 #include <react/renderer/components/scrollview/ScrollContentViewComponentDescriptor.h>
 #include <react/renderer/components/scrollview/ScrollViewComponentDescriptor.h>
 #include <react/renderer/components/text/ParagraphComponentDescriptor.h>
@@ -185,6 +193,9 @@ struct Host::Runtime {
   std::shared_ptr<ClayWorklets> worklets;
   std::shared_ptr<DesktopGestures> gestures = std::make_shared<DesktopGestures>();
 #endif
+#if defined(UNIKIT_SKIA) || defined(UNIKIT_CLAY)
+  std::shared_ptr<DesktopLayoutDriver> layoutDriver;
+#endif
   std::function<void()> uninstall;
 
   Scene &scene;
@@ -196,13 +207,26 @@ struct Host::Runtime {
     context->insert("DesktopCommands", commands);
     context->insert(RuntimeSchedulerKey, std::weak_ptr<RuntimeScheduler>(scheduler));
     scheduler->setShadowTreeRevisionConsistencyManager(manager->getShadowTreeRevisionConsistencyManager());
+    scheduler->setPerformanceEntryReporter(PerformanceEntryReporter::getInstance().get());
     auto owner = std::make_shared<EventBeat::OwnerBox>();
     auto clock = std::make_unique<Beat>(owner, *scheduler);
     beat = clock.get();
     StatePipe state = [ui = manager](const StateUpdate &s) { ui->updateState(s); };
     EventPipe pipe = [](jsi::Runtime &rt, EventTarget *target, const std::string &type,
                         ReactEventPriority priority, const EventPayload &payload, HighResTimeStamp time) {
-      UIManagerBinding::getBinding(rt)->dispatchEvent(rt, target, type, priority, payload, time);
+      auto binding = UIManagerBinding::getBinding(rt);
+      const bool terminal = type == "topPointerUp" || type == "topPointerCancel";
+      if (target || !terminal)
+        binding->dispatchEvent(rt, target, type, priority, payload, time);
+      if (!terminal) return;
+      auto &processor = binding->getPointerEventsProcessor();
+      auto cancel = processor.captureCancellation(0, binding->getUIManager());
+      if (cancel.target) {
+        auto owner = cancel.target->getEventEmitter()->getEventTarget();
+        if (owner)
+          binding->dispatchEvent(rt, owner.get(), "topPointerCancel", priority, cancel.event, time);
+      }
+      processor.forgetPointer(0);
     };
     std::weak_ptr<EventLogger> logger;
     EventQueueProcessor processor(pipe, [s = scheduler](jsi::Runtime &rt) { s->callExpiredTasks(rt); }, state, logger);
@@ -238,6 +262,9 @@ struct Host::Runtime {
     std::shared_ptr<const ComponentDescriptorRegistry> registry = providers.createComponentDescriptorRegistry({dispatcher, context});
     context->insert("ComponentDescriptorRegistry_DO_NOT_USE_PRETTY_PLEASE", std::weak_ptr<const ComponentDescriptorRegistry>(registry));
     manager->setComponentDescriptorRegistry(registry);
+#if defined(UNIKIT_SKIA) || defined(UNIKIT_CLAY)
+    layoutDriver = std::make_shared<DesktopLayoutDriver>(executor, context, registry);
+#endif
     RuntimeSchedulerBinding::createAndInstallIfNeeded(rt, scheduler);
     UIManagerBinding::createAndInstallIfNeeded(rt, manager);
     installDesktopViewConfigs(rt);
@@ -258,6 +285,8 @@ struct Host::Runtime {
     modules.setProperty(rt, "NativeDOMCxx", jsi::Object::createFromHostObject(rt, std::make_shared<NativeDOM>(queue)));
     modules.setProperty(rt, "NativeMicrotasksCxx", jsi::Object::createFromHostObject(rt, std::make_shared<NativeMicrotasks>(queue)));
     modules.setProperty(rt, "NativeReactNativeFeatureFlagsCxx", jsi::Object::createFromHostObject(rt, std::make_shared<NativeReactNativeFeatureFlags>(queue)));
+    modules.setProperty(rt, "NativePerformanceCxx",
+        jsi::Object::createFromHostObject(rt, std::make_shared<NativePerformance>(queue)));
     rt.global().setProperty(rt, "nativeModuleProxy", std::move(modules));
     rt.global().setProperty(rt, "__imageSize", jsi::Function::createFromHostFunction(rt,
         jsi::PropNameID::forAscii(rt, "__imageSize"), 2,
@@ -266,11 +295,11 @@ struct Host::Runtime {
           auto resolve = args[1].asObject(rt).asFunction(rt);
           auto uri = args[0].isString() ? args[0].asString(rt).utf8(rt) : std::string{};
 #ifdef UNIKIT_CLAY
-          if (auto id = scene.requestImage(uri)) imageSizes.emplace(id, std::move(resolve));
+          if (auto id = scene.requestImage(ImageFetch{uri, {}, {}, {}})) imageSizes.emplace(id, std::move(resolve));
           else resolveSize(resolve, scene.imageSize(uri));
 #else
-          if (auto remote = scene.request(uri)) sizes.push_back({std::move(remote), std::move(resolve)});
-          else resolveSize(resolve, scene.decode(uri));
+          if (auto remote = scene.request(ImageFetch{uri, {}, {}, {}})) sizes.push_back({std::move(remote), std::move(resolve)});
+          else resolveSize(resolve, scene.decode(uri).image);
 #endif
           return jsi::Value::undefined();
         }));
@@ -313,10 +342,18 @@ struct Host::Runtime {
     std::erase_if(scene.pendingImages, [&](const auto &entry) {
       auto [tag, transaction] = entry;
       auto &node = scene.nodes.at(tag);
-      if (!node.remote->done) return false;
-      node.image = node.remote->pixels;
+      if (!node.remote || !node.remote->done) return false;
+      auto pixels = node.remote->pixels;
+      node.animation = node.remote->animation;
+      node.imageFrameIndex = 0;
+      node.imageFrameStarted = node.animation ? std::chrono::steady_clock::now()
+                                               : std::chrono::steady_clock::time_point{};
+      node.image = pixels ? pixels : node.fallbackImage;
+      if (node.animation && !node.animation->frames.empty()) node.image = node.animation->frames[0];
+      node.imageFadeStart = pixels && node.props.image_fade_ms > 0
+          ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
       mount.completeImage({1, node.props.generation, transaction, tag,
-                           node.image ? node.image->width() : 0, node.image ? node.image->height() : 0});
+                           pixels ? pixels->width() : 0, pixels ? pixels->height() : 0});
       scene.changed(tag);
       return true;
     });
@@ -340,6 +377,52 @@ struct Host::Runtime {
     else worklets->event(names[event.phase], event.tag, *payload);
 #endif
   }
+  void applyTransaction(const MountingTransaction &tx) {
+    mount.apply(tx);
+#if defined(UNIKIT_CLAY) || defined(UNIKIT_SKIA)
+    gestures->onMount(rt, tx.getMutations());
+    UIManagerBinding::getBinding(rt)->getPointerEventsProcessor().refreshPointerCapture(*manager);
+#endif
+    manager->reportMount(1);
+#if defined(UNIKIT_SKIA) || defined(UNIKIT_CLAY)
+    std::vector<int> mountedTags;
+    for (const auto &change : tx.getMutations()) {
+      if (change.type == ShadowViewMutation::Create || change.type == ShadowViewMutation::Update)
+        mountedTags.push_back(change.newChildShadowView.tag);
+    }
+    if (!mountedTags.empty()) scene.advanceAnimations(mountedTags);
+#endif
+    for (const auto &change : tx.getMutations()) {
+      if (scene.animations) {
+        if (change.type == ShadowViewMutation::Create || change.type == ShadowViewMutation::Update)
+          syncAnimationOrigin(*scene.animations, change.newChildShadowView.tag, change.newChildShadowView.props.get());
+        else if (change.type == ShadowViewMutation::Delete)
+          syncAnimationOrigin(*scene.animations, change.oldChildShadowView.tag, nullptr);
+      }
+      const auto &v = change.newChildShadowView;
+      if (change.type != ShadowViewMutation::Create && change.type != ShadowViewMutation::Update) continue;
+      if (desktopSvgKind(v.componentHandle) && scene.nodes.contains(v.tag)) {
+        auto svg = std::make_shared<SvgNode>(v.componentHandle, v.props);
+        SvgElementInfo info;
+        if (v.props && desktopSvgElement(v.componentHandle, static_cast<const facebook::react::ViewProps &>(*v.props), info)) {
+          svg->xmlTag = info.tag ? info.tag : "";
+          svg->raw = std::move(info.raw);
+        }
+        scene.nodes.at(v.tag).svg = std::move(svg);
+      }
+      if (v.componentHandle != DesktopProvider::Handle()) continue;
+      auto frame = v.layoutMetrics.frame;
+      if (change.type == ShadowViewMutation::Update && frame == change.oldChildShadowView.layoutMetrics.frame) continue;
+      folly::dynamic insets = folly::dynamic::object("left", 0)("top", 0)("right", 0)("bottom", 0);
+      folly::dynamic rect = folly::dynamic::object("x", frame.origin.x)("y", frame.origin.y)("width", frame.size.width)("height", frame.size.height);
+      v.eventEmitter->dispatchEvent("insetsChange", folly::dynamic::object("insets", insets)("frame", rect)("verticalCornerAdaptedInsets", insets));
+    }
+  }
+  void cancelPointer() {
+    dispatcher->dispatchEvent(RawEvent{"topPointerCancel", std::make_shared<PointerEvent>(), nullptr, {},
+                                       RawEvent::Category::ContinuousEnd});
+    beat->induce();
+  }
   void drain() {
     for (int i = 0; i < 1000; ++i) {
       rt.drainMicrotasks();
@@ -350,33 +433,15 @@ struct Host::Runtime {
         if (coordinator && coordinator->hasPendingTransactions()) {
           auto tx = coordinator->pullTransaction();
           if (!tx) continue;
-          mount.apply(*tx);
-#if defined(UNIKIT_CLAY) || defined(UNIKIT_SKIA)
-          gestures->onMount(rt, tx->getMutations());
-#endif
-          manager->reportMount(1);
-          for (const auto &change : tx->getMutations()) {
-            const auto &v = change.newChildShadowView;
-            if (change.type != ShadowViewMutation::Create && change.type != ShadowViewMutation::Update) continue;
-            if (desktopSvgKind(v.componentHandle) && scene.nodes.contains(v.tag))
-              scene.nodes.at(v.tag).svg = std::make_shared<SvgNode>(v.componentHandle, v.props);
-            if (v.componentHandle != DesktopProvider::Handle()) continue;
-            auto frame = v.layoutMetrics.frame;
-            if (change.type == ShadowViewMutation::Update && frame == change.oldChildShadowView.layoutMetrics.frame) continue;
-            folly::dynamic insets = folly::dynamic::object("left", 0)("top", 0)("right", 0)("bottom", 0);
-            folly::dynamic rect = folly::dynamic::object("x", frame.origin.x)("y", frame.origin.y)("width", frame.size.width)("height", frame.size.height);
-            v.eventEmitter->dispatchEvent("insetsChange", folly::dynamic::object("insets", insets)("frame", rect)("verticalCornerAdaptedInsets", insets));
-          }
+          applyTransaction(*tx);
           continue;
         }
         for (auto &entry : commands->take())
           if (auto emitter = entry.emitter.lock()) mount.command(entry, emitter);
-#if defined(UNIKIT_CLAY) || defined(UNIKIT_SKIA)
         if (!scene.scrollEvents.empty()) {
           for (const auto &event : std::exchange(scene.scrollEvents, {})) scroll(event);
           continue;
         }
-#endif
         if (!queue->hasPending()) return;
         continue;
       }
@@ -443,6 +508,12 @@ Host::Host(std::unique_ptr<jsi::Runtime> engine, const char *init, const char *b
     auto tree = std::make_unique<ShadowTree>(1, LayoutConstraints{{w, h}, {w, h}},
         LayoutContext{.pointScaleFactor = scale}, *r.manager, *r.context);
     r.coordinator = tree->getMountingCoordinator();
+#if defined(UNIKIT_SKIA) || defined(UNIKIT_CLAY)
+    if (r.layoutDriver) {
+      r.manager->setAnimationDelegate(r.layoutDriver.get());
+      r.coordinator->setMountingOverrideDelegate(r.layoutDriver);
+    }
+#endif
     std::string name = app;
 #if defined(UNIKIT_CLAY) || defined(UNIKIT_SKIA)
     name = global.getPropertyAsFunction(r.rt, "__unikitAppName").call(r.rt, jsi::String::createFromUtf8(r.rt, name)).asString(r.rt).utf8(r.rt);
@@ -513,10 +584,15 @@ void Host::imageReady(uint64_t id, int width, int height) {
     r.resolveSize(query.mapped(), {width, height});
   } else {
     auto &node = scene.nodes.at(tag);
-    if (width && height) node.imageUri = "remote:" + std::to_string(id);
-    else {
+    if (width && height) {
+      node.imageUri = "remote:" + std::to_string(id);
+      node.imageFadeStart = node.props.image_fade_ms > 0
+          ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    } else {
       scene.releaseImage(id);
       node.remoteImage = 0;
+      node.imageUri = node.imageFallback;
+      node.imageFadeStart = {};
     }
     r.mount.completeImage({1, node.props.generation, transaction, tag, width, height});
     scene.changed(tag);
@@ -529,6 +605,8 @@ bool Host::moving() const {
 #ifdef UNIKIT_SKIA
   if (failed) return false;
 #endif
+  if (runtime->layoutDriver && runtime->layoutDriver->running()) return true;
+  if (scene.imageFading()) return true;
   return WindowHost::moving() || runtime->worklets->pending() || runtime->gestures->hasPendingTimers();
 }
 
@@ -574,9 +652,15 @@ void Host::update() {
     }
     if (r.worklets->pending()) r.worklets->tick();
 #endif
+#if defined(UNIKIT_SKIA) || defined(UNIKIT_CLAY)
+    if (r.layoutDriver && r.layoutDriver->running() && r.coordinator) {
+      if (auto tx = r.coordinator->pullTransaction()) r.applyTransaction(*tx);
+    }
+#endif
 #ifndef UNIKIT_CLAY
     r.pollImages(scene);
 #endif
+    scene.tickImageFades();
     r.rt.global().getPropertyAsFunction(r.rt, "__frame").call(r.rt, now() / 1e6);
     if (failed) return;
     r.drain();
@@ -627,7 +711,7 @@ void Host::acceptPointer(float x, float y, bool down, std::optional<fb_input> hi
   input.surface_y = y;
   if (!down) r.press.reset();
   if (input.phase == 2 && scene.nodes.at(input.tag).props.kind == 6) scene.focusRequest = input.tag;
-  r.mount.dispatch(input);
+  if (!r.mount.dispatch(input) && (input.phase == 2 || input.phase == 3)) r.cancelPointer();
   r.drain();
 }
 void Host::dispatchScroll(const fb_scroll &event) {
@@ -636,6 +720,18 @@ void Host::dispatchScroll(const fb_scroll &event) {
 #endif
   runtime->scroll(event);
   runtime->drain();
+}
+void Host::dispatchRefresh(int tag) {
+#ifdef UNIKIT_SKIA
+  if (failed) return;
+#endif
+  auto it = scene.nodes.find(tag);
+  if (it == scene.nodes.end() || it->second.props.kind != 14) return;
+  if (runtime->mount.component) {
+    fb_input event{1, tag, 1, it->second.props.generation, now(), 10};
+    runtime->mount.component(event, 0, {});
+    runtime->drain();
+  }
 }
 void Host::acceptScroll(const fb_scroll &event, uint64_t sequence) {
   auto it = scene.nodes.find(event.tag);
@@ -670,14 +766,36 @@ void Host::edit(int tag, uint32_t phase, std::string text, int start, int end) {
 #ifdef UNIKIT_SKIA
 void Host::dispatchInput(const fb_input &input) {
   if (failed) return;
-  runtime->mount.dispatch(input);
+  if (!runtime->mount.dispatch(input) && (input.phase == 10 || input.phase == 11)) runtime->cancelPointer();
   runtime->drain();
+}
+void Host::cancelPointer() {
+  if (failed) return;
+  runtime->cancelPointer();
+  runtime->drain();
+}
+bool Host::requestModalClose() {
+  if (failed) return false;
+  auto &rt = runtime->rt;
+  if (!rt.global().hasProperty(rt, "__unikitRequestModalClose")) return false;
+  auto result = rt.global().getPropertyAsFunction(rt, "__unikitRequestModalClose").call(rt);
+  runtime->drain();
+  return result.isBool() && result.getBool();
 }
 #endif
 void Host::stop() {
 #ifdef UNIKIT_SKIA
   if (failed) return;
   if (runtime->worklets) runtime->worklets->stop();
+#endif
+#if defined(UNIKIT_SKIA) || defined(UNIKIT_CLAY)
+  runtime->manager->setAnimationDelegate(nullptr);
+  if (runtime->layoutDriver) {
+    runtime->layoutDriver->finish();
+    if (runtime->layoutDriver->running() && runtime->coordinator) {
+      if (auto tx = runtime->coordinator->pullTransaction()) runtime->applyTransaction(*tx);
+    }
+  }
 #endif
   auto &r = *runtime;
   auto tree = r.manager->stopSurface(1);

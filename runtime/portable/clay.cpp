@@ -272,8 +272,17 @@ void run(const char *app, std::string dir, const char *storage) {
       keyboard = scene.activeInput != 0;
       send(folly::toJson(dynamic::object("type", "keyboard")("active", keyboard)));
     }
-    for (auto &[id, uri] : scene.imageRequests)
-      send(folly::toJson(dynamic::object("type", "image")("id", int64_t(id))("uri", uri)));
+    for (auto &[id, request] : scene.imageRequests) {
+      dynamic message = dynamic::object("type", "image")("id", int64_t(id))("uri", request.uri);
+      if (!request.method.empty()) message["method"] = request.method;
+      if (!request.body.empty()) message["body"] = request.body;
+      if (!request.headers.empty()) {
+        dynamic headers = dynamic::object();
+        for (const auto &[name, value] : request.headers) headers[name] = value;
+        message["headers"] = std::move(headers);
+      }
+      send(folly::toJson(message));
+    }
     scene.imageRequests.clear();
     if (std::exchange(scene.dirty, false)) {
       send(clayCommit(scene, wireBytes));

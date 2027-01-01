@@ -1,7 +1,7 @@
 import {createRequire} from 'node:module';
 import {dirname, join} from 'node:path';
 import {existsSync, realpathSync, unlinkSync, writeFileSync} from 'node:fs';
-import {inside, json} from './project.mjs';
+import {inside} from './project.mjs';
 import {fileURLToPath} from 'node:url';
 import {appFonts, mergeFonts, metroConfig, stageAssets} from './runtime.mjs';
 import {checkLinuxModule} from './native-packages.mjs';
@@ -19,19 +19,15 @@ export async function bundlePortableApp(p, dir, engine = 'jsc') {
     ['Components/Switch/Switch', 'Switch'],
     ['Modal/Modal', 'Modal'],
     ['../src/private/components/virtualview/VirtualView', 'VirtualView'],
-  ].map(([file, name]) => [join(libraries, `${file}.js`), join(components, `${name}.tsx`)]));
+    ['Image/ImageViewNativeComponent', 'ImageViewNativeComponent'],
+  ].map(([file, name]) => [join(libraries, `${file}.js`), join(components, `${name}.${name === 'ImageViewNativeComponent' ? 'js' : 'tsx'}`)]));
   const stackAdapter = join(components, 'NativeStackView.tsx');
   let stackView;
-  if (p.desktopFabric) {
-    const name = '@react-navigation/native-stack';
-    const manifest = require.resolve.paths(name)?.map(base => join(base, name, 'package.json')).find(existsSync);
-    if (manifest && ['7.21.2', '7.21.3', '7.22.0'].includes(json(manifest).version)) {
-      const root = dirname(realpathSync(manifest));
-      for (const file of ['lib/module/views/NativeStackView.native.js', 'src/views/NativeStackView.native.tsx']) {
-        overrides.set(join(root, file), stackAdapter);
-      }
-    }
-  }
+  const isNativeStackView = file => {
+    if (!p.desktopFabric || !file) return false;
+    const normalized = file.replaceAll('\\', '/');
+    return /\/@react-navigation\/native-stack\/(?:.*\/)?views\/NativeStackView\.native\.(?:js|jsx|mjs|cjs|ts|tsx)$/.test(normalized);
+  };
   if (p.nativePackages?.some(dep => dep.adapter === 'IntlLocalize')) {
     const dist = dirname(dirname(require.resolve('react-native-localize')));
     for (const format of ['module', 'commonjs']) {
@@ -90,6 +86,10 @@ require('unikit:original');
       context = {...context, originModulePath: app};
     }
     const result = (resolve ?? context.resolveRequest)(context, name, platform);
+    if (isNativeStackView(result.filePath)) {
+      stackView = result.filePath;
+      return {type: 'sourceFile', filePath: stackAdapter};
+    }
     if (p.desktopFabric) checkLinuxModule(name, result.filePath);
     for (const plugin of plugins) {
       if (plugin.scope === 'app' || (name !== plugin.target && !name.startsWith(`${plugin.target}/`))) continue;
@@ -98,7 +98,6 @@ require('unikit:original');
       if (name === plugin.target && plugin.packageEntry) return {type: 'sourceFile', filePath: plugin.packageEntry};
     }
     const replacement = overrides.get(result.filePath);
-    if (replacement === stackAdapter) stackView = result.filePath;
     return replacement ? {type: 'sourceFile', filePath: replacement} : result;
   };
   const beforeMain = config.serializer.getModulesRunBeforeMainModule;

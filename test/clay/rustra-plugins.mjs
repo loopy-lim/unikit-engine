@@ -152,7 +152,7 @@ try {
   if (process.argv.includes('--netns')) {
     execFileSync('python3', ['-B', join(root, 'test/clay/plugin-network.py'), output, tmp], {env, stdio: 'inherit'});
   }
-  const mismatch = spawnSync(process.execPath, [...cli, 'run', app, '--output', output], {env, encoding: 'utf8', timeout: 10000});
+  const mismatch = spawnSync(process.execPath, [...cli, 'run', app, '--engine', 'clay', '--output', output], {env, encoding: 'utf8', timeout: 10000});
   assert.match(mismatch.stderr, /Incompatible Rustra plugins/);
   const input = JSON.stringify({type: 'size', width: 400, height: 400, scale: 1, dark: false}) + '\n';
   const result = execFileSync(join(output, 'unikit-hermes'), ['RandomDemo', output, join(tmp, 'test.sqlite')],

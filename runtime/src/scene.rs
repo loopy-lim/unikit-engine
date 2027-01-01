@@ -224,7 +224,7 @@ unsafe fn measure_request(
     }
     catch_unwind(|| {
         let r = unsafe { &*req };
-        if r.tail_ellipsis > 1
+        if r.tail_ellipsis > 3
             || !valid_text(r.style)
             || !r.scale.is_finite()
             || r.scale <= 0.
@@ -597,7 +597,7 @@ impl Scene {
                         || (m.snap_interval > 0.) != matches!(m.snap_mode, 1..=3)
                         || !m.affine.iter().all(|x| x.is_finite())
                         || !(0.0..=1.0).contains(&m.opacity)
-                        || m.tail_ellipsis > 1
+                        || m.tail_ellipsis > 3
                         || (matches!(m.kind, 2 | 6) && !valid_text(m.style))
                     {
                         return None;
@@ -1889,7 +1889,7 @@ mod tests {
             height: -1,
         }; 2];
         let mut batch = Batch {
-            version: 19,
+            version: 23,
             size: size_of::<Batch>() as u32,
             surface: 1,
             root: 1,
@@ -1905,7 +1905,7 @@ mod tests {
         let ctx = (&raw mut p).cast();
         #[repr(C, align(8))]
         struct Header([u32; 2]);
-        for header in [Header([18, 72]), Header([19, 64])] {
+        for header in [Header([19, 72]), Header([20, 64])] {
             assert_eq!(unsafe { fb_mount(ctx, (&raw const header).cast()) }, 1);
         }
         assert_eq!(unsafe { fb_mount(ctx, &batch) }, 1);
@@ -2429,7 +2429,7 @@ mod tests {
         };
         let mut submit = |epoch, transaction, items: &[Mutation]| {
             let batch = Batch {
-                version: 19,
+                version: 23,
                 size: size_of::<Batch>() as u32,
                 surface: 1,
                 root: 1,

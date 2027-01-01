@@ -38,6 +38,13 @@ function RemoteImages() {
       onError={() => console.log('REMOTE_ERROR')} onLoadEnd={() => console.log('ERROR_END')} />
     {https ? <Image source={{uri: https}} style={{width: 96, height: 96}}
       onLoad={({nativeEvent: {source}}) => console.log(`HTTPS=${source.width}x${source.height}`)} /> : null}
+    <Image source={{uri: remote.replace('/image.png', '/image-request'), method: 'POST',
+      headers: {'X-Image-Token': 'ok'}, body: 'payload'}}
+      onLoad={() => console.log('POST_IMAGE=loaded')}
+      style={{position: 'absolute', left: 140, top: 0, width: 40, height: 40}} />
+    <Image defaultSource={{uri: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg+M8AAAICAQB7CYF4AAAAAElFTkSuQmCC'}}
+      source={{uri: remote + '?invalid'}}
+      style={{position: 'absolute', left: 140, top: 45, width: 40, height: 40}} />
   </View>;
 }
 const storage = TurboModuleRegistry.getEnforcing('RNCAsyncStorage');

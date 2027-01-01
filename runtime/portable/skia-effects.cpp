@@ -679,11 +679,11 @@ SkiaFilter skiaDecodeFilter(const std::vector<uint8_t> &bytes) {
     auto value = filter.value, x = filter.x, y = filter.y;
     if (!std::isfinite(value) || !std::isfinite(x) || !std::isfinite(y) || std::abs(value) > 1e6f ||
         std::abs(x) > 1e6f || std::abs(y) > 1e6f)
-      return result;
-    if (value < 0 && kind != 4) return result;
-    if ((kind == 0 || kind == 9) && value > 256) return result;
-    if (kind != 9 && (x != 0 || y != 0 || filter.rgba != 0)) return result;
-    if (kind > 9) return result;
+      return {};
+    if (value < 0 && kind != 4) return {};
+    if ((kind == 0 || kind == 9) && value > 256) return {};
+    if (kind != 9 && (x != 0 || y != 0 || filter.rgba != 0)) return {};
+    if (kind > 9) return {};
     if (kind == 0 && value == 0) continue;
     if (kind == 0) {
       result.image = SkImageFilters::Blur(value, value, std::move(result.image));
@@ -737,6 +737,33 @@ bool skiaExpandFilterBounds(const std::vector<uint8_t> &bytes, const SkRect &loc
     }
   }
   return expand;
+}
+
+void skiaDrawOutline(SkCanvas &canvas, const fb_mutation &props, const SkRRect &outer, bool aa) {
+  float width = props.outline_width;
+  if (!(width > 0) || !props.outline_color) return;
+  float offset = props.outline_offset;
+  SkRRect ring = outer;
+  ring.outset(offset + width, offset + width);
+  if (ring.isEmpty()) return;
+  SkRRect inner = outer;
+  inner.outset(offset, offset);
+  canvas.save();
+  if (!inner.isEmpty()) canvas.clipRRect(inner, SkClipOp::kDifference, aa);
+  canvas.clipRRect(ring, SkClipOp::kIntersect, aa);
+  edge(canvas, ring, width, props.outline_color, uint8_t(props.outline_style), aa);
+  canvas.restore();
+}
+
+bool skiaExpandOutlineBounds(const fb_mutation &props, const SkRect &local, const SkMatrix &transform, SkRect &bounds) {
+  if (!(props.outline_width > 0) || !props.outline_color) return false;
+  float spread = std::max(0.f, props.outline_offset + props.outline_width);
+  auto cast = local;
+  cast.outset(spread, spread);
+  auto projected = transform.mapRect(cast);
+  if (!bounds.isFinite()) bounds = transform.mapRect(local);
+  bounds.join(projected);
+  return true;
 }
 
 void skiaDrawBorder(SkCanvas &canvas, const fb_mutation &props, const SkRRect &outer, bool aa, bool clip) {

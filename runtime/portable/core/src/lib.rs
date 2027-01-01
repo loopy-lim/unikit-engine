@@ -41,6 +41,8 @@ unsafe extern "C" fn unikit_grapheme_bytes(bytes: *const u8, len: usize, backwar
 
 #[cfg(target_os = "linux")]
 mod clipboard;
+#[cfg(target_os = "linux")]
+mod linking;
 
 #[cfg(target_os = "linux")]
 #[unsafe(no_mangle)]
@@ -88,7 +90,7 @@ pub fn engine_package_with(register: fn(PackageBuilder) -> PackageBuilder) -> Pa
         .get_or_init(|| {
             let builder = register!(Package::builder("dev.unikit.engine"), runtime_info);
             #[cfg(target_os = "linux")]
-            let builder = clipboard::register_commands(builder);
+            let builder = linking::register_commands(clipboard::register_commands(builder));
             let package = register(builder).build();
             package.register_ffi_with_default(unikit_bridge::ffi::FfiFormat::Json);
             package

@@ -14,13 +14,13 @@ const engine = join(repo, 'bin/unikit-engine.mjs');
 const system = process.platform;
 const native = system === 'darwin' ? 'macos' : system === 'win32' ? 'windows' : 'linux';
 const legacyFlags = ['target', 'url', 'listen-urls', 'allow-notifications', 'windows', 'inspect', 'aot', 'sign-key', 'version', 'update-key', 'update', 'module'];
-const missingClay = `unikit-engine: Missing Clay host: run npm run clay:${system === 'linux' ? 'hermes' : 'build'} in the UniKit source checkout\n`;
+const missingClay = `unikit-engine: Missing Clay host: run bun run clay:${system === 'linux' ? 'hermes' : 'build'} in the UniKit source checkout\n`;
 const id = ['--id', 'dev.example.app'];
 const eligible = clayHosts.has(`${system}-${process.arch}`);
 const skiaDefault = system === 'linux' && process.arch === 'x64';
 const defaultEngine = skiaDefault ? 'skia' : 'clay';
-const missingSkia = 'unikit-engine: Missing Skia host: run npm run skia:linux in the UniKit source checkout\n';
-const missingStandalone = 'unikit-engine: Missing Clay host: run npm run clay:build in the UniKit source checkout\n';
+const missingSkia = 'unikit-engine: Missing Skia host: run bun run skia:linux in the UniKit source checkout\n';
+const missingStandalone = 'unikit-engine: Missing Clay host: run bun run clay:build in the UniKit source checkout\n';
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'unikit-route-app-'));
@@ -105,7 +105,7 @@ test('the source checkout routes plain commands to the default engine and never 
     [['doctor', app], skiaDefault ? missingSkia : missingClay], [['doctor', '--platform', native, app], skiaDefault ? missingSkia : missingClay],
     [['run', app], `unikit-engine: No ${skiaDefault ? 'Skia' : 'Clay'} build: run build first or pass --output\n`],
     [['doctor', app, '--engine', 'clay'], missingClay],
-    [['doctor', app, '--engine', 'rust'], 'unikit-engine: Missing Rust desktop host: run npm run rust:build in the UniKit source checkout\n'],
+    [['doctor', app, '--engine', 'rust'], 'unikit-engine: Missing Rust desktop host: run bun run rust:build in the UniKit source checkout\n'],
     [['doctor', app, '--engine', 'clay', '--url', 'x'], 'unikit-engine: Clay: doctor|dev|build|run|package; package requires --id ID --output PATH\n'],
     [['doctor', app, '--platform', 'ios'], 'unikit-engine: UniKit Engine is desktop-only. Use React Native tooling for Android and iOS.\n'],
     [['doctor', app, '--platform', 'android', '--engine', 'skia'], 'unikit-engine: UniKit Engine is desktop-only. Use React Native tooling for Android and iOS.\n'],
@@ -161,7 +161,7 @@ test('Linux x64: UNIKIT_DESKTOP_HOST, legacy-only options and --engine legacy ke
   const env = { UNIKIT_DESKTOP_HOST: '' };
   for (const [args, error] of [
     [['doctor', app], missingSkia], [['doctor', app, '--engine', 'legacy'], missing],
-    [['doctor', app, '--engine', 'rust'], 'unikit-engine: Missing Rust desktop host: run npm run rust:build in the UniKit source checkout\n'],
+    [['doctor', app, '--engine', 'rust'], 'unikit-engine: Missing Rust desktop host: run bun run rust:build in the UniKit source checkout\n'],
     [['doctor', app, '--engine', 'clay'], missingClay], [['doctor', app, '--standalone'], missingStandalone],
     [['doctor', app, '--engine', 'skia', '--url', 'x'], 'unikit-engine: Skia: doctor|dev|build|run|package; package requires --id ID --output PATH\n'],
     [['doctor', app, '--engine', 'skia', '--standalone'], 'unikit-engine: --standalone requires Linux Clay\n'],
@@ -183,7 +183,7 @@ test('Linux x64: UNIKIT_DESKTOP_HOST, legacy-only options and --engine legacy ke
   assert.deepEqual([info.platform, info.host, 'engine' in info], ['linux', host, false]);
   assert.equal(run(['doctor', app, '--engine', 'clay'], { env: { UNIKIT_DESKTOP_HOST: host } }).stderr, missingClay);
   assert.equal(run(['doctor', app, '--engine', 'skia'], { env: { UNIKIT_DESKTOP_HOST: host } }).stderr, missingSkia);
-  assert.throws(() => rustHost('unikit-skia', join(dir, 'unbuilt')), /Missing Skia host: run npm run skia:linux in the UniKit source checkout/);
+  assert.throws(() => rustHost('unikit-skia', join(dir, 'unbuilt')), /Missing Skia host: run bun run skia:linux in the UniKit source checkout/);
   assert.ok(!existsSync(join(app, 'legacy')));
 });
 
@@ -228,7 +228,7 @@ test('Linux ARM64 keeps the C++ host as the default and rejects an explicit Clay
   for (const [args, error] of [
     [['doctor', app], missing], [['doctor', app, '--engine', 'legacy'], missing], [['build', app], missing],
     [['doctor', app, '--engine', 'clay'], 'unikit-engine: Unsupported Clay SDK platform linux-arm64: expected darwin-arm64|darwin-x64|linux-x64|win32-x64\n'],
-    [['doctor', app, '--engine', 'rust'], 'unikit-engine: Missing Rust desktop host: run npm run rust:build in the UniKit source checkout\n'],
+    [['doctor', app, '--engine', 'rust'], 'unikit-engine: Missing Rust desktop host: run bun run rust:build in the UniKit source checkout\n'],
     [['doctor', app, '--engine', 'skia'], 'unikit-engine: --engine skia requires Linux x64\n'],
   ]) {
     const result = run(args);

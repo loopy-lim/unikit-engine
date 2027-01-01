@@ -34,9 +34,9 @@ __attribute__((used, section(WIRE_SECTION))) static const size_t layout[] = {
 
 static_assert(sizeof(void *) == 8 && sizeof(size_t) == 8, "64-bit target");
 static_assert(sizeof(fb_batch) == 72 && offsetof(fb_batch, payload) == 48, "batch");
-static_assert(sizeof(fb_mutation) == 392 && offsetof(fb_mutation, filter_count) == 388, "mutation");
+static_assert(sizeof(fb_mutation) == 520 && offsetof(fb_mutation, input_letter_spacing) == 448 && offsetof(fb_mutation, image_headers_len) == 484 && offsetof(fb_mutation, cap_insets) == 492 && offsetof(fb_mutation, attachment_offset) == 508, "mutation");
 static_assert(sizeof(fb_text_run) == 44 && sizeof(fb_text_line) == 40, "text");
-static_assert(sizeof(fb_measure_request) == 104 && sizeof(fb_measure_result) == 12, "measurement");
+static_assert(sizeof(fb_measure_request) == 120 && sizeof(fb_measure_result) == 12 && sizeof(fb_placeholder) == 12, "measurement");
 static_assert(sizeof(fb_filter) == 20 && sizeof(fb_image_ready) == 40, "resources");
 static_assert(sizeof(fb_input) == 56 && sizeof(fb_scroll_command) == 40, "input");
 static_assert(sizeof(fb_viewport) == 24 && sizeof(fb_scroll) == 64, "viewport");
@@ -65,7 +65,7 @@ static int32_t check(int32_t expected) {
 }
 
 int32_t exercise(void) {
-  batch.abi_version = 19;
+  batch.abi_version = 23;
   batch.struct_size = sizeof(batch);
   batch.surface = batch.root_tag = 1;
   batch.epoch = input.epoch = scroll.epoch = UINT64_C(0xfeedbeef10000001);
@@ -92,6 +92,21 @@ int32_t exercise(void) {
   items[0].border_styles[2] = 2;
   items[0].vertical_radii[3] = 4.5f;
   items[0].filter_count = 7;
+  items[0].z_index = -3;
+  items[0].view_flags = 3;
+  items[0].hit_slop[2] = 6.5f;
+  items[0].outline_width = 2.5f;
+  items[0].image_blur = 4.25f;
+  items[0].input_weight = 600;
+  items[0].input_letter_spacing = 1.25f;
+  items[0].mix_blend_mode = 5;
+  items[0].image_fallback_len = 3;
+  items[0].image_method_len = 3;
+  items[0].image_body_len = 2;
+  items[0].image_headers_len = 4;
+  items[0].image_fade_ms = 12.5f;
+  items[0].cap_insets[1] = 3.25f;
+  items[0].attachment_count = 2;
   items[1].kind = items[2].kind = 4;
   items[1].tag = 12;
   items[1].layout.width = 61;
@@ -112,9 +127,9 @@ int32_t exercise(void) {
   input.pointer_flags = 0x80000010;
   input.local_y = -12.5f;
   scroll.x = 100.25f;
-  batch.abi_version = 18;
+  batch.abi_version = 22;
   if (!check(1)) return 11;
-  batch.abi_version = 19;
+  batch.abi_version = 23;
   batch.struct_size = 64;
   if (!check(1)) return 12;
   batch.struct_size = sizeof(batch);

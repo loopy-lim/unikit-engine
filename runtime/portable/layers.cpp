@@ -20,7 +20,7 @@ bool LayerCache::collect(const Scene &scene, int tag, bool root) {
   const auto &node = scene.nodes.at(tag);
   const auto &p = node.props;
   if (stamps.size() >= 512 || p.kind == 5 || p.kind == 6 || p.kind == 7) return false;
-  Stamp stamp{tag, p.generation, node.revision, node.image ? node.image->uniqueID() : 0,
+  Stamp stamp{tag, p.generation, node.revision, node.paintVersion, node.image ? node.image->uniqueID() : 0,
               p.style.background_rgba, root ? 1.f : p.opacity, {}};
   if (!root) std::copy_n(p.affine, 6, stamp.transform.begin());
   stamps.push_back(stamp);

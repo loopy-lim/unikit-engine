@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::time::Instant;
-use unikit_engine_network::{ClientSession, ImageTask};
+use unikit_engine_network::{ClientSession, ImageRequest as NetworkImageRequest, ImageTask};
 
 const CAPACITY: usize = 64;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
@@ -14,8 +14,71 @@ enum State {
     Ready(Vec<u8>, Instant),
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ImageFetch {
+    pub uri: String,
+    pub method: String,
+    pub body: String,
+    pub headers: Vec<(String, String)>,
+}
+
+impl ImageFetch {
+    pub fn get(uri: String) -> Self {
+        Self {
+            uri,
+            ..Self::default()
+        }
+    }
+
+    pub fn decode(wire: &[u8]) -> Option<Self> {
+        fn take<'a>(cursor: &mut &'a [u8], max: usize) -> Option<&'a [u8]> {
+            if cursor.len() < 4 {
+                return None;
+            }
+            let size = u32::from_ne_bytes(cursor[..4].try_into().ok()?) as usize;
+            *cursor = &cursor[4..];
+            if size > max || cursor.len() < size {
+                return None;
+            }
+            let value = &cursor[..size];
+            *cursor = &cursor[size..];
+            Some(value)
+        }
+        let mut cursor = wire;
+        let uri = String::from_utf8(take(&mut cursor, 8192)?.to_vec()).ok()?;
+        let method = String::from_utf8(take(&mut cursor, 16)?.to_vec()).ok()?;
+        let body = String::from_utf8(take(&mut cursor, 1 << 20)?.to_vec()).ok()?;
+        if cursor.len() < 4 {
+            return None;
+        }
+        let count = u32::from_ne_bytes(cursor[..4].try_into().ok()?) as usize;
+        cursor = &cursor[4..];
+        if count > 64 {
+            return None;
+        }
+        let mut headers = Vec::with_capacity(count);
+        let mut total = 0usize;
+        for _ in 0..count {
+            let name = String::from_utf8(take(&mut cursor, 256)?.to_vec()).ok()?;
+            let value = String::from_utf8(take(&mut cursor, 4096)?.to_vec()).ok()?;
+            if name.is_empty() || name.contains('\0') || value.contains('\0') {
+                return None;
+            }
+            total = total.checked_add(name.len() + value.len())?;
+            if total > 16384 {
+                return None;
+            }
+            headers.push((name, value));
+        }
+        if !cursor.is_empty() || uri.contains('\0') || method.contains('\0') || body.contains('\0') {
+            return None;
+        }
+        Some(Self { uri, method, body, headers })
+    }
+}
+
 struct Entry {
-    uri: String,
+    request: ImageFetch,
     users: Vec<u64>,
     state: State,
 }
@@ -83,18 +146,41 @@ impl<D: Fn(Fetched) + Clone + Send + 'static> Images<D> {
                 .client
                 .as_mut()
                 .unwrap()
-                .fetch_image(&entry.uri, move |response| {
-                    dispatch((
-                        job,
-                        response.map(|(bytes, lifetime)| (bytes, Instant::now() + lifetime)),
-                    ));
-                });
+                .fetch_image_request(
+                    NetworkImageRequest {
+                        uri: &entry.request.uri,
+                        method: &entry.request.method,
+                        body: &entry.request.body,
+                        headers: entry
+                            .request
+                            .headers
+                            .iter()
+                            .map(|(name, value)| (name.as_str(), value.as_str()))
+                            .collect(),
+                    },
+                    move |response| {
+                        dispatch((
+                            job,
+                            response.map(|(bytes, lifetime)| (bytes, Instant::now() + lifetime)),
+                        ));
+                    },
+                );
             entry.state = State::Loading { job, _task: task };
         }
     }
 
+    #[cfg(test)]
     pub fn request(&mut self, id: u64, uri: String, reply: &mut dyn FnMut(u64, Option<&[u8]>)) {
-        if uri.is_empty() {
+        self.request_image(id, ImageFetch::get(uri), reply);
+    }
+
+    pub fn request_image(
+        &mut self,
+        id: u64,
+        request: ImageFetch,
+        reply: &mut dyn FnMut(u64, Option<&[u8]>),
+    ) {
+        if request.uri.is_empty() {
             self.entries.retain_mut(|entry| {
                 entry.users.retain(|user| *user != id);
                 !entry.users.is_empty()
@@ -106,7 +192,7 @@ impl<D: Fn(Fetched) + Clone + Send + 'static> Images<D> {
         if let Some(index) = self
             .entries
             .iter()
-            .position(|e| e.uri == uri && !e.expired())
+            .position(|e| e.request == request && !e.expired())
         {
             let mut entry = self.entries.remove(index).unwrap();
             if let State::Ready(bytes, _) = &entry.state {
@@ -123,7 +209,7 @@ impl<D: Fn(Fetched) + Clone + Send + 'static> Images<D> {
             return reply(id, None);
         }
         self.entries.push_back(Entry {
-            uri,
+            request,
             users: vec![id],
             state: State::Queued,
         });
@@ -164,7 +250,7 @@ mod tests {
 
     fn loading(job: u64) -> Entry {
         Entry {
-            uri: format!("https://example.invalid/{job}"),
+            request: ImageFetch::get(format!("https://example.invalid/{job}")),
             users: vec![job],
             state: State::Loading { job, _task: None },
         }
@@ -172,7 +258,7 @@ mod tests {
 
     fn ready(uri: &str, bytes: Vec<u8>, user: u64) -> Entry {
         Entry {
-            uri: uri.to_owned(),
+            request: ImageFetch::get(uri.to_owned()),
             users: vec![user],
             state: State::Ready(bytes, Instant::now() + Duration::from_secs(60)),
         }
@@ -195,11 +281,11 @@ mod tests {
     fn coalesces_requests_delivers_raw_bytes_and_serves_cache_hits() {
         let (mut images, rx) = collector();
         let mut entry = loading(1);
-        let uri = entry.uri.clone();
+        let request = entry.request.clone();
         entry.users = vec![1];
         images.entries.push_back(entry);
         let mut replies = Vec::new();
-        images.request(2, uri.clone(), &mut |id, bytes| {
+        images.request_image(2, request.clone(), &mut |id, bytes| {
             replies.push((id, bytes.map(<[u8]>::to_vec)));
         });
         assert!(replies.is_empty());
@@ -213,7 +299,7 @@ mod tests {
             replies,
             vec![(1, Some(vec![7, 8, 9])), (2, Some(vec![7, 8, 9]))]
         );
-        images.request(3, uri, &mut |id, bytes| {
+        images.request_image(3, request, &mut |id, bytes| {
             replies.push((id, bytes.map(<[u8]>::to_vec)));
         });
         assert_eq!(replies.pop(), Some((3, Some(vec![7, 8, 9]))));
@@ -238,7 +324,7 @@ mod tests {
             *until = Instant::now();
         }
         images.request(1, String::new(), &mut |_, _| panic!("release replied"));
-        let uris: Vec<_> = images.entries.iter().map(|e| e.uri.as_str()).collect();
+        let uris: Vec<_> = images.entries.iter().map(|e| e.request.uri.as_str()).collect();
         assert_eq!(uris, ["https://example.invalid/cached"]);
     }
 
@@ -285,7 +371,7 @@ mod tests {
             !images
                 .entries
                 .iter()
-                .any(|e| e.uri == "https://example.invalid/7")
+                .any(|e| e.request.uri == "https://example.invalid/7")
         );
         assert!(!images.reserve(MAX_BYTES));
     }

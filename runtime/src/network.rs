@@ -12,7 +12,7 @@ use std::{
 };
 use tokio::{runtime::Runtime, sync::mpsc, task::JoinHandle};
 
-#[cfg(any(target_os = "macos", feature = "desktop-services"))]
+#[cfg(any(target_os = "macos", feature = "desktop-services", feature = "cookies"))]
 #[path = "network/cookies.rs"]
 mod cookies;
 #[path = "network/socket.rs"]
@@ -170,7 +170,7 @@ impl Request {
     unsafe fn build(
         &self,
         client: &Client,
-        #[cfg(any(target_os = "macos", feature = "desktop-services"))] cookies: Option<
+        #[cfg(any(target_os = "macos", feature = "desktop-services", feature = "cookies"))] cookies: Option<
             &cookies::Jar,
         >,
     ) -> Option<RequestBuilder> {
@@ -184,9 +184,9 @@ impl Request {
         }
         let raw = std::str::from_utf8(unsafe { self.url.get(8192)? }).ok()?;
         let url = permitted(raw, PORT.get().copied().flatten(), "https", "http")?;
-        let portable = cfg!(any(target_os = "macos", feature = "desktop-services"));
+        let portable = cfg!(any(target_os = "macos", feature = "desktop-services", feature = "cookies"));
         let allow_auth = portable && url.scheme() == "https";
-        #[cfg(any(target_os = "macos", feature = "desktop-services"))]
+        #[cfg(any(target_os = "macos", feature = "desktop-services", feature = "cookies"))]
         let cookie = cookies.and_then(|jar| jar.header(&url));
         let method = Method::from_bytes(unsafe { self.method.get(8)? }).ok()?;
         let mut builder = match method {
@@ -218,7 +218,7 @@ impl Request {
             builder =
                 builder.headers(unsafe { request_headers(self.headers, self.count, allow_auth)? });
         }
-        #[cfg(any(target_os = "macos", feature = "desktop-services"))]
+        #[cfg(any(target_os = "macos", feature = "desktop-services", feature = "cookies"))]
         if let Some(cookie) = cookie {
             builder = builder.header(header::COOKIE, cookie);
         }
@@ -342,7 +342,7 @@ async fn receive(
     sender: &Sender,
     incremental: bool,
     binary: bool,
-    #[cfg(any(target_os = "macos", feature = "desktop-services"))] cookies: Option<cookies::Jar>,
+    #[cfg(any(target_os = "macos", feature = "desktop-services", feature = "cookies"))] cookies: Option<cookies::Jar>,
 ) -> Result<(), ()> {
     let mut response = request.send().await.map_err(|_| ())?;
     if (response.status().is_redirection()
@@ -355,7 +355,7 @@ async fn receive(
     }
     let total = response.content_length().map_or(-1, |n| n as i32);
     let headers = response_headers(response.headers())?;
-    #[cfg(any(target_os = "macos", feature = "desktop-services"))]
+    #[cfg(any(target_os = "macos", feature = "desktop-services", feature = "cookies"))]
     if let Some(jar) = cookies {
         jar.store(response.url(), response.headers());
     }
@@ -423,7 +423,7 @@ impl Drop for Job {
 struct Transport {
     jobs: HashMap<u32, Job>,
     client: Client,
-    #[cfg(any(target_os = "macos", feature = "desktop-services"))]
+    #[cfg(any(target_os = "macos", feature = "desktop-services", feature = "cookies"))]
     cookies: cookies::Jar,
     runtime: Runtime,
 }
@@ -445,7 +445,7 @@ extern "C" fn fb_http_open() -> *mut Transport {
             .ok()?;
         Some(Box::into_raw(Box::new(Transport {
             jobs: HashMap::new(),
-            #[cfg(any(target_os = "macos", feature = "desktop-services"))]
+            #[cfg(any(target_os = "macos", feature = "desktop-services", feature = "cookies"))]
             cookies: cookies::Jar::default(),
             client,
             runtime,
@@ -479,8 +479,8 @@ unsafe extern "C" fn fb_http_start(transport: *mut Transport, request: *const Re
     unsafe { start(transport, request, false) }
 }
 
-#[cfg(any(target_os = "macos", all(test, feature = "desktop-services")))]
-#[cfg_attr(target_os = "macos", unsafe(no_mangle))]
+#[cfg(any(target_os = "macos", feature = "cookies", all(test, feature = "desktop-services")))]
+#[cfg_attr(any(target_os = "macos", feature = "cookies"), unsafe(no_mangle))]
 unsafe extern "C" fn fb_http_start_with_credentials(
     transport: *mut Transport,
     request: *const Request,
@@ -492,8 +492,8 @@ unsafe extern "C" fn fb_http_start_with_credentials(
     unsafe { start(transport, request, with_credentials == 1) }
 }
 
-#[cfg(any(target_os = "macos", all(test, feature = "desktop-services")))]
-#[cfg_attr(target_os = "macos", unsafe(no_mangle))]
+#[cfg(any(target_os = "macos", feature = "cookies", all(test, feature = "desktop-services")))]
+#[cfg_attr(any(target_os = "macos", feature = "cookies"), unsafe(no_mangle))]
 unsafe extern "C" fn fb_http_clear_cookies(transport: *mut Transport) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
         i32::from(unsafe { transport.as_ref() }.is_some_and(|t| t.cookies.clear()))
@@ -508,12 +508,12 @@ unsafe fn start(transport: *mut Transport, request: *const Request, _credentials
         if transport.jobs.len() >= 8 || transport.jobs.contains_key(&input.id) {
             return None;
         }
-        #[cfg(any(target_os = "macos", feature = "desktop-services"))]
+        #[cfg(any(target_os = "macos", feature = "desktop-services", feature = "cookies"))]
         let cookies = _credentials.then(|| transport.cookies.clone());
         let request = unsafe {
             input.build(
                 &transport.client,
-                #[cfg(any(target_os = "macos", feature = "desktop-services"))]
+                #[cfg(any(target_os = "macos", feature = "desktop-services", feature = "cookies"))]
                 cookies.as_ref(),
             )?
         };
@@ -531,7 +531,7 @@ unsafe fn start(transport: *mut Transport, request: *const Request, _credentials
                 &sender,
                 incremental,
                 binary,
-                #[cfg(any(target_os = "macos", feature = "desktop-services"))]
+                #[cfg(any(target_os = "macos", feature = "desktop-services", feature = "cookies"))]
                 cookies,
             );
             let kind = match tokio::time::timeout(Duration::from_millis(ms.into()), work).await {

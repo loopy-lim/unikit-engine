@@ -1,5 +1,12 @@
 pub struct ClientSession(Option<Box<Transport>>);
 
+pub struct ImageRequest<'a> {
+    pub uri: &'a str,
+    pub method: &'a str,
+    pub body: &'a str,
+    pub headers: Vec<(&'a str, &'a str)>,
+}
+
 impl Drop for ClientSession {
     fn drop(&mut self) {
         if let Some(transport) = self.0.take() {
@@ -92,15 +99,98 @@ impl ClientSession {
         uri: &str,
         complete: impl FnOnce(Option<(Vec<u8>, Duration)>) + Send + 'static,
     ) -> Option<ImageTask> {
-        let url = (uri.len() <= 8192)
-            .then(|| permitted(uri, PORT.get().copied().flatten(), "https", "http"))
+        self.fetch_image_request(
+            ImageRequest {
+                uri,
+                method: "GET",
+                body: "",
+                headers: Vec::new(),
+            },
+            complete,
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn fetch_image_request(
+        &mut self,
+        image: ImageRequest<'_>,
+        complete: impl FnOnce(Option<(Vec<u8>, Duration)>) + Send + 'static,
+    ) -> Option<ImageTask> {
+        static IMAGE_PORT: OnceLock<Option<u16>> = OnceLock::new();
+        let image_port = *IMAGE_PORT.get_or_init(|| {
+            port("UNIKIT_DESKTOP_IMAGE_LOOPBACK_PORT").or_else(|| PORT.get().copied().flatten())
+        });
+        let url = (image.uri.len() <= 8192)
+            .then(|| permitted(image.uri, image_port, "https", "http"))
             .flatten();
         let Some(url) = url else {
             complete(None);
             return None;
         };
+        let method = if image.method.is_empty() {
+            Method::GET
+        } else {
+            match Method::from_bytes(image.method.as_bytes()) {
+                Ok(method) => method,
+                Err(_) => {
+                    complete(None);
+                    return None;
+                }
+            }
+        };
+        if !matches!(
+            method,
+            Method::GET | Method::HEAD | Method::DELETE | Method::POST | Method::PUT | Method::PATCH
+        ) || ((method == Method::GET || method == Method::HEAD || method == Method::DELETE)
+            && !image.body.is_empty())
+            || image.body.len() > MAX_BODY
+            || image.headers.len() > 64
+        {
+            complete(None);
+            return None;
+        }
+        let allow_auth = url.scheme() == "https";
+        let mut headers = HeaderMap::new();
+        let mut remaining = MAX_HEADERS;
+        for (name, value) in image.headers {
+            if name.is_empty() || name.len() > 256 || value.len() > remaining {
+                complete(None);
+                return None;
+            }
+            remaining -= value.len();
+            let Ok(name) = HeaderName::from_bytes(name.as_bytes()) else {
+                complete(None);
+                return None;
+            };
+            if forbidden(name.as_str())
+                || (name == header::AUTHORIZATION && !allow_auth)
+                || headers.contains_key(&name)
+            {
+                complete(None);
+                return None;
+            }
+            let Ok(mut value) = HeaderValue::from_bytes(value.as_bytes()) else {
+                complete(None);
+                return None;
+            };
+            value.set_sensitive(name == header::AUTHORIZATION);
+            if value.to_str().is_err() {
+                complete(None);
+                return None;
+            }
+            headers.insert(name, value);
+        }
         let transport = self.transport();
-        let request = transport.client.get(url).timeout(Duration::from_secs(15));
+        let mut request = transport
+            .client
+            .request(method, url)
+            .timeout(Duration::from_secs(15));
+        if !image.body.is_empty() {
+            request = request.body(image.body.to_owned());
+        }
+        if !headers.is_empty() {
+            request = request.headers(headers);
+        }
         Some(ImageTask(transport.runtime.spawn(async move {
             let bytes = async {
                 let mut response = request.send().await.ok()?;

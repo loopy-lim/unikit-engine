@@ -11,7 +11,7 @@ const template = resolve(process.argv[2] ?? '.build/HelloWorld');
 assert.equal(json(join(template, 'app.json')).name, 'HelloWorld');
 const pkg = json('package.json');
 const archive = resolve(process.argv[4] ?? `.build/macos/unikit-bridge-engine-${pkg.version}.tgz`);
-if (!existsSync(archive)) throw new Error('Run npm run pack:macos first');
+if (!existsSync(archive)) throw new Error('Run bun run pack:macos first');
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'unikit-install-')));
 const project = join(root, 'Fresh App');
 const watcher = join(root, 'watch-window');

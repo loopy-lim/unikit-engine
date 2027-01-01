@@ -139,7 +139,7 @@ function main(argv) {
   if (!values.android && !values.rebuild && existsSync(join(CLAY_DIR, 'clay-sdk', 'shutdown.patch'))) {
     const sdk = claySDK(CLAY_DIR);
     if (!sdk.source) throw new Error('Expected a locally built Clay SDK');
-    if (!sdk.cachePatch) throw new Error('Clay SDK predates the cache fix; run npm run clay:build -- --rebuild');
+    if (!sdk.cachePatch) throw new Error('Clay SDK predates the cache fix; run bun run clay:build -- --rebuild');
     verify(CLAY_DIR);
     return console.log(JSON.stringify(sdk));
   }

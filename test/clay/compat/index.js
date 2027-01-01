@@ -1,16 +1,24 @@
 import React, {useState} from 'react';
-import {AppRegistry, Image, Pressable, ScrollView, Text, View} from 'react-native';
+import {AppRegistry, Image, LayoutAnimation, Pressable, ScrollView, Text, View} from 'react-native';
 import {NavigationContainer} from '@react-navigation/native';
 import {createNativeStackNavigator} from '@react-navigation/native-stack';
 import {GestureHandlerRootView, GestureDetector, Gesture} from 'react-native-gesture-handler';
 import Animated, {cancelAnimation, useAnimatedStyle, useSharedValue, withSpring, withTiming} from 'react-native-reanimated';
 import {isUIRuntime, scheduleOnRN} from 'react-native-worklets';
-import Svg, {Circle, Defs, G, LinearGradient, Path, RadialGradient, Rect, Stop} from 'react-native-svg';
+import Svg, {Circle, ClipPath, Defs, G, LinearGradient, Path, Pattern, Polygon, RadialGradient, Rect, Stop, Symbol as SvgSymbol, Use, Image as SvgImage, Text as SvgText, TSpan, Mask} from 'react-native-svg';
 
 const Stack = createNativeStackNavigator();
 function done(name) { console.log('EVENT=' + name); }
 function Home({navigation}) {
   const [active, setActive] = useState(false);
+  const [grown, setGrown] = useState(false);
+  React.useEffect(() => {
+    const timer = setTimeout(() => {
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut, () => console.log('EVENT=layout'));
+      setGrown(true);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, []);
   const x = useSharedValue(0);
   const marker = useAnimatedStyle(() => ({transform: [{translateX: x.value}]}));
   const pan = Gesture.Pan().minDistance(5).onStart(() => cancelAnimation(x))
@@ -69,6 +77,10 @@ function Home({navigation}) {
       <Rect x={120} width={120} height={60} fill="url(#spot)" />
       <Rect x={240} width={20} height={60} fill="url(#flat)" />
     </Svg>
+    <View style={{position: 'absolute', left: 700, top: 540, width: grown ? 40 : 20, height: 20, backgroundColor: '#22ccee'}} />
+    <Image source={{uri: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAIAAADZSiLoAAAAFUlEQVR4nGP4z8DA8J8BRDLAmXAGAImUCPhn5msAAAAAAElFTkSuQmCC'}}
+      capInsets={{top: 1, left: 1, bottom: 1, right: 1}}
+      style={{position: 'absolute', left: 520, top: 440, width: 70, height: 70, zIndex: 100}} />
     <Image source={require('./marker.webp')} style={{position: 'absolute', left: 650, top: 300, width: 40, height: 30}} />
     <Image source={require('./marker.jpg')} resizeMode="center"
       style={{position: 'absolute', left: 300, top: 300, width: 40, height: 40}} />
@@ -84,7 +96,29 @@ function Home({navigation}) {
       </GestureDetector>
       <View style={{height: 180, backgroundColor: '#994411'}} />
     </ScrollView>
-    <View style={{overflow: 'hidden', width: 120, height: 32}}>
+    <Svg width={360} height={200} style={{position: 'absolute', left: 380, top: 60}}>
+      <Defs>
+        <ClipPath id="clip"><Circle cx={30} cy={30} r={20} /></ClipPath>
+        <Path id="tri" d="M70 20 L100 20 L85 50 Z" fill="#00ff00" />
+        <Pattern id="pat" x={0} y={0} width={10} height={10} patternUnits="userSpaceOnUse">
+          <Rect width={5} height={5} fill="#00ffff" />
+        </Pattern>
+        <Mask id="mask" x={0} y={0} width={360} height={200} maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse">
+          <Rect x={200} y={80} width={20} height={20} fill="white" />
+        </Mask>
+        <SvgSymbol id="sym"><Rect width={10} height={10} fill="#3399ff" /></SvgSymbol>
+      </Defs>
+      <Rect width={60} height={60} fill="#ff0000" clipPath="url(#clip)" />
+      <Use href="#tri" />
+      <SvgText x={150} y={40} fill="#ffff00" fontSize={22}>Hi</SvgText>
+      <SvgText x={150} y={70} fontSize={22}><TSpan fill="#ff00ff">A</TSpan></SvgText>
+      <Rect x={150} y={80} width={40} height={40} fill="url(#pat)" />
+      <Rect x={200} y={80} width={40} height={40} fill="#ff8800" mask="url(#mask)" />
+      <SvgImage x={260} y={80} width={30} height={30}
+        href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC" />
+      <Use href="#sym" x={260} y={130} width={20} height={20} />
+      <Polygon points="320,10 350,10 335,40" fill="#ffffff" />
+    </Svg>    <View style={{overflow: 'hidden', width: 120, height: 32}}>
       <Svg width={240} height={32} style={{marginLeft: -120}}>
         <Rect width={120} height={32} fill="#aa1111" />
         <Rect x={120} width={120} height={32} fill="#1122aa" />

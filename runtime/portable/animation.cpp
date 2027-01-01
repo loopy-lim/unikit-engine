@@ -40,6 +40,7 @@ struct AnimationClock {
   std::shared_ptr<AnimatedModule> module;
   std::shared_ptr<NativeAnimatedNodesManager> nodes;
   std::unique_ptr<MergedValueDispatcher> commits;
+  std::unordered_map<Tag, TransformOrigin> origins;
   Scene *target = nullptr;
 
   void apply(Tag tag, const folly::dynamic &props) {
@@ -56,8 +57,13 @@ struct AnimationClock {
     }
     if (auto transform = props.get_ptr("transform"); transform && transform->isArray()) {
       Transform parsed;
-      fromRawValue(PropsParserContext{1, *context}, RawValue(*transform), parsed);
-      auto m = BaseViewProps::resolveTransform({p.layout.width, p.layout.height}, parsed, {}).matrix;
+      TransformOrigin origin{};
+      if (auto oit = origins.find(tag); oit != origins.end()) origin = oit->second;
+      PropsParserContext parserContext{1, *context};
+      fromRawValue(parserContext, RawValue(*transform), parsed);
+      if (auto rawOrigin = props.get_ptr("transformOrigin"); rawOrigin && rawOrigin->isArray())
+        fromRawValue(parserContext, RawValue(*rawOrigin), origin);
+      auto m = BaseViewProps::resolveTransform({p.layout.width, p.layout.height}, parsed, origin).matrix;
       const float affine[] = {m[0], m[1], m[4], m[5], m[12], m[13]};
       if (!std::equal(std::begin(affine), std::end(affine), p.affine)) {
         std::copy_n(affine, 6, p.affine);
@@ -106,8 +112,18 @@ std::shared_ptr<AnimationClock> installAnimations(jsi::Runtime &rt, jsi::Object 
   return clock;
 }
 
+void syncAnimationOrigin(AnimationClock &clock, int tag, const Props *props) {
+  std::lock_guard lock(clock.mutex);
+  if (auto *view = dynamic_cast<const BaseViewProps *>(props); view && view->transformOrigin.isSet()) {
+    clock.origins[tag] = view->transformOrigin;
+  } else {
+    clock.origins.erase(tag);
+  }
+}
+
 void stopAnimations(AnimationClock &clock) {
   std::lock_guard lock(clock.mutex);
+  clock.origins.clear();
   clock.nodes.reset();
   clock.module.reset();
 }

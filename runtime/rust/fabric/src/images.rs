@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::sync::mpsc::SyncSender;
 use std::time::Instant;
 use unikit_assets::Raster;
-use unikit_engine_network::{ClientSession, ImageTask};
+use unikit_engine_network::{ClientSession, ImageRequest as NetworkImageRequest, ImageTask};
 
 const CAPACITY: usize = 64;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
@@ -16,8 +16,16 @@ enum State {
     Ready(Raster, Instant),
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Request {
+    pub uri: String,
+    pub method: String,
+    pub body: String,
+    pub headers: Vec<(String, String)>,
+}
+
 struct Entry {
-    uri: String,
+    request: Request,
     users: Vec<u64>,
     state: State,
 }
@@ -85,21 +93,34 @@ impl Images {
                 .client
                 .as_mut()
                 .unwrap()
-                .fetch_image(&entry.uri, move |response| {
-                    let image = response.and_then(|(bytes, lifetime)| {
-                        let expires = Instant::now() + lifetime;
-                        unikit_assets::raster_bytes(bytes)
-                            .filter(Raster::decodes)
-                            .map(|image| (image, expires))
-                    });
-                    dispatch(Event::ImageReady(job, image));
-                });
+                .fetch_image_request(
+                    NetworkImageRequest {
+                        uri: &entry.request.uri,
+                        method: &entry.request.method,
+                        body: &entry.request.body,
+                        headers: entry
+                            .request
+                            .headers
+                            .iter()
+                            .map(|(name, value)| (name.as_str(), value.as_str()))
+                            .collect(),
+                    },
+                    move |response| {
+                        let image = response.and_then(|(bytes, lifetime)| {
+                            let expires = Instant::now() + lifetime;
+                            unikit_assets::raster_bytes(bytes)
+                                .filter(Raster::decodes)
+                                .map(|image| (image, expires))
+                        });
+                        dispatch(Event::ImageReady(job, image));
+                    },
+                );
             entry.state = State::Loading { job, _task: task };
         }
     }
 
-    pub fn request(&mut self, input: &SyncSender<Value>, id: u64, uri: String) -> Result<()> {
-        if uri.is_empty() {
+    pub fn request(&mut self, input: &SyncSender<Value>, id: u64, request: Request) -> Result<()> {
+        if request.uri.is_empty() {
             self.entries.retain_mut(|entry| {
                 entry.users.retain(|user| *user != id);
                 !entry.users.is_empty()
@@ -109,7 +130,7 @@ impl Images {
             return Ok(());
         }
         if let Some(index) = self.entries.iter().position(|e| {
-            e.uri == uri && !matches!(e.state, State::Ready(_, until) if until <= Instant::now())
+            e.request == request && !matches!(e.state, State::Ready(_, until) if until <= Instant::now())
         }) {
             let mut entry = self.entries.remove(index).unwrap();
             if let State::Ready(image, _) = &entry.state {
@@ -126,7 +147,7 @@ impl Images {
             return reply(input, id, None);
         }
         self.entries.push_back(Entry {
-            uri,
+            request,
             users: vec![id],
             state: State::Queued,
         });
@@ -181,15 +202,15 @@ mod tests {
         let mut images = Images::default();
         let uri = "https://example.invalid/sample.png".to_owned();
         images.entries.push_back(Entry {
-            uri: uri.clone(),
+            request: Request { uri: uri.clone(), ..Request::default() },
             users: vec![1],
             state: State::Loading {
                 job: 1,
                 _task: None,
             },
         });
-        images.request(&input, 2, uri.clone()).unwrap();
-        images.request(&input, 1, String::new()).unwrap();
+        images.request(&input, 2, Request { uri: uri.clone(), ..Request::default() }).unwrap();
+        images.request(&input, 1, Request::default()).unwrap();
         images
             .finish(
                 &input,
@@ -200,7 +221,7 @@ mod tests {
                 )),
             )
             .unwrap();
-        images.request(&input, 3, uri).unwrap();
+        images.request(&input, 3, Request { uri, ..Request::default() }).unwrap();
         for id in [2, 3] {
             assert_eq!(
                 replies.try_recv().unwrap(),
@@ -227,12 +248,12 @@ mod tests {
         let mut images = Images::default();
         for job in [1, 2] {
             images.entries.push_back(Entry {
-                uri: "https://example.invalid/retry".into(),
+                request: Request { uri: "https://example.invalid/retry".into(), ..Request::default() },
                 users: vec![job],
                 state: State::Loading { job, _task: None },
             });
             if job == 1 {
-                images.request(&input, 1, String::new()).unwrap();
+                images.request(&input, 1, Request::default()).unwrap();
                 assert!(images.entries.is_empty());
             }
         }
@@ -243,7 +264,7 @@ mod tests {
             .unwrap();
         assert_eq!(replies.try_recv().unwrap()["id"], 2);
         assert!(images.get("remote:2", MAX_BYTES).is_some());
-        images.request(&input, 2, String::new()).unwrap();
+        images.request(&input, 2, Request::default()).unwrap();
         assert!(images.entries.is_empty());
     }
 
@@ -253,7 +274,7 @@ mod tests {
         let mut images = Images::default();
         let uri = "https://example.invalid/fail".to_owned();
         images.entries.push_back(Entry {
-            uri: uri.clone(),
+            request: Request { uri: uri.clone(), ..Request::default() },
             users: vec![1],
             state: State::Loading {
                 job: 1,
@@ -265,7 +286,7 @@ mod tests {
         assert!(images.entries.is_empty());
         for i in 0..CAPACITY {
             images.entries.push_back(Entry {
-                uri: i.to_string(),
+                request: Request { uri: i.to_string(), ..Request::default() },
                 users: vec![i as u64],
                 state: State::Ready(
                     raster(),
@@ -274,9 +295,9 @@ mod tests {
             });
         }
         assert!(!images.reserve(0));
-        images.request(&input, 7, String::new()).unwrap();
+        images.request(&input, 7, Request::default()).unwrap();
         assert!(images.reserve(0));
-        assert!(!images.entries.iter().any(|e| e.uri == "7"));
+        assert!(!images.entries.iter().any(|e| e.request.uri == "7"));
         assert!(!images.reserve(MAX_BYTES));
     }
 

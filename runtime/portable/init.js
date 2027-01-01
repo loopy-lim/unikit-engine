@@ -39,7 +39,7 @@
     });
     const storageCall = method => (...args) => new Promise((resolve, reject) => {
       nativeModuleProxy.RNCAsyncStorage[method](...args, (error, value) => {
-        if (error) reject(new Error((Array.isArray(error) ? error[0] : error).message));
+        if (error) reject(new Error(errorText(Array.isArray(error) ? error[0] : error)));
         else resolve(value);
       });
     });
@@ -92,6 +92,7 @@
     else initialURL ??= url;
   };
   globalThis.RN$Bridgeless = true;
+  globalThis.__unikitTextInput = true;
   globalThis.RN$registerCallableModule = (name, factory) => factories.set(name, factory);
   if (globalThis.__unikitAttachEmitter) {
     globalThis.__unikitAttachEmitter((name, data) => factories.get('RCTDeviceEventEmitter')?.().emit(name, data));
@@ -276,10 +277,9 @@
     factories.get('RCTDeviceEventEmitter')?.().emit('didUpdateDimensions', dimensions);
   };
   Object.assign(nativeModuleProxy, {
-    NativePerformanceCxx: {now: nativePerformanceNow},
     PlatformConstants: {getConstants: () => ({
       reactNativeVersion: {major: 0, minor: 89, patch: 1, prerelease: null},
-      osVersion, systemName, interfaceIdiom: 'mac', forceTouchAvailable: false, isTesting: false,
+      osVersion, systemName, interfaceIdiom: systemName === 'Linux' ? 'desktop' : 'mac', forceTouchAvailable: false, isTesting: false,
     })},
     Appearance: {
       getColorScheme,
@@ -298,6 +298,26 @@
     },
     LinkingManager: {
       async getInitialURL() { return initialURL; },
+      async canOpenURL(url) {
+        if (systemName === 'Linux' && globalThis.__unikitNative?.invokeTyped) {
+          return Boolean(globalThis.__unikitNative.invokeTyped('linkingCanOpenUrl', {url}).ok);
+        }
+        return false;
+      },
+      async openURL(url) {
+        if (systemName === 'Linux' && globalThis.__unikitNative?.invokeTyped) {
+          globalThis.__unikitNative.invokeTyped('linkingOpenUrl', {url});
+          return;
+        }
+        throw new Error('Linking.openURL is unavailable on this host');
+      },
+      async openSettings() {
+        if (systemName === 'Linux' && globalThis.__unikitNative?.invokeTyped) {
+          globalThis.__unikitNative.invokeTyped('linkingOpenSettings', {});
+          return;
+        }
+        throw new Error('Linking.openSettings is unavailable on this host');
+      },
       addListener(name) {
         if (name !== 'url') throw new Error('Invalid link subscription');
         ++linkListeners;
@@ -341,22 +361,83 @@
     }
     delete globalThis.__unikitModules;
   }
+  if (!('AccessibilityManager' in nativeModuleProxy)) {
+    nativeModuleProxy.AccessibilityManager = {
+      getCurrentBoldTextState: onSuccess => onSuccess?.(false),
+      getCurrentDarkerSystemColorsState: onSuccess => onSuccess?.(false),
+      getCurrentGrayscaleState: onSuccess => onSuccess?.(false),
+      getCurrentInvertColorsState: onSuccess => onSuccess?.(false),
+      getCurrentReduceMotionState: onSuccess => onSuccess?.(false),
+      getCurrentPrefersCrossFadeTransitionsState: onSuccess => onSuccess?.(false),
+      getCurrentReduceTransparencyState: onSuccess => onSuccess?.(false),
+      getCurrentShowBordersState: onSuccess => onSuccess?.(false),
+      getCurrentVoiceOverState: onSuccess => onSuccess?.(false),
+      setAccessibilityContentSizeMultipliers() {},
+      setAccessibilityFocus() {},
+      announceForAccessibility() {},
+      announceForAccessibilityWithOptions() {},
+      addListener() {},
+      removeListeners() {},
+    };
+  }
+  if (!('I18nManager' in nativeModuleProxy)) {
+    const state = {allowRTL: true, forceRTL: false, swap: true};
+    const store = () => {
+      try { return nativeModuleProxy.RNCAsyncStorage; } catch { return undefined; }
+    };
+    try {
+      const storage = store();
+      storage?.getNamed?.('__unikit', ['i18n'], (error, rows) => {
+        if (error || !Array.isArray(rows)) return;
+        const entry = rows.find(row => Array.isArray(row) && row[0] === 'i18n');
+        if (typeof entry?.[1] !== 'string') return;
+        try {
+          const saved = JSON.parse(entry[1]);
+          if (typeof saved?.allowRTL === 'boolean') state.allowRTL = saved.allowRTL;
+          if (typeof saved?.forceRTL === 'boolean') state.forceRTL = saved.forceRTL;
+          if (typeof saved?.swap === 'boolean') state.swap = saved.swap;
+        } catch {}
+      });
+    } catch {}
+    const save = () => {
+      const storage = store();
+      if (!storage?.setNamed) throw new Error('I18nManager persistence is unavailable on this host');
+      storage.setNamed('__unikit', [['i18n', JSON.stringify(state)]], error => {
+        if (error) throw new Error(errorText(Array.isArray(error) ? error[0] : error));
+      });
+    };
+    nativeModuleProxy.I18nManager = {
+      getConstants: () => ({isRTL: state.allowRTL && state.forceRTL, doLeftAndRightSwapInRTL: state.swap,
+        localeIdentifier: Intl.DateTimeFormat().resolvedOptions().locale}),
+      allowRTL(value) { state.allowRTL = Boolean(value); save(); },
+      forceRTL(value) { state.forceRTL = Boolean(value); save(); },
+      swapLeftAndRightInRTL(value) { state.swap = Boolean(value); save(); },
+    };
+  }
+  if (!('SettingsManager' in nativeModuleProxy)) {
+    const values = Object.create(null);
+    nativeModuleProxy.SettingsManager = {
+      getConstants: () => ({settings: {...values}}),
+      setValues(next) { if (next && typeof next === 'object') Object.assign(values, next); },
+      deleteValues(keys) { if (Array.isArray(keys)) for (const key of keys) delete values[key]; },
+    };
+  }
   const blobs = globalThis.__unikitBlobs;
   if (blobs) {
     delete globalThis.__unikitBlobs;
-    let pending;
+    const pending = new Map();
     globalThis.__blobCollectorProvider = id => {
-      if (pending?.id !== id) throw new Error('Unknown Blob');
-      const {collector} = pending;
-      pending = undefined;
+      const collector = pending.get(id);
+      if (!collector) throw new Error('Unknown Blob');
+      pending.delete(id);
       return collector;
     };
     const socket = nativeModuleProxy.WebSocketModule;
     nativeModuleProxy.BlobModule = {
       getConstants: () => ({BLOB_URI_SCHEME: null, BLOB_URI_HOST: null}),
       addNetworkingHandler() {},
-      createFromParts(parts, id) { pending = {id, collector: blobs.create(parts).__collector}; },
-      release(id) { if (pending?.id === id) pending = undefined; },
+      createFromParts(parts, id) { pending.set(id, blobs.create(parts).__collector); },
+      release(id) { pending.delete(id); },
       addWebSocketHandler(id) { socket.setBlobHandler(id, true); },
       removeWebSocketHandler(id) { socket.setBlobHandler(id, false); },
       sendOverSocket(data, id) { socket.sendBinary(blobs.read(data, null), id); },

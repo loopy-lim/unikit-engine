@@ -27,6 +27,13 @@ typedef struct {
   uint32_t rgba;
 } fb_filter;
 typedef struct {
+  uint32_t offset;
+  float width, height;
+} fb_placeholder;
+typedef struct {
+  float x, y, width, height;
+} fb_placeholder_rect;
+typedef struct {
   uint32_t op, kind;
   int32_t tag, parent, index;
   uint32_t text_offset, text_len, keep_image;
@@ -59,6 +66,22 @@ typedef struct {
   uint32_t selectable;
   float vertical_radii[4];
   uint32_t filter_offset, filter_count;
+  int32_t z_index;
+  uint32_t view_flags;
+  float hit_slop[4];
+  float outline_width, outline_offset;
+  uint32_t outline_color, outline_style;
+  float image_blur;
+  uint32_t input_font_id, input_weight, input_italic;
+  float input_letter_spacing;
+  uint32_t mix_blend_mode;
+  uint32_t image_fallback_offset, image_fallback_len;
+  uint32_t image_method_offset, image_method_len;
+  uint32_t image_body_offset, image_body_len;
+  uint32_t image_headers_offset, image_headers_len;
+  float image_fade_ms;
+  float cap_insets[4];
+  uint32_t attachment_offset, attachment_count;
 } fb_mutation;
 typedef struct {
   int32_t width, height;
@@ -80,6 +103,8 @@ typedef struct {
   float min_w, max_w, min_h, max_h, scale;
   const fb_text_run *runs;
   uint32_t run_count, max_lines, tail_ellipsis;
+  const fb_placeholder *placeholders;
+  uint32_t placeholder_count;
 } fb_measure_request;
 typedef struct {
   float width, height, baseline;
@@ -92,6 +117,7 @@ typedef int32_t (*fb_line_sink)(void *, const fb_text_line *, uint32_t);
 int32_t fb_measure_lines(const fb_measure_request *, void *, fb_line_sink);
 uint32_t fb_font_id(const uint8_t *name, uint32_t length);
 int32_t fb_measure(const fb_measure_request *, fb_measure_result *);
+int32_t fb_measure_attachments(const fb_measure_request *, fb_placeholder_rect *, uint32_t, uint32_t *);
 int32_t fb_image_size(const uint8_t *uri, uint32_t length, int32_t *width, int32_t *height);
 int32_t fb_mount(void *, const fb_batch *);
 typedef struct {

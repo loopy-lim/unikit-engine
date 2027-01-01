@@ -35,9 +35,50 @@ void WindowHost::pointer(float x, float y, bool down, double time) {
     auto hit = scene.hit(x, y);
     pan.emplace(x, y, time);
     for (int tag = hit ? hit->tag : 1; tag != 1; tag = scene.nodes.at(tag).parent) {
-      const auto &p = scene.nodes.at(tag).props;
-      if (p.kind == 5 && !p.scroll_disabled && limit(scene.metrics(tag), p.horizontal) > 0)
-        pan->chain.push_back({tag, p.generation, bool(p.horizontal)});
+      const auto &node = scene.nodes.at(tag);
+      const auto &p = node.props;
+      if (p.kind == 14 && !pan->refreshTag) pan->refreshTag = tag;
+      if (p.kind == 5 && !p.scroll_disabled) {
+        if (!pan->refreshTag) {
+          for (int child : node.children) {
+            auto cit = scene.nodes.find(child);
+            if (cit != scene.nodes.end() && cit->second.props.kind == 14) {
+              pan->refreshTag = child;
+              break;
+            }
+          }
+        }
+        if (limit(scene.metrics(tag), p.horizontal) > 0) {
+#ifndef UNIKIT_CLAY
+          if (!pan->scrollbarTag && p.indicator_rgba) {
+            if (auto box = scene.frame(tag)) {
+              float lx = x - box->x, ly = y - box->y;
+              float trackStart = 0, trackSpan = 0, thumbStart = 0, thumbLen = 0, lim = 0;
+              if (scene.scrollbarGeometry(tag, trackStart, trackSpan, thumbStart, thumbLen, lim)) {
+                bool horiz = p.horizontal != 0;
+                bool onBar = horiz ? (ly >= box->height - 10.f && ly <= box->height && lx >= trackStart && lx <= trackStart + trackSpan)
+                                   : (lx >= box->width - 10.f && lx <= box->width && ly >= trackStart && ly <= trackStart + trackSpan);
+                if (onBar) {
+                  float pos = horiz ? lx : ly;
+                  pan->scrollbarTag = tag;
+                  pan->horizontal = horiz;
+                  pan->dragging = true;
+                  if (pos >= thumbStart && pos <= thumbStart + thumbLen) {
+                    pan->scrollbarGrabOffset = pos - thumbStart;
+                  } else {
+                    pan->scrollbarGrabOffset = thumbLen * 0.5f;
+                    float frac = std::clamp((pos - trackStart - pan->scrollbarGrabOffset) / std::max(1.f, trackSpan - thumbLen), 0.f, 1.f);
+                    if (auto moved = scene.setOffset(tag, frac * lim)) dispatchScroll(*moved);
+                  }
+                  return;
+                }
+              }
+            }
+          }
+#endif
+          pan->chain.push_back({tag, p.generation, bool(p.horizontal)});
+        }
+      }
     }
     acceptPointer(x, y, true, hit);
   } else if (pan) {
@@ -52,19 +93,73 @@ void WindowHost::pointer(float x, float y, bool down, double time) {
 }
 
 void WindowHost::drag(float x, float y, double time) {
-  if (!pan || pan->chain.empty()) return;
+  if (!pan) return;
   auto &p = *pan;
-  if (std::ranges::any_of(p.chain, [&](const Target &t) { return !current(t); })) return cancelGesture();
+#ifndef UNIKIT_CLAY
+  if (p.scrollbarTag) {
+    auto it = scene.nodes.find(p.scrollbarTag);
+    if (it == scene.nodes.end() || it->second.props.kind != 5) return cancelGesture();
+    if (auto box = scene.frame(p.scrollbarTag)) {
+      float trackStart = 0, trackSpan = 0, thumbStart = 0, thumbLen = 0, lim = 0;
+      if (scene.scrollbarGeometry(p.scrollbarTag, trackStart, trackSpan, thumbStart, thumbLen, lim)) {
+        float pos = p.horizontal ? (x - box->x) : (y - box->y);
+        float frac = std::clamp((pos - trackStart - p.scrollbarGrabOffset) / std::max(1.f, trackSpan - thumbLen), 0.f, 1.f);
+        if (auto moved = scene.setOffset(p.scrollbarTag, frac * lim)) dispatchScroll(*moved);
+      }
+    }
+    p.x = x;
+    p.y = y;
+    p.time = time;
+    return;
+  }
+#endif
+  if (p.chain.empty() && !p.refreshTag) return;
+  if (!p.chain.empty() && std::ranges::any_of(p.chain, [&](const Target &t) { return !current(t); })) return cancelGesture();
   float dx = p.x - x, dy = p.y - y;
   if (!p.dragging) {
     if (std::max(std::abs(dx), std::abs(dy)) < 6) return;
     p.horizontal = std::abs(dx) > std::abs(dy);
-    if (std::ranges::none_of(p.chain, [&](const Target &t) { return t.horizontal == p.horizontal; })) return;
+    bool canScroll = std::ranges::any_of(p.chain, [&](const Target &t) { return t.horizontal == p.horizontal; });
+    bool canPull = !p.horizontal && dy < 0 && p.refreshTag != 0;
+    if (!canScroll && !canPull) return;
     p.dragging = true;
     acceptPointer(x, y, false, {});
   }
   float remaining = p.horizontal ? dx : dy;
   if (!remaining) return;
+  if (!p.horizontal && p.refreshTag) {
+    auto rit = scene.nodes.find(p.refreshTag);
+    if (rit != scene.nodes.end() && rit->second.props.kind == 14 && !rit->second.refreshing) {
+      if (rit->second.pullDistance > 0 && remaining > 0) {
+        float used = std::min(rit->second.pullDistance, remaining);
+        rit->second.pullDistance -= used;
+        remaining -= used;
+        scene.changed(p.refreshTag);
+        if (std::abs(remaining) < 0.001f) {
+          p.x = x;
+          p.y = y;
+          p.time = time;
+          return;
+        }
+      } else if (remaining < 0) {
+        bool atTop = true;
+        for (const auto &target : p.chain) {
+          if (!target.horizontal && scene.nodes.contains(target.tag) && scene.nodes.at(target.tag).offset > 0.5f) {
+            atTop = false;
+            break;
+          }
+        }
+        if (atTop) {
+          rit->second.pullDistance = std::clamp(rit->second.pullDistance - remaining, 0.f, 96.f);
+          scene.changed(p.refreshTag);
+          p.x = x;
+          p.y = y;
+          p.time = time;
+          return;
+        }
+      }
+    }
+  }
   float elapsed = float(time - p.time);
   float velocity = 0;
   for (auto &target : p.chain) {
@@ -96,6 +191,20 @@ void WindowHost::drag(float x, float y, double time) {
 
 void WindowHost::endPan(double time, bool cancelled) {
   auto p = std::exchange(pan, {});
+  if (p->scrollbarTag) return;
+  if (p->refreshTag) {
+    auto rit = scene.nodes.find(p->refreshTag);
+    if (rit != scene.nodes.end() && rit->second.props.kind == 14) {
+      float pulled = std::exchange(rit->second.pullDistance, 0.f);
+      if (!cancelled && pulled >= 48.f && !rit->second.refreshing) {
+        rit->second.refreshing = true;
+        scene.changed(p->refreshTag);
+        dispatchRefresh(p->refreshTag);
+      } else if (pulled > 0) {
+        scene.changed(p->refreshTag);
+      }
+    }
+  }
   if (!p->dragging) return acceptPointer(p->x, p->y, false, {});
   for (const auto &target : p->chain) {
     if (!target.moved || !current(target)) continue;
@@ -103,12 +212,13 @@ void WindowHost::endPan(double time, bool cancelled) {
     auto velocity = !cancelled && p->active == target.tag && time - p->time < 0.1 && std::abs(p->velocity) >= 80
         ? p->velocity : 0.f;
     float from = target.horizontal ? event.x : event.y;
-    float to = std::clamp(from + velocity * float(duration / 3), 0.f, limit(event, target.horizontal));
+    float projected = std::clamp(from + velocity * float(duration / 3), 0.f, limit(event, target.horizontal));
+    float to = scene.snapTarget(target.tag, projected, from, velocity);
     event.phase = 2;
     (target.horizontal ? event.velocity_x : event.velocity_y) = velocity / 1000;
     (target.horizontal ? event.target_x : event.target_y) = to;
     dispatchScroll(event);
-    if (velocity && from != to && current(target)) {
+    if (!cancelled && from != to && current(target)) {
       fling = Fling{target, from, to, time};
       event.phase = 3;
       dispatchScroll(event);

@@ -62,12 +62,14 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends xvfb xauth fonts-dejavu-core libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 libxcb-shm0 libepoxy0 libexpat1 libfontconfig1-dev
-          xvfb-run -a npm run test:rust
+          cargo test --locked --manifest-path runtime/rust/Cargo.toml -p unikit-skia-window
+          cargo check --locked --manifest-path runtime/rust/Cargo.toml --workspace --all-features
+          xvfb-run -a bun run test:rust
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            xvfb-run -a npm run test:clay
+            xvfb-run -a bun run test:clay
           else
-            npm run clay:prebuilt
-            xvfb-run -a npm run test:clay:installed
+            bun run clay:prebuilt
+            xvfb-run -a bun run test:clay:installed
           fi
       - name: Report the macOS window session
         if: runner.os == 'macOS'
@@ -76,23 +78,23 @@ jobs:
           if launchctl print "gui/$(id -u)" >/dev/null 2>&1; then echo "GUI session: available"; else echo "GUI session: none; this headless job runs window checks nowhere, rust-window-macos uses the GUI worker"; fi
       - name: Run Rust window checks on Windows
         if: runner.os == 'Windows'
-        run: npm run test:rust
+        run: bun run test:rust
       - name: Build and test the Rust desktop host on macOS
         if: runner.os == 'macOS'
-        run: npm run rust:build && cargo test --locked --manifest-path runtime/rust/Cargo.toml
+        run: bun run rust:build && cargo test --locked --manifest-path runtime/rust/Cargo.toml
       - name: Run Rust window checks on macOS
         if: runner.os == 'macOS' && runner.environment == 'github-hosted'
         run: node test/rust/desktop.mjs
       - name: Run prebuilt Clay window checks on macOS
         if: runner.os == 'macOS' && runner.environment == 'github-hosted' && github.event_name != 'workflow_dispatch'
         run: |
-          npm run clay:prebuilt
-          npm run test:clay:installed
+          bun run clay:prebuilt
+          bun run test:clay:installed
       - name: Build patched Clay and check shutdown on macOS
         if: runner.os == 'macOS' && runner.environment == 'github-hosted' && github.event_name == 'workflow_dispatch'
-        run: npm run test:clay
+        run: bun run test:clay
       - name: Run Rust network checks
-        run: npm run test:rust:network
+        run: bun run test:rust:network
       - name: Check worker, cache and process cleanup on POSIX
         if: runner.os != 'Windows'
         run: node --test test/rust-transports.test.mjs test/rust-lifecycle.test.mjs
@@ -122,15 +124,15 @@ jobs:
           echo "uid=$(id -u) console=$(stat -f %Su /dev/console) runner=${RUNNER_ENVIRONMENT} manager=$(launchctl managername)"
           launchctl print "gui/$(id -u)" >/dev/null 2>&1 && echo "GUI session: available" || echo "GUI session: none"
       - name: Run Rust window checks on macOS
-        run: npm run test:rust
+        run: bun run test:rust
       - name: Run prebuilt Clay window checks
         if: github.event_name != 'workflow_dispatch'
         run: |
-          npm run clay:prebuilt
-          npm run test:clay:installed
+          bun run clay:prebuilt
+          bun run test:clay:installed
       - name: Build patched Clay and check shutdown
         if: github.event_name == 'workflow_dispatch'
-        run: npm run test:clay
+        run: bun run test:clay
 
   windows-counter:
     runs-on: windows-2025
