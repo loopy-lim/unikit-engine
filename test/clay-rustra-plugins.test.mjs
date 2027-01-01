@@ -74,6 +74,29 @@ test('Rustra metadata is inert until explicitly selected; generated crate retain
   assert.ok(!existsSync(join(plugin, 'target')));
 });
 
+test('Symlinked project root resolves plugin files against the real path', t => {
+  const {root, name, plugin} = fixture(t);
+  const alias = `${root}-alias`;
+  symlinkSync(root, alias);
+  t.after(() => rmSync(alias, {force: true}));
+  const spec = json(join(plugin, 'package.json'));
+  const binding = {source: 'src/Native.tsx', sha256: digest('original'), replacement: 'adapter.js'};
+  writeFileSync(join(plugin, 'package.json'), JSON.stringify({...spec, unikitRustra: {...spec.unikitRustra, scope: 'app', target: 'symlink-app', appBinding: binding}}));
+  writeFileSync(join(root, 'package.json'), JSON.stringify({name: 'symlink-app', version: '1.11.0', dependencies: {[name]: '*'}}));
+  mkdirSync(join(root, 'src'));
+  writeFileSync(join(root, binding.source), 'original');
+  const run = rootPath => {
+    const p = {root: rootPath, nativePackages: nativePackages(rootPath, 'linux', 'hermes-fabric')};
+    rustraPlugins(p, [name]);
+    return p;
+  };
+  const real = run(root);
+  const linked = run(alias);
+  assert.equal(linked.rustraPlugins[0].status, 'selected');
+  assert.deepEqual(linked.rustraPlugins[0].bindings, real.rustraPlugins[0].bindings);
+  assert.equal(linked.pluginKey, real.pluginKey);
+});
+
 test('App-scoped Rustra modules match the app itself, not an installed dependency', t => {
   const {root, name, plugin, plan} = fixture(t);
   const manifest = join(root, 'package.json');

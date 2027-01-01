@@ -16,7 +16,8 @@ function file(root, name) {
 }
 
 export function rustraPlugins(p, selected = []) {
-  const manifest = join(p.root, 'package.json');
+  const root = realpathSync(p.root);
+  const manifest = join(root, 'package.json');
   const pkg = json(manifest);
   const require = createRequire(manifest);
   const dependencies = {...pkg.dependencies, ...pkg.optionalDependencies, ...pkg.devDependencies};
@@ -49,7 +50,7 @@ export function rustraPlugins(p, selected = []) {
         typeof cargo !== 'string' || !/^[A-Za-z][\w-]*$/.test(cargo) || typeof adapter !== 'string' || !adapter.endsWith('.js')) {
       throw new Error(`${name}: invalid unikitRustra metadata`);
     }
-    const actual = local ? {pkg, dir: p.root} : installed(target);
+    const actual = local ? {pkg, dir: root} : installed(target);
     if (actual?.pkg.name !== target || !versions.includes(actual.pkg.version)) {
       throw new Error(`${name}: expected ${target} ${versions.join(' or ')}, found ${actual?.pkg.version ?? 'not installed'}`);
     }
@@ -80,8 +81,8 @@ export function rustraPlugins(p, selected = []) {
       if (!local || typeof source !== 'string' || !/^src\/(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.[jt]sx?$/.test(source) ||
           source.split('/').includes('node_modules') ||
           typeof replacement !== 'string' || !replacement.endsWith('.js')) throw new Error(`${name}: invalid app binding`);
-      const path = file(p.root, source);
-      if (path !== join(p.root, source) || digest(readFileSync(path)) !== sha256 || bound.has(path)) {
+      const path = file(root, source);
+      if (path !== join(root, source) || digest(readFileSync(path)) !== sha256 || bound.has(path)) {
         throw new Error(`${name}: unexpected or duplicate app binding ${source}`);
       }
       bound.add(path);
@@ -101,7 +102,7 @@ export function rustraPlugins(p, selected = []) {
   }
   p.rustraPlugins = plugins;
   if (selected.length) {
-    p.pluginKey = digest(JSON.stringify([p.root, plugins.filter(plugin => plugin.status === 'selected')]));
+    p.pluginKey = digest(JSON.stringify([root, plugins.filter(plugin => plugin.status === 'selected')]));
     p.pluginDir = join(engine, '.build/rustra-plugins', p.pluginKey);
   }
 }
