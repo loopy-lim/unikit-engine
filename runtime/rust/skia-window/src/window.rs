@@ -251,6 +251,10 @@ fn window_size() -> LogicalSize<u32> {
     )
 }
 
+fn window_fixed(value: std::result::Result<String, std::env::VarError>) -> bool {
+    matches!(value.as_deref(), Ok("1") | Ok("true"))
+}
+
 fn flag(name: &str) -> bool {
     std::env::var_os(name).is_some_and(|value| value == *OsStr::new("1"))
 }
@@ -388,6 +392,7 @@ struct App<D> {
     storage: CString,
     title: String,
     size: LogicalSize<u32>,
+    fixed: bool,
     callbacks: Box<UnikitHostCallbacks>,
     proxy: &'static EventLoopProxy<Event>,
     host: *mut UnikitHost,
@@ -426,6 +431,7 @@ impl<D: Fn(Fetched) + Clone + Send + 'static> App<D> {
             bundle_dir,
             storage,
             size: window_size(),
+            fixed: window_fixed(std::env::var("UNIKIT_WINDOW_FIXED")),
             callbacks: Box::new(UnikitHostCallbacks {
                 wake: Some(wake),
                 request_redraw: Some(request_redraw),
@@ -457,6 +463,7 @@ impl<D: Fn(Fetched) + Clone + Send + 'static> App<D> {
                 Window::default_attributes()
                     .with_title(self.title.clone())
                     .with_inner_size(self.size)
+                    .with_resizable(!self.fixed)
                     .with_visible(false),
             )?,
         );
@@ -567,6 +574,16 @@ impl<D: Fn(Fetched) + Clone + Send + 'static> App<D> {
         }
     }
 
+    fn toggle_resizable(&mut self) {
+        self.fixed = !self.fixed;
+        if let Some(window) = &self.window {
+            window.set_resizable(!self.fixed);
+            if self.fixed {
+                let _ = window.request_inner_size(self.size);
+            }
+        }
+    }
+
     fn key_event(&mut self, event: KeyEvent) {
         if self.modifiers.super_key() {
             return;
@@ -583,6 +600,7 @@ impl<D: Fn(Fetched) + Clone + Send + 'static> App<D> {
                         "z" => if shift { "Redo" } else { "Undo" },
                         "y" => "Redo",
                         "r" => return self.reload(),
+                        "l" if shift => return self.toggle_resizable(),
                         _ => return,
                     };
                     return self.key(action, "", false, false);
@@ -1068,6 +1086,10 @@ mod tests {
             dimension(Err(std::env::VarError::NotUnicode("x".into())), 600),
             600
         );
+        assert!(window_fixed(Ok("1".into())));
+        assert!(window_fixed(Ok("true".into())));
+        assert!(!window_fixed(Ok("0".into())));
+        assert!(!window_fixed(Err(std::env::VarError::NotPresent)));
     }
 
     #[test]

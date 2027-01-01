@@ -71,6 +71,10 @@ const adapters = new Map([
   ['react-native-localize', 'IntlLocalize'],
 ]);
 
+const macosSwiftAdapters = new Map([
+  ['react-native-vision-camera', 'UniKitCamera'],
+]);
+
 export function nativePackages(root, platform, engine) {
   const manifest = join(root, 'package.json');
   const pkg = json(manifest);
@@ -88,6 +92,7 @@ export function nativePackages(root, platform, engine) {
     const pin = engine === 'hermes-fabric' && linuxModules.get(name);
     if (!codegen && !android && !apple && !adapters.has(name) && !pin) continue;
     let adapter = adapters.get(name);
+    if (!adapter && platform === 'macos') adapter = macosSwiftAdapters.get(name);
     if (adapter === 'IntlLocalize' && !existsSync(join(dir, 'dist/module/module.js'))) adapter = undefined;
     if (engine === 'hermes-fabric') {
       if (!['RNCAsyncStorage', 'RNCSafeAreaContext', 'IntlLocalize', 'RNCClipboard'].includes(adapter)) adapter = undefined;

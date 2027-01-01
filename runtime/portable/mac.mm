@@ -15,6 +15,14 @@
 #include <stdexcept>
 
 namespace {
+float parseMacDim(const char *key, float fallback) {
+  const char *raw = getenv(key);
+  if (!raw || !*raw) return fallback;
+  char *end = nullptr;
+  long parsed = strtol(raw, &end, 10);
+  if (!end || *end != '\0' || parsed < 200 || parsed > 4096) return fallback;
+  return float(parsed);
+}
 const char *appState(NSWindow *window) {
   if (NSApp.hidden || window.miniaturized) return "background";
   return NSApp.active && window.keyWindow ? "active" : "inactive";
@@ -158,6 +166,18 @@ std::string storagePath() {
 - (void)paint:(SkSurface *)surface drawable:(id<CAMetalDrawable>)drawable {
   compositor.compose(host->scene, *surface, metal.contentsScale);
 }
+- (void)toggleWindowLock:(id)sender {
+  windowFixed = !windowFixed;
+  if (windowFixed) {
+    self.window.styleMask &= ~NSWindowStyleMaskResizable;
+    [self.window setContentSize:initialWindowSize];
+  } else {
+    self.window.styleMask |= NSWindowStyleMaskResizable;
+  }
+  if ([sender isKindOfClass:NSMenuItem.class]) {
+    ((NSMenuItem *)sender).title = windowFixed ? @"Unlock Window Size" : @"Lock Window Size";
+  }
+}
 - (void)frame:(CADisplayLink *)sender {
   try {
     if (benchmark && submitted == 331) {
@@ -271,6 +291,28 @@ std::string storagePath() {
 }
 @end
 
+NSSize unikitMacWindowSize() {
+  float width = 800, height = 600;
+  NSDictionary *viewport = [NSBundle.mainBundle objectForInfoDictionaryKey:@"UniKitViewport"];
+  if ([viewport isKindOfClass:NSDictionary.class]) {
+    NSNumber *w = viewport[@"width"], *h = viewport[@"height"];
+    if ([w isKindOfClass:NSNumber.class] && w.floatValue >= 200 && w.floatValue <= 4096) width = w.floatValue;
+    if ([h isKindOfClass:NSNumber.class] && h.floatValue >= 200 && h.floatValue <= 4096) height = h.floatValue;
+  }
+  return NSMakeSize(parseMacDim("UNIKIT_WINDOW_WIDTH", width), parseMacDim("UNIKIT_WINDOW_HEIGHT", height));
+}
+
+bool unikitMacWindowFixed() {
+  const char *raw = getenv("UNIKIT_WINDOW_FIXED");
+  if (raw && *raw) return std::string_view(raw) == "1" || std::string_view(raw) == "true";
+  NSDictionary *viewport = [NSBundle.mainBundle objectForInfoDictionaryKey:@"UniKitViewport"];
+  if ([viewport isKindOfClass:NSDictionary.class]) {
+    NSNumber *fixed = viewport[@"fixed"];
+    if ([fixed isKindOfClass:NSNumber.class]) return fixed.boolValue;
+  }
+  return false;
+}
+
 int runMacApp(int argc, const char *const *argv, Class viewClass, WindowFactory create) {
   @autoreleasepool {
     try {
@@ -279,6 +321,14 @@ int runMacApp(int argc, const char *const *argv, Class viewClass, WindowFactory 
       [NSApplication sharedApplication];
       if (!NSScreen.screens.count) throw std::runtime_error("A macOS graphical session is required");
       [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+      NSSize initialSize = unikitMacWindowSize();
+      bool fixed = unikitMacWindowFixed();
+      if (NSScreen *screen = NSScreen.mainScreen) {
+        NSRect visible = screen.visibleFrame;
+        if (visible.size.width >= 200 && initialSize.width > visible.size.width) initialSize.width = visible.size.width;
+        if (visible.size.height >= 200 && initialSize.height > visible.size.height - 28)
+          initialSize.height = std::max<CGFloat>(200, visible.size.height - 28);
+      }
       NSMenu *menu = [NSMenu new];
       NSMenu *app = [[NSMenu alloc] initWithTitle:@"UniKit"];
       [app addItemWithTitle:@"Close Window" action:@selector(performClose:) keyEquivalent:@"w"];
@@ -292,14 +342,23 @@ int runMacApp(int argc, const char *const *argv, Class viewClass, WindowFactory 
       [edit addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
       [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
       [menu addItemWithTitle:@"Edit" action:nil keyEquivalent:@""].submenu = edit;
+      NSMenu *viewMenu = [[NSMenu alloc] initWithTitle:@"View"];
+      NSMenuItem *lockItem = [[NSMenuItem alloc] initWithTitle:fixed ? @"Unlock Window Size" : @"Lock Window Size"
+          action:@selector(toggleWindowLock:) keyEquivalent:@"L"];
+      lockItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+      [viewMenu addItem:lockItem];
+      [menu addItemWithTitle:@"View" action:nil keyEquivalent:@""].submenu = viewMenu;
       NSApp.mainMenu = menu;
-      auto rect = NSMakeRect(0, 0, 800, 600);
-      auto window = [[NSWindow alloc] initWithContentRect:rect
-          styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable
-          backing:NSBackingStoreBuffered defer:NO];
+      auto rect = NSMakeRect(0, 0, initialSize.width, initialSize.height);
+      NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
+      if (!fixed) mask |= NSWindowStyleMaskResizable;
+      auto window = [[NSWindow alloc] initWithContentRect:rect styleMask:mask backing:NSBackingStoreBuffered defer:NO];
       window.releasedWhenClosed = NO;
       window.title = [NSString stringWithUTF8String:argv[3]];
       DesktopView *view = [[viewClass alloc] initWithFrame:rect];
+      view->windowFixed = fixed;
+      view->initialWindowSize = initialSize;
+      lockItem.target = view;
       view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
       [window.contentView addSubview:view];
       window.delegate = view;

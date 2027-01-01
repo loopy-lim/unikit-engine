@@ -10,6 +10,7 @@ import {digest, json} from './project.mjs';
 import {signHermesUpdate, updateKey, updates} from './updates.mjs';
 import {launchWindows} from './runtime.mjs';
 import {bundlePortableApp as bundleMacApp} from './portable-bundle.mjs';
+import {compileSwiftModules, discoverSwiftModules} from './swift-modules.mjs';
 
 const init = fileURLToPath(new URL('../runtime/portable/init.js', import.meta.url));
 const prebuilt = fileURLToPath(new URL('../prebuilt/', import.meta.url));
@@ -56,14 +57,20 @@ export function compileHermes(dir, source) {
 export async function macos(p, engine = macEngine, modules = []) {
   const host = macHost(engine);
   if (modules.length && engine !== 'bun') throw new Error('--module requires Bun');
+  const discovered = discoverSwiftModules(p.root, 'macos');
+  const compiledSwift = discovered.length ? compileSwiftModules(discovered) : [];
+  p.swiftModules = compiledSwift;
+  const swiftEnv = compiledSwift.length
+    ? {UNIKIT_SWIFT_MODULES: compiledSwift.map(mod => mod.dylib).join(':')}
+    : undefined;
   const dir = mkdtempSync(join(tmpdir(), 'unikit-macos-'));
   try {
     const out = await bundleMacApp(p, dir, engine);
     if (engine === 'bun') {
-      await launchWindows(p, 'bun', undefined, start => start([join(portable, 'bun.mjs'), host, init, out, p.app, ...modules]));
+      await launchWindows(p, 'bun', undefined, start => start([join(portable, 'bun.mjs'), host, init, out, p.app, ...modules], swiftEnv));
     } else {
       const args = engine === 'jsc' ? [init, out] : compileHermes(dir, out);
-      await launchWindows(p, host, undefined, start => start([...args, p.app]));
+      await launchWindows(p, host, undefined, start => start([...args, p.app], swiftEnv));
     }
   } finally {
     rmSync(dir, {recursive: true, force: true});
@@ -106,6 +113,19 @@ export async function patchMacApp(p, output = join(p.root, 'dist'), version, key
   if (config.format !== 'UKHBC001') throw new Error('Build Hermes with --update-key first');
   const dir = mkdtempSync(join(tmpdir(), 'unikit-patch-'));
   try {
+    const discoveredSwift = discoverSwiftModules(p.root, 'macos');
+    const compiledSwift = discoveredSwift.length ? compileSwiftModules(discoveredSwift) : [];
+    const swiftDir = join(bundle, 'Contents/Frameworks/SwiftModules');
+    const installedSwift = existsSync(swiftDir)
+      ? readdirSync(swiftDir).filter(file => file.endsWith('.dylib')).sort()
+      : [];
+    const expectedSwift = compiledSwift.map(mod => `lib${mod.module}.dylib`).sort();
+    if (installedSwift.length !== expectedSwift.length ||
+        installedSwift.some((name, idx) => name !== expectedSwift[idx]) ||
+        compiledSwift.some(mod => !readFileSync(join(swiftDir, `lib${mod.module}.dylib`)).equals(readFileSync(mod.dylib)))) {
+      throw new Error('Swift module changes require a new app build');
+    }
+    if (compiledSwift.length) p.swiftModules = compiledSwift;
     const source = await bundleMacApp(p, dir, config.engine);
     for (const file of readdirSync(dir, {recursive: true})) {
       if (!file.startsWith('assets/') || !lstatSync(join(dir, file)).isFile()) continue;
@@ -132,11 +152,28 @@ function writeInfo(p, id, contents, minimum, engine, publicKey) {
     CFBundleName: p.app, CFBundleDisplayName: p.app, CFBundleVersion: '1', CFBundleShortVersionString: version,
     LSMinimumSystemVersion: minimum, NSHighResolutionCapable: true, UniKitApp: p.app,
   };
+  if (p.swiftModules?.some(mod => mod.module === 'UniKitCamera' || mod.frameworks?.includes('AVFoundation'))) {
+    info.NSCameraUsageDescription = `${p.app} uses the camera.`;
+  }
+  if (p.viewport) {
+    info.UniKitViewport = {
+      width: p.viewport.width,
+      height: p.viewport.height,
+      fixed: Boolean(p.viewport.fixed),
+      ...(p.viewport.persona && {persona: p.viewport.persona}),
+      ...(p.viewport.idiom && {idiom: p.viewport.idiom}),
+      ...(p.viewport.safeArea && {safeArea: p.viewport.safeArea}),
+    };
+  }
   if (publicKey && engine.startsWith('hermes')) {
     const resources = join(contents, 'Resources');
-    const files = ['MacOS/rn-host', 'Frameworks/libhermesvm.dylib', 'Resources/init.hbc', 'Resources/app.bundle.hbc'];
+    const swiftDir = join(contents, 'Frameworks/SwiftModules');
+    const swiftFiles = existsSync(swiftDir)
+      ? readdirSync(swiftDir).filter(file => file.endsWith('.dylib')).sort().map(file => `Frameworks/SwiftModules/${file}`)
+      : [];
+    const files = ['MacOS/rn-host', 'Frameworks/libhermesvm.dylib', 'Resources/init.hbc', 'Resources/app.bundle.hbc', ...swiftFiles];
     const hashes = files.map(path => digest(readFileSync(join(contents, path))));
-    const runtime = digest(JSON.stringify([engine, p.app, id, publicKey, ...hashes]));
+    const runtime = digest(JSON.stringify([engine, p.app, id, publicKey, ...swiftFiles, ...hashes]));
     const {x} = createPublicKey(publicKey).export({format: 'jwk'});
     info.UniKitUpdateKey = Buffer.from(x, 'base64url').toString('base64');
     info.UniKitRuntime = runtime;
@@ -218,6 +255,9 @@ export async function buildMacApp(p, output = join(p.root, 'dist'), id, packageD
   let keepBackup = false;
   try {
     mkdirSync(resources, {recursive: true});
+    const discoveredSwift = discoverSwiftModules(p.root, 'macos');
+    const compiledSwift = discoveredSwift.length ? compileSwiftModules(discoveredSwift) : [];
+    p.swiftModules = compiledSwift;
     const source = await bundleMacApp(p, resources, engine);
     if (engine.startsWith('hermes')) {
       compileHermes(resources, source);
@@ -229,6 +269,13 @@ export async function buildMacApp(p, output = join(p.root, 'dist'), id, packageD
       cpSync(join(prebuilt, 'licenses'), join(resources, 'licenses'), {recursive: true});
     }
     const {minimum} = metadata ?? (engine === 'bun' ? bundleBun(host, temp, contents, p, id, publicKey, modules, aot) : relocateMacHost(host, contents));
+    if (compiledSwift.length) {
+      const swiftDir = join(contents, 'Frameworks', 'SwiftModules');
+      mkdirSync(swiftDir, {recursive: true});
+      for (const mod of compiledSwift) {
+        copyFileSync(mod.dylib, join(swiftDir, `lib${mod.module}.dylib`));
+      }
+    }
     writeInfo(p, id, contents, minimum, engine, publicKey);
     signMac(bundle);
     verify(bundle, p.app);

@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { linkEnvironment, linkTarget } from './linking.mjs';
 import { digest, inside, json, metroRequire } from './project.mjs';
+import { viewportEnv } from './viewport.mjs';
 
 const assetTypes = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'ttf', 'otf']);
 const fontTypes = new Set(['ttf', 'otf']);
@@ -91,7 +92,8 @@ export function hostEnvironment(source, initialURL) {
 export function appEnvironment(p, scheme) {
   return {
     FB_APP: p.app, FB_STORAGE_PATH: join(p.data, 'storage.sqlite'), FB_NATIVE_ANIMATED: '1',
-    ...linkEnvironment(p, scheme), ...(p.notifications === true ? { FB_ALLOW_NOTIFICATIONS: '1' } : {}),
+    ...linkEnvironment(p, scheme), ...viewportEnv(p.viewport),
+    ...(p.notifications === true ? { FB_ALLOW_NOTIFICATIONS: '1' } : {}),
   };
 }
 

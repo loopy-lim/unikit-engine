@@ -209,6 +209,18 @@ struct ClipboardEdit {
     cut: bool,
 }
 
+fn window_dimension(key: &str, default: u32) -> u32 {
+    std::env::var(key)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|v| (1..=16384).contains(v))
+        .unwrap_or(default)
+}
+
+fn window_fixed() -> bool {
+    matches!(std::env::var("UNIKIT_WINDOW_FIXED").as_deref(), Ok("1") | Ok("true"))
+}
+
 struct Display {
     window: Rc<Window>,
     surface: Surface<Rc<Window>, Rc<Window>>,
@@ -224,18 +236,26 @@ struct Display {
     next_frame: Option<Instant>,
     clipboard_serial: u64,
     clipboard_edit: Option<ClipboardEdit>,
+    fixed: bool,
+    initial_size: LogicalSize<u32>,
     revision: u64,
 }
 
 impl Display {
     fn new(events: &ActiveEventLoop) -> Result<Self> {
         let title = std::env::args().nth(1).unwrap_or_else(|| "UniKit".into());
+        let initial_size = LogicalSize::new(
+            window_dimension("UNIKIT_WINDOW_WIDTH", 800),
+            window_dimension("UNIKIT_WINDOW_HEIGHT", 600),
+        );
+        let fixed = window_fixed();
         let attributes = Window::default_attributes()
             .with_visible(
                 std::env::args_os().nth(3).as_deref() != Some(std::ffi::OsStr::new("--hidden")),
             )
             .with_title(title)
-            .with_inner_size(LogicalSize::new(800, 600));
+            .with_inner_size(initial_size)
+            .with_resizable(!fixed);
         let window = Rc::new(events.create_window(attributes)?);
         let context = Context::new(window.clone())?;
         let surface = Surface::new(&context, window.clone())?;
@@ -254,6 +274,8 @@ impl Display {
             next_frame: None,
             clipboard_serial: 0,
             clipboard_edit: None,
+            fixed,
+            initial_size,
             revision: 0,
         };
         if let Some(root) = std::env::var_os("UNIKIT_IMAGE_CACHE") {
@@ -642,6 +664,22 @@ impl Display {
                 is_synthetic: false,
                 ..
             } if event.state == ElementState::Pressed => {
+                let primary = if cfg!(target_os = "macos") {
+                    self.modifiers.super_key()
+                } else {
+                    self.modifiers.control_key() && !self.modifiers.alt_key()
+                };
+                if primary
+                    && self.modifiers.shift_key()
+                    && matches!(&event.logical_key, WinitKey::Character(c) if c.eq_ignore_ascii_case("l"))
+                {
+                    self.fixed = !self.fixed;
+                    self.window.set_resizable(!self.fixed);
+                    if self.fixed {
+                        let _ = self.window.request_inner_size(self.initial_size);
+                    }
+                    return Ok(());
+                }
                 if self.ready
                     && let Some(key) = key_from_winit(&event, self.modifiers)
                 {

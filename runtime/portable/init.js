@@ -71,8 +71,17 @@
     if (focused !== (state === 'active')) events?.emit('appStateFocusChange', !focused);
   };
   const osVersion = globalThis.__unikitOSVersion;
-  const systemName = globalThis.__unikitSystemName ?? 'macOS';
+  const hostSystem = globalThis.__unikitSystemName ?? 'macOS';
+  const profile = globalThis.__unikitProfile;
+  const idiomOverride = globalThis.__unikitInterfaceIdiom;
+  const defaultInsets = globalThis.__unikitSafeAreaInsets ?? null;
+  const systemName = profile === 'ios' ? 'iOS' : hostSystem;
+  const reportedOsVersion = profile === 'ios' ? '18.0' : osVersion;
+  const interfaceIdiom = idiomOverride ?? (profile === 'ios' ? 'phone' : hostSystem === 'Linux' ? 'desktop' : 'mac');
   delete globalThis.__unikitSystemName;
+  delete globalThis.__unikitProfile;
+  delete globalThis.__unikitInterfaceIdiom;
+  delete globalThis.__unikitSafeAreaInsets;
   let systemScheme = globalThis.__unikitDark ? 'dark' : 'light';
   delete globalThis.__unikitOSVersion;
   delete globalThis.__unikitDark;
@@ -149,7 +158,7 @@
       return new NumberFormat(locales, options).format(Number.prototype.valueOf.call(this));
     };
   }
-  if (systemName === 'Linux' && globalThis.__unikitNative?.invokeTyped) {
+  if (hostSystem === 'Linux' && globalThis.__unikitNative?.invokeTyped) {
     const bridge = globalThis.__unikitNative;
     nativeModuleProxy.Clipboard ??= {
       async getString() { return bridge.invokeTyped('clipboardRead', {}).text; },
@@ -270,8 +279,14 @@
       }
     };
   }
+  const macCanOpenURL = globalThis.__unikitCanOpenURL;
+  const macOpenURL = globalThis.__unikitOpenURL;
+  const macOpenSettings = globalThis.__unikitOpenSettings;
+  delete globalThis.__unikitCanOpenURL;
+  delete globalThis.__unikitOpenURL;
+  delete globalThis.__unikitOpenSettings;
   globalThis.__windowSize = (width, height, scale, insets) => {
-    windowInsets = insets ?? {top: 0, left: 0, right: 0, bottom: 0};
+    windowInsets = insets ?? defaultInsets ?? {top: 0, left: 0, right: 0, bottom: 0};
     const size = {width: width * scale, height: height * scale, scale, fontScale: 1};
     dimensions = {windowPhysicalPixels: size, screenPhysicalPixels: size};
     factories.get('RCTDeviceEventEmitter')?.().emit('didUpdateDimensions', dimensions);
@@ -279,7 +294,7 @@
   Object.assign(nativeModuleProxy, {
     PlatformConstants: {getConstants: () => ({
       reactNativeVersion: {major: 0, minor: 89, patch: 1, prerelease: null},
-      osVersion, systemName, interfaceIdiom: systemName === 'Linux' ? 'desktop' : 'mac', forceTouchAvailable: false, isTesting: false,
+      osVersion: reportedOsVersion, systemName, interfaceIdiom, forceTouchAvailable: false, isTesting: false,
     })},
     Appearance: {
       getColorScheme,
@@ -299,21 +314,30 @@
     LinkingManager: {
       async getInitialURL() { return initialURL; },
       async canOpenURL(url) {
-        if (systemName === 'Linux' && globalThis.__unikitNative?.invokeTyped) {
+        if (hostSystem === 'Linux' && globalThis.__unikitNative?.invokeTyped) {
           return Boolean(globalThis.__unikitNative.invokeTyped('linkingCanOpenUrl', {url}).ok);
         }
+        if (macCanOpenURL) return Boolean(macCanOpenURL(String(url)));
         return false;
       },
       async openURL(url) {
-        if (systemName === 'Linux' && globalThis.__unikitNative?.invokeTyped) {
+        if (hostSystem === 'Linux' && globalThis.__unikitNative?.invokeTyped) {
           globalThis.__unikitNative.invokeTyped('linkingOpenUrl', {url});
+          return;
+        }
+        if (macOpenURL) {
+          if (!macOpenURL(String(url))) throw new Error(`Unable to open URL: ${url}`);
           return;
         }
         throw new Error('Linking.openURL is unavailable on this host');
       },
       async openSettings() {
-        if (systemName === 'Linux' && globalThis.__unikitNative?.invokeTyped) {
+        if (hostSystem === 'Linux' && globalThis.__unikitNative?.invokeTyped) {
           globalThis.__unikitNative.invokeTyped('linkingOpenSettings', {});
+          return;
+        }
+        if (macOpenSettings) {
+          if (!macOpenSettings()) throw new Error('Unable to open system settings');
           return;
         }
         throw new Error('Linking.openSettings is unavailable on this host');
@@ -337,8 +361,8 @@
       },
     },
     StatusBarManager: {
-      getConstants: () => ({HEIGHT: 0}), getVerticalBarEdge: () => 'top',
-      getHeight: callback => callback({height: 0}),
+      getConstants: () => ({HEIGHT: windowInsets?.top ?? defaultInsets?.top ?? 0}), getVerticalBarEdge: () => 'top',
+      getHeight: callback => callback({height: windowInsets?.top ?? defaultInsets?.top ?? 0}),
       setStyle() {}, setHidden() {}, addListener() {}, removeListeners() {},
     },
     ExceptionsManager: {

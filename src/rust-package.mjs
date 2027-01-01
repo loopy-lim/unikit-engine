@@ -12,6 +12,8 @@ import {bundlePortableApp} from './portable-bundle.mjs';
 import {digest, json, project} from './project.mjs';
 import {validPackageId} from './package.mjs';
 import {launchRust, runRust, rustHost} from './rust.mjs';
+import {resolveViewport, viewportCmdExports, viewportShellExports} from './viewport.mjs';
+import {compileSwiftModules, compileSwiftRunner, discoverSwiftModules} from './swift-modules.mjs';
 
 const mobile = target => target === 'ios' || target === 'android';
 const suffix = target => target === 'ios' ? '.app' : target === 'android' ? '.apk' : '';
@@ -38,7 +40,8 @@ async function stageRuntime(dir, p, id) {
     if (p.desktopFabric) {
       for (const file of ['unikit-fabric', 'unikit-hermes', ...fabricLicenses]) copyFileSync(join(source, file), join(dir, file));
       if (!id) return;
-      const env = 'export UNIKIT_CLAY_LIBRARY="$PWD/clay-sdk/lib/liblynx.so" UNIKIT_CLAY_ICU="$PWD/clay-sdk/data/icudtl.dat"\n';
+      const env = viewportShellExports(p.viewport) +
+        'export UNIKIT_CLAY_LIBRARY="$PWD/clay-sdk/lib/liblynx.so" UNIKIT_CLAY_ICU="$PWD/clay-sdk/data/icudtl.dat"\n';
       return writeFileSync(join(dir, 'start'), fabricStart('unikit-fabric', p, id, env), {mode: 0o755});
     }
   }
@@ -46,7 +49,7 @@ async function stageRuntime(dir, p, id) {
     const source = p.pluginDir ?? dirname(rustHost('unikit-skia'));
     for (const file of ['unikit-skia', ...fabricLicenses, 'SKIA-LICENSE']) copyFileSync(join(source, file), join(dir, file));
     if (!id) return;
-    return writeFileSync(join(dir, 'start'), fabricStart('unikit-skia', p, id), {mode: 0o755});
+    return writeFileSync(join(dir, 'start'), fabricStart('unikit-skia', p, id, viewportShellExports(p.viewport)), {mode: 0o755});
   }
   for (const name of [clay ? 'unikit-clay' : 'unikit-engine', 'unikit-network']) {
     const source = rustHost(name);
@@ -65,11 +68,19 @@ async function stageRuntime(dir, p, id) {
   mkdirSync(join(dir, 'src'));
   mkdirSync(join(dir, 'runtime/portable'), {recursive: true});
   const extra = clay ? ['clay-sdk.mjs', 'clay-tree.mjs'] : [];
-  for (const file of [...extra, 'rust.mjs', 'rust-fabric.mjs', 'rust-observers.mjs', 'rust-access.mjs', 'rust-linking.mjs', 'rust-storage.mjs', 'rust-network.mjs', 'rust-images.mjs', 'rust-performance.mjs', 'rust-clipboard.mjs', 'rust-start.mjs']) {
+  for (const file of [...extra, 'viewport.mjs', 'rust-swift.mjs', 'rust.mjs', 'rust-fabric.mjs', 'rust-observers.mjs', 'rust-access.mjs', 'rust-linking.mjs', 'rust-storage.mjs', 'rust-network.mjs', 'rust-images.mjs', 'rust-performance.mjs', 'rust-clipboard.mjs', 'rust-start.mjs']) {
     copyFileSync(new URL(file, import.meta.url), join(dir, 'src', file));
   }
   copyFileSync(new URL('../runtime/portable/init.js', import.meta.url), join(dir, 'runtime/portable/init.js'));
-  if (win) writeFileSync(join(dir, 'start.cmd'), '@echo off\r\n"%~dp0node.exe" "%~dp0src\\rust-start.mjs"\r\n');
+  if (p.swiftRunner && p.swiftDylibs?.length) {
+    const swiftDir = join(dir, 'swift-modules');
+    mkdirSync(swiftDir, {recursive: true});
+    copyFileSync(p.swiftRunner, join(swiftDir, 'unikit-swift-runner'));
+    for (const dylib of p.swiftDylibs) copyFileSync(dylib, join(swiftDir, basename(dylib)));
+  }
+  const standaloneEnv = viewportShellExports(p.viewport);
+  const standaloneCmdEnv = viewportCmdExports(p.viewport);
+  if (win) writeFileSync(join(dir, 'start.cmd'), `@echo off\r\n${standaloneCmdEnv}"%~dp0node.exe" "%~dp0src\\rust-start.mjs"\r\n`);
   else writeFileSync(join(dir, 'start'), `#!/bin/sh
 set -eu
 CDPATH=
@@ -80,7 +91,7 @@ while [ -L "$file" ]; do
   case "$target" in /*) file=$target ;; *) file=$(dirname "$file")/$target ;; esac
 done
 cd -P "$(dirname "$file")"
-exec ./node ./src/rust-start.mjs
+${standaloneEnv}exec ./node ./src/rust-start.mjs
 `, {mode: 0o755});
 }
 
@@ -123,10 +134,23 @@ async function make(p, target, id, output, packaging) {
     else if (mobile(target)) await buildMobile(p, target, file, id);
     else {
       mkdirSync(file);
+      if (p.swiftModules?.length) {
+        const compiled = compileSwiftModules(p.swiftModules);
+        p.swiftModules = compiled;
+        p.swiftRunner = compileSwiftRunner();
+        p.swiftDylibs = compiled.map(mod => mod.dylib);
+      }
       await bundlePortableApp(p, file, p.desktopFabric ? 'hermes' : 'jsc');
       if (p.desktopFabric) copyFileSync(new URL('../runtime/portable/init.js', import.meta.url), join(file, 'init.js'));
       if (packaging || p.pluginKey) await stageRuntime(file, p, packaging ? id : undefined);
       writeFileSync(join(file, 'runtime.json'), JSON.stringify({app: p.app, id, target, arch: process.arch, packaging, engine: p.engine,
+        ...(p.viewport && {viewport: p.viewport}),
+        ...(p.swiftDylibs?.length && {
+          swiftModules: packaging
+            ? p.swiftDylibs.map(dylib => basename(dylib))
+            : p.swiftDylibs,
+          swiftRunner: packaging ? 'unikit-swift-runner' : p.swiftRunner,
+        }),
         ...(p.desktopFabric && packaging && target === 'linux' && {files: readdirSync(file, {recursive: true})
           .filter(path => lstatSync(join(file, path)).isFile()).sort()}),
         ...(p.desktopFabric && {runtime: 'hermes-fabric', pluginKey: p.pluginKey})}));
@@ -153,6 +177,7 @@ export async function rustCommand(command, directory, values, target, host) {
   const packaging = command === 'package';
   const fabric = clay && mobile(target) && !values.standalone;
   const allowed = ['platform', 'engine', 'entry', 'app'];
+  if (!mobile(target)) allowed.push('viewport', 'fixed', 'resizable', 'profile', 'safe-area');
   if (clay && (mobile(target) || target === 'linux')) allowed.push('standalone');
   if ((clay && target === 'linux' && !values.standalone) || skia) allowed.push('rustra-plugin');
   if (command !== 'doctor' && (mobile(target) || packaging)) allowed.push('id');
@@ -165,6 +190,7 @@ export async function rustCommand(command, directory, values, target, host) {
   const desktopFabric = target === 'linux' && (skia || clay && !values.standalone);
   const p = project(directory, {...values, platform: [target], nativeBuild: fabric, desktopFabric});
   p.platform = target;
+  p.viewport = resolveViewport(values);
   if (clay || skia) p.engine = values.engine;
   if (desktopFabric) p.desktopFabric = true;
   if (fabric) {
@@ -177,6 +203,10 @@ export async function rustCommand(command, directory, values, target, host) {
   } else if (command !== 'run' || values['rustra-plugin']) {
     p.nativePackages = nativePackages(p.root, target, p.desktopFabric ? 'hermes-fabric' : p.engine);
     if (p.desktopFabric && (command === 'doctor' || values['rustra-plugin'])) rustraPlugins(p, values['rustra-plugin']);
+    if (target === 'macos') {
+      const swiftModules = discoverSwiftModules(p.root, 'macos');
+      if (swiftModules.length) p.swiftModules = swiftModules;
+    }
   }
   if (values.app !== undefined) p.explicitApp = true;
   const id = values.id?.[0] ?? `dev.unikit.app${digest(p.root + '\0' + p.app).slice(0, 16)}`;
@@ -214,7 +244,15 @@ export async function rustCommand(command, directory, values, target, host) {
   }
   process.chdir(p.root);
   if (command === 'dev') {
-    if (!mobile(target)) return runRust(p);
+    if (!mobile(target)) {
+      if (p.swiftModules?.length) {
+        const compiled = compileSwiftModules(p.swiftModules);
+        p.swiftModules = compiled;
+        p.swiftRunner = compileSwiftRunner();
+        p.swiftDylibs = compiled.map(mod => mod.dylib);
+      }
+      return runRust(p);
+    }
     const tmp = mkdtempSync(join(tmpdir(), 'unikit-run-'));
     try {
       const file = join(tmp, `app${suffix(target)}`);
@@ -248,13 +286,22 @@ export async function rustCommand(command, directory, values, target, host) {
     if ((info.engine ?? 'rust') !== (p.engine ?? 'rust') || (info.runtime === 'hermes-fabric') !== !!p.desktopFabric) throw new Error('Incompatible rendering engine');
     if (info.app !== p.app || info.arch !== process.arch || info.target !== target || !validPackageId(info.id)) throw new Error(`Incompatible ${engine} build`);
     if (info.pluginKey !== p.pluginKey) throw new Error('Incompatible Rustra plugins: use the same --rustra-plugin options as build');
+    const effectiveViewport = p.viewport ?? info.viewport ?? null;
+    const swiftProps = info.swiftModules?.length && info.swiftRunner
+      ? {
+          swiftRunner: info.packaging ? join(output, 'swift-modules', info.swiftRunner) : info.swiftRunner,
+          swiftDylibs: info.packaging
+            ? info.swiftModules.map(name => join(output, 'swift-modules', name))
+            : info.swiftModules,
+        }
+      : {};
     if (!info.packaging) {
-      if (p.pluginKey) return launchRust(p, output, output);
+      if (p.pluginKey) return launchRust({...p, viewport: effectiveViewport, ...swiftProps}, output, output);
       await prepareRuntime(target, clay, p.desktopFabric, p);
-      return launchRust(p, output);
+      return launchRust({...p, viewport: effectiveViewport, ...swiftProps}, output);
     }
     const base = isAbsolute(process.env.XDG_DATA_HOME || '') ? process.env.XDG_DATA_HOME : join(homedir(), '.local/share');
-    return launchRust({...p, data: join(base, 'unikit-desktop', info.id)}, output, output);
+    return launchRust({...p, viewport: effectiveViewport, ...swiftProps, data: join(base, 'unikit-desktop', info.id)}, output, output);
   }
   if (output) await make(p, target, id, output, packaging);
   else {

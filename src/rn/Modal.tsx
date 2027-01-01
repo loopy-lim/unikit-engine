@@ -54,13 +54,18 @@ function Surface({transparent, backdropColor, children, testID, presentationStyl
     ? {transform: [{translateY: progress.interpolate({inputRange: [0, 1], outputRange: [sceneHeight, 0]})}]}
     : animationType === 'fade' ? {opacity: progress} : null;
   const sheet = presentationStyle === 'formSheet' || presentationStyle === 'pageSheet';
+  const compactSheet = sheet && width > 0 && width <= 500;
   const backdrop = transparent ? 'transparent' : backdropColor ?? (sheet ? 'rgba(0,0,0,0.4)' : 'white');
-  const sheetWidth = presentationStyle === 'formSheet'
-    ? Math.min(540, Math.max(240, width - 48))
-    : Math.min(720, Math.max(240, width - 48));
-  const sheetHeight = presentationStyle === 'formSheet'
-    ? Math.min(620, Math.max(240, height - 48))
-    : Math.min(760, Math.max(240, height - 48));
+  const sheetWidth = compactSheet
+    ? width
+    : presentationStyle === 'formSheet'
+      ? Math.min(540, Math.max(240, width - 48))
+      : Math.min(720, Math.max(240, width - 48));
+  const sheetHeight = compactSheet
+    ? Math.max(240, height - 48)
+    : presentationStyle === 'formSheet'
+      ? Math.min(620, Math.max(240, height - 48))
+      : Math.min(760, Math.max(240, height - 48));
   const onLayout = (event: any) => {
     if (!shown.current) {
       shown.current = true;
@@ -78,9 +83,13 @@ function Surface({transparent, backdropColor, children, testID, presentationStyl
         onLayout={onLayout}
         style={[StyleSheet.absoluteFill, {backgroundColor: sheet ? backdrop : transparent ? 'transparent' : backdropColor ?? 'white'}, motion]}>
         {sheet ? (
-          <View style={{flex: 1, alignItems: 'center', justifyContent: 'center'}}>
+          <View style={{flex: 1, alignItems: 'center', justifyContent: compactSheet ? 'flex-end' : 'center'}}>
             <View style={{
-              width: sheetWidth, height: sheetHeight, borderRadius: 16, overflow: 'hidden',
+              width: sheetWidth, height: sheetHeight,
+              borderTopLeftRadius: 16, borderTopRightRadius: 16,
+              borderBottomLeftRadius: compactSheet ? 0 : 16,
+              borderBottomRightRadius: compactSheet ? 0 : 16,
+              overflow: 'hidden',
               backgroundColor: transparent ? 'transparent' : backdropColor ?? 'white',
             }}>
               {children}

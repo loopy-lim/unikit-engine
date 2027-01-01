@@ -9,6 +9,7 @@ import { build, link, run } from '../src/runtime.mjs';
 import { listenScheme } from '../src/linking.mjs';
 import { packageApp, validPackageId } from '../src/package.mjs';
 import { resolveRoute } from '../src/engine-defaults.mjs';
+import { resolveViewport } from '../src/viewport.mjs';
 
 const mac = process.platform === 'darwin';
 const platform = mac ? 'macos' : process.platform === 'win32' ? 'windows' : process.platform;
@@ -26,6 +27,7 @@ ${name} doctor       Check the project and runtime
 
 Defaults: dev, current folder, current OS. No UniKit config file.
 Overrides: --platform macos|linux|windows, --entry FILE, --app NAME
+Viewport: --viewport phone|phone-se|phone-max|tablet|desktop|WxH, --fixed|--resizable, --profile desktop|ios|ios-phone|ios-pad, --safe-area none|iphone|T,R,B,L
 Skia: default on Linux x64 in the source checkout
 Clay: default in the source checkout on macOS arm64/x64 and Windows x64; --engine clay selects it on Linux x64
 Linux x64 Skia and Clay: RN Fabric on Hermes with Rustra.
@@ -70,6 +72,8 @@ async function main() {
     platform: { type: 'string', multiple: true }, inspect: { type: 'boolean', multiple: true },
     engine: { type: 'string' }, module: { type: 'string', multiple: true },
     'rustra-plugin': { type: 'string', multiple: true },
+    viewport: { type: 'string' }, fixed: { type: 'boolean' }, resizable: { type: 'boolean' },
+    profile: { type: 'string' }, 'safe-area': { type: 'string' },
     'update-key': { type: 'string' }, update: { type: 'string' },
     'sign-key': { type: 'string' }, version: { type: 'string' },
     id: { type: 'string', multiple: true }, output: { type: 'string', multiple: true }, target: { type: 'string', multiple: true },
@@ -137,13 +141,20 @@ async function main() {
   const scheme = schemes.length ? listenScheme(schemes[0]) : undefined;
   const initialURL = urls.length ? checkedURL(urls[0], true) : undefined;
   const p = project(directory, values);
+  p.viewport = resolveViewport(values);
   if (mac) {
     if (values.inspect || values.windows || scheme || initialURL || notices.length) {
       throw new Error(usage);
     }
     const { macos, macHost, macEngine, buildMacApp, runMacApp, patchMacApp } = await import('../src/macos.mjs');
+    const { nativePackages } = await import('../src/native-packages.mjs');
     const engine = values.engine ?? (values.aot || values.module ? 'bun' : macEngine);
-    if (command === 'doctor') return console.log(JSON.stringify({ ...p, platform, engine, host: macHost(engine) }, null, 2));
+    p.nativePackages = nativePackages(p.root, 'macos', engine);
+    if (command === 'doctor') {
+      const { discoverSwiftModules } = await import('../src/swift-modules.mjs');
+      const swiftModules = discoverSwiftModules(p.root, 'macos');
+      return console.log(JSON.stringify({ ...p, ...(swiftModules.length && { swiftModules }), platform, engine, host: macHost(engine) }, null, 2));
+    }
     const key = values['update-key'] && resolve(values['update-key']);
     const update = values.update && (/^\w+:/.test(values.update) ? values.update : resolve(values.update));
     const signingKey = patch && resolve(values['sign-key']);
@@ -152,6 +163,9 @@ async function main() {
     if (command === 'dev') return macos(p, engine, values.module);
     if (command === 'run') return runMacApp(p, output, update);
     return buildMacApp(p, output, values.id?.[0], packaging, {engine, key, modules: values.module, aot: values.aot});
+  }
+  if (!mac && p.viewport) {
+    throw new Error('--viewport/--fixed/--resizable/--profile/--safe-area are not supported with Linux --engine legacy');
   }
   p.initialURL = initialURL;
   if (notices.length) {

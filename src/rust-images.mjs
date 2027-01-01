@@ -3,8 +3,25 @@ import {rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 
 const budget = 32 * 1024 * 1024;
+const maxInlineBytes = 4 * 1024 * 1024;
 const remote = uri => typeof uri === 'string' && uri.length <= 8192 && /^https?:\/\//.test(uri);
+const inlineData = uri => typeof uri === 'string' && uri.length <= 6 * 1024 * 1024 && /^data:image\/(?:png|jpeg);base64,(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/.test(uri);
 const emptyHeaders = Object.create(null);
+
+function decodeInlineImage(uri) {
+  if (!inlineData(uri)) return null;
+  const comma = uri.indexOf(',');
+  let raw;
+  try {
+    raw = atob(uri.slice(comma + 1));
+  } catch {
+    return null;
+  }
+  if (!raw.length || raw.length > maxInlineBytes) return null;
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; ++i) bytes[i] = raw.charCodeAt(i);
+  return bytes;
+}
 
 function normalizeHeaders(input) {
   if (input == null) return emptyHeaders;
@@ -32,8 +49,9 @@ export function createImages(root, download, measure, redraw, fail) {
 
 export function imageSource() {
   return `(() => {
-    const budget = ${budget}, remote = ${remote}, emptyHeaders = Object.create(null);
+    const budget = ${budget}, maxInlineBytes = ${maxInlineBytes}, remote = ${remote}, inlineData = ${inlineData}, emptyHeaders = Object.create(null);
     ${normalizeHeaders}
+    ${decodeInlineImage}
     return ${imagePipeline};
   })()`;
 }
@@ -141,9 +159,49 @@ function imagePipeline(store, download, measure, redraw, fail) {
     })();
     return entry;
   }
+  function loadInline(uri) {
+    if (closed || !store || !inlineData(uri)) return null;
+    const key = keyFor(uri, emptyHeaders);
+    const existing = entries.get(key);
+    if (existing) {
+      entries.delete(key);
+      entries.set(key, existing);
+      return existing;
+    }
+    const bytes = decodeInlineImage(uri);
+    if (!bytes || !reserve(bytes.length, 127)) return null;
+    const token = store.save(bytes);
+    const local = `unikit-image:${token}`;
+    const entry = {key, token, length: bytes.length, local, done: true, waiters: 0, cancelled: false, controller: new AbortController()};
+    used += bytes.length;
+    entries.set(key, entry);
+    entry.ready = Promise.resolve(measure(local, store.kind === 'memory' ? bytes : undefined)).then(size => {
+      if (closed || entry.cancelled || !size) {
+        if (entries.get(key) === entry) remove(key);
+        return null;
+      }
+      return size;
+    }).catch(() => {
+      if (entries.get(key) === entry) remove(key);
+      return null;
+    });
+    return entry;
+  }
   async function size(uri, headers) {
     if (remote(uri)) {
       const entry = load(uri, headers);
+      if (!entry) throw new Error('Unsupported or invalid image');
+      entry.waiters++;
+      try {
+        const result = await entry.ready;
+        if (!result) throw new Error('Unsupported or invalid image');
+        return result;
+      } finally {
+        entry.waiters--;
+      }
+    }
+    if (inlineData(uri) && !Object.keys(headers ?? {}).length) {
+      const entry = loadInline(uri);
       if (!entry) throw new Error('Unsupported or invalid image');
       entry.waiters++;
       try {
@@ -184,7 +242,15 @@ function imagePipeline(store, download, measure, redraw, fail) {
           const sources = node.props.source;
           if (node.name !== 'RCTImageView' || !Array.isArray(sources) || sources.length !== 1) continue;
           const source = sources[0];
-          if (!remote(source?.uri) || source.body != null || (source.method != null && source.method !== 'GET')) continue;
+          if (source?.body != null || (source?.method != null && source.method !== 'GET')) continue;
+          if (inlineData(source?.uri) && !source.headers) {
+            const entry = loadInline(source.uri);
+            if (!entry) continue;
+            next.add(entry.key);
+            node.props = {...node.props, source: [{uri: entry.local}]};
+            continue;
+          }
+          if (!remote(source?.uri)) continue;
           const entry = load(source.uri, source.headers);
           if (!entry) continue;
           next.add(entry.key);

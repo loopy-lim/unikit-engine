@@ -14,8 +14,12 @@
 #include "svg.h"
 #include <filesystem>
 #include <React/RendererCore.h>
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <exception>
 #include <fstream>
@@ -48,6 +52,7 @@ using namespace facebook::react;
 namespace jsi = facebook::jsi;
 #include "desktop-storage.h"
 #if !defined(UNIKIT_CLAY) && !defined(UNIKIT_SKIA)
+#include "swift-bridge.h"
 void installMacPlatform(jsi::Runtime &rt);
 #endif
 #ifdef UNIKIT_SKIA
@@ -196,7 +201,9 @@ struct Host::Runtime {
 #if defined(UNIKIT_SKIA) || defined(UNIKIT_CLAY)
   std::shared_ptr<DesktopLayoutDriver> layoutDriver;
 #endif
+  std::array<int, 4> safeAreaInsets = {0, 0, 0, 0};
   std::function<void()> uninstall;
+  std::function<void()> uninstallSwift;
 
   Scene &scene;
   Runtime(std::unique_ptr<jsi::Runtime> engine, Scene &scene, std::string storage,
@@ -320,6 +327,7 @@ struct Host::Runtime {
     if (worklets) worklets->stop();
 #endif
 #endif
+    if (uninstallSwift) uninstallSwift();
     if (uninstall) uninstall();
     if (scene.animations) stopAnimations(*scene.animations);
     manager->unregisterCommitHook(layout);
@@ -413,7 +421,7 @@ struct Host::Runtime {
       if (v.componentHandle != DesktopProvider::Handle()) continue;
       auto frame = v.layoutMetrics.frame;
       if (change.type == ShadowViewMutation::Update && frame == change.oldChildShadowView.layoutMetrics.frame) continue;
-      folly::dynamic insets = folly::dynamic::object("left", 0)("top", 0)("right", 0)("bottom", 0);
+      folly::dynamic insets = folly::dynamic::object("top", safeAreaInsets[0])("right", safeAreaInsets[1])("bottom", safeAreaInsets[2])("left", safeAreaInsets[3]);
       folly::dynamic rect = folly::dynamic::object("x", frame.origin.x)("y", frame.origin.y)("width", frame.size.width)("height", frame.size.height);
       v.eventEmitter->dispatchEvent("insetsChange", folly::dynamic::object("insets", insets)("frame", rect)("verticalCornerAdaptedInsets", insets));
     }
@@ -491,10 +499,45 @@ Host::Host(std::unique_ptr<jsi::Runtime> engine, const char *init, const char *b
 #if !defined(UNIKIT_CLAY) && !defined(UNIKIT_SKIA)
     installMacPlatform(r.rt);
 #endif
+    if (const char *profile = std::getenv("UNIKIT_IOS_PROFILE"); profile && std::string_view(profile) == "ios") {
+      r.rt.global().setProperty(r.rt, "__unikitProfile", jsi::String::createFromAscii(r.rt, "ios"));
+    }
+    if (const char *idiom = std::getenv("UNIKIT_INTERFACE_IDIOM"); idiom &&
+        (std::string_view(idiom) == "phone" || std::string_view(idiom) == "pad" ||
+         std::string_view(idiom) == "desktop" || std::string_view(idiom) == "mac")) {
+      r.rt.global().setProperty(r.rt, "__unikitInterfaceIdiom", jsi::String::createFromAscii(r.rt, idiom));
+    }
+    if (const char *rawInsets = std::getenv("UNIKIT_SAFE_AREA_INSETS"); rawInsets && *rawInsets) {
+      int t = 0, ri = 0, b = 0, l = 0;
+      char extra = 0;
+      if (std::sscanf(rawInsets, "%d,%d,%d,%d%c", &t, &ri, &b, &l, &extra) == 4 &&
+          t >= 0 && t <= 256 && ri >= 0 && ri <= 256 && b >= 0 && b <= 256 && l >= 0 && l <= 256) {
+        r.safeAreaInsets = {t, ri, b, l};
+        jsi::Object insetsObj(r.rt);
+        insetsObj.setProperty(r.rt, "top", t);
+        insetsObj.setProperty(r.rt, "right", ri);
+        insetsObj.setProperty(r.rt, "bottom", b);
+        insetsObj.setProperty(r.rt, "left", l);
+        r.rt.global().setProperty(r.rt, "__unikitSafeAreaInsets", std::move(insetsObj));
+      }
+    } else if (r.rt.global().hasProperty(r.rt, "__unikitSafeAreaInsets")) {
+      auto insetsVal = r.rt.global().getProperty(r.rt, "__unikitSafeAreaInsets");
+      if (insetsVal.isObject()) {
+        auto obj = insetsVal.asObject(r.rt);
+        auto readEdge = [&](const char *k) {
+          auto v = obj.getProperty(r.rt, k);
+          return v.isNumber() ? std::clamp(int(v.getNumber()), 0, 256) : 0;
+        };
+        r.safeAreaInsets = {readEdge("top"), readEdge("right"), readEdge("bottom"), readEdge("left")};
+      }
+    }
     auto global = r.rt.global();
     bool compiled = global.hasProperty(r.rt, "__unikitAotEntry");
     if (compiled) global.getPropertyAsFunction(r.rt, "__unikitAotInit").call(r.rt);
     else load(r.rt, init);
+#if !defined(UNIKIT_CLAY) && !defined(UNIKIT_SKIA)
+    r.uninstallSwift = installMacSwiftModules(r.rt, r.queue);
+#endif
     r.rt.global().getPropertyAsFunction(r.rt, "__appState").call(r.rt, state);
     r.dimensions(w, h, scale);
     if (source) r.rt.evaluateJavaScript(std::make_shared<jsi::StringBuffer>(std::move(*source)), bundle);

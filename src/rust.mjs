@@ -16,6 +16,8 @@ import {createNetwork} from './rust-network.mjs';
 import {createImages} from './rust-images.mjs';
 import {clipboard} from './rust-clipboard.mjs';
 import {openStorage} from './rust-storage.mjs';
+import {installSwiftNodeModules} from './rust-swift.mjs';
+import {viewportEnv, viewportFromEnv} from './viewport.mjs';
 
 const init = new URL('../runtime/portable/init.js', import.meta.url);
 const systems = {darwin: 'macOS', linux: 'Linux', win32: 'Windows'};
@@ -93,6 +95,10 @@ export function createSurface(app, code, send, onError = error => { throw error;
     imageQueries.set(id, resolve);
     send({type: 'imageSize', id, uri});
   }), fabric.redraw, onError);
+  const envViewport = viewportFromEnv();
+  const profile = options.viewport?.persona ?? envViewport.persona;
+  const interfaceIdiom = options.viewport?.idiom ?? envViewport.idiom;
+  const safeAreaInsets = options.viewport?.safeArea ?? envViewport.safeArea;
   const context = createContext({
     ...network.globals,
     ...fabric.globals,
@@ -104,8 +110,12 @@ export function createSurface(app, code, send, onError = error => { throw error;
     TextEncoder, TextDecoder, atob, btoa,
     __unikitTextInput: true,
     __unikitRandomBase64: size => randomBytes(size).toString('base64'),
-    __unikitAnimate: options.mapTree ? ops => { if (!closed) send({type: 'animated', ops}); } : undefined,
     __unikitOSVersion: osVersion,
+    __unikitSystemName: systems[process.platform],
+    ...(profile && {__unikitProfile: profile}),
+    ...(interfaceIdiom && {__unikitInterfaceIdiom: interfaceIdiom}),
+    ...(safeAreaInsets && {__unikitSafeAreaInsets: safeAreaInsets}),
+    __unikitAnimate: options.mapTree ? ops => { if (!closed) send({type: 'animated', ops}); } : undefined,
     __unikitScheduleFrame(delay) {
       clearTimeout(alarm);
       if (closed || !Number.isFinite(delay)) return;
@@ -113,14 +123,15 @@ export function createSurface(app, code, send, onError = error => { throw error;
     },
   });
   runInContext(readFileSync(init, 'utf8'), context, {filename: 'init.js'});
+  if (options.swift?.runner && options.swift?.dylibs?.length) {
+    installSwiftNodeModules(options.swift.runner, options.swift.dylibs, nativeModuleProxy);
+  }
   Object.assign(nativeModuleProxy.LinkingManager, options.linking ?? desktopLinking());
   nativeModuleProxy.ImageLoader = images.loader;
   nativeModuleProxy.NativePerformanceCxx = createPerformance(now, nativeModuleProxy.NativeMicrotasksCxx.queueMicrotask, () => {
     const stats = getHeapStatistics();
     return {usedJSHeapSize: stats.used_heap_size, totalJSHeapSize: stats.total_heap_size, jsHeapSizeLimit: stats.heap_size_limit};
   });
-  const platform = nativeModuleProxy.PlatformConstants.getConstants();
-  nativeModuleProxy.PlatformConstants.getConstants = () => ({...platform, systemName: systems[process.platform]});
   function receive(event) {
     if (closed) return;
     switch (event.type) {
@@ -333,11 +344,11 @@ async function launchFabric(p, dir, binaries) {
   const host = rustHost('unikit-fabric', binaries);
   rustHost('unikit-hermes', binaries);
   const sdk = (await import('./clay-sdk.mjs')).claySDK(binaries === p.pluginDir ? debug : binaries);
-  return launchHost(p, dir, host, {...process.env, UNIKIT_CLAY_LIBRARY: sdk.library, UNIKIT_CLAY_ICU: sdk.icu});
+  return launchHost(p, dir, host, {...process.env, ...viewportEnv(p.viewport), UNIKIT_CLAY_LIBRARY: sdk.library, UNIKIT_CLAY_ICU: sdk.icu});
 }
 
 async function launchSkia(p, dir, binaries, dev) {
-  const env = dev ? {...process.env, UNIKIT_DEV_RELOAD: '1'} : process.env;
+  const env = {...process.env, ...viewportEnv(p.viewport), ...(dev ? {UNIKIT_DEV_RELOAD: '1'} : {})};
   const rebundle = dev ? (await import('./portable-bundle.mjs')).bundlePortableApp : undefined;
   const watch = !dev ? undefined : () => watchBundle(p, dir, staging => rebundle(p, staging, 'hermes'));
   return launchHost(p, dir, rustHost('unikit-skia', binaries), env, watch);
@@ -376,13 +387,14 @@ export async function launchRust(p, dir, binaries = p.pluginDir ?? debug, dev = 
         if (Array.isArray(errors) && Object.isExtensible(errors)) errors.push(error);
       }
     };
+    const swift = p.swiftRunner && p.swiftDylibs?.length ? {runner: p.swiftRunner, dylibs: p.swiftDylibs} : undefined;
     const surface = createSurface(p.app, code, message => {
       const line = JSON.stringify(message) + '\n';
       if (Buffer.byteLength(line) > 8 * 1024 * 1024) throw new Error('Rust frame exceeds 8 MiB');
       child.stdin.write(line);
-    }, fail, {data: p.data, assets: join(dir, 'assets'), network, imageRoot, mapTree});
+    }, fail, {data: p.data, assets: join(dir, 'assets'), network, imageRoot, mapTree, viewport: p.viewport, swift});
     child = spawn(host, [p.app, join(dir, 'assets')], {cwd: p.root, stdio: ['pipe', 'pipe', 'inherit'],
-      env: {...process.env, UNIKIT_IMAGE_CACHE: imageRoot,
+      env: {...process.env, ...viewportEnv(p.viewport), UNIKIT_IMAGE_CACHE: imageRoot,
         ...(clay && {UNIKIT_CLAY_LIBRARY: sdk.library, UNIKIT_CLAY_ICU: sdk.icu})}});
     lines = createInterface({input: child.stdout});
     const exit = new Promise(resolve => {

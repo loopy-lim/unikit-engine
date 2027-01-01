@@ -57,8 +57,9 @@ napi_value start(napi_env env, napi_callback_info info) {
 #endif
   std::optional<std::string> source;
   if (!update.empty()) source = std::move(update);
+  auto size = unikitMacWindowSize();
   worker = std::make_unique<Host>(bunRuntime(env), init.c_str(), bundle.c_str(), name.c_str(),
-                                  800, 600, 1, storage, "inactive", std::move(source),
+                                  float(size.width), float(size.height), 1, storage, "inactive", std::move(source),
                                   [] { bridge.requestFrame(); }, [] { bridge.requestWork(); });
   return nullptr;
 }

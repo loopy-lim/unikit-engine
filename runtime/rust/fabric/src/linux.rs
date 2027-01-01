@@ -455,6 +455,18 @@ fn copy_rows(buffer: &mut [u32], pixels: &[u32], width: usize, initialized: bool
     }
 }
 
+fn window_dimension(key: &str, default: u32) -> u32 {
+    std::env::var(key)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|v| (1..=16384).contains(v))
+        .unwrap_or(default)
+}
+
+fn window_fixed() -> bool {
+    matches!(std::env::var("UNIKIT_WINDOW_FIXED").as_deref(), Ok("1") | Ok("true"))
+}
+
 struct Display {
     view: View,
     window: Rc<Window>,
@@ -464,19 +476,31 @@ struct Display {
     mouse: Option<PhysicalPosition<f64>>,
     down: bool,
     modifiers: ModifiersState,
+    fixed: bool,
+    initial_size: LogicalSize<u32>,
     input: SyncSender<Value>,
     next_commit: Instant,
 }
 
 impl Display {
     fn new(events: &ActiveEventLoop, title: &str, input: SyncSender<Value>) -> Result<Self> {
+        let initial_size = LogicalSize::new(
+            window_dimension("UNIKIT_WINDOW_WIDTH", 800),
+            window_dimension("UNIKIT_WINDOW_HEIGHT", 600),
+        );
+        let fixed = window_fixed();
         let attrs = Window::default_attributes()
             .with_title(title)
-            .with_inner_size(LogicalSize::new(800, 600));
+            .with_inner_size(initial_size)
+            .with_resizable(!fixed);
         let window = Rc::new(events.create_window(attrs)?);
         let context = Context::new(window.clone())?;
         let surface = Surface::new(&context, window.clone())?;
-        let view = View::new(800., 600., window.scale_factor() as f32)?;
+        let view = View::new(
+            initial_size.width as f32,
+            initial_size.height as f32,
+            window.scale_factor() as f32,
+        )?;
         let mut display = Self {
             view,
             window,
@@ -486,6 +510,8 @@ impl Display {
             mouse: None,
             down: false,
             modifiers: ModifiersState::empty(),
+            fixed,
+            initial_size,
             input,
             next_commit: Instant::now(),
         };
@@ -589,6 +615,14 @@ impl Display {
                         "c" => "Copy",
                         "x" => "Cut",
                         "v" => "Paste",
+                        "l" if self.modifiers.shift_key() => {
+                            self.fixed = !self.fixed;
+                            self.window.set_resizable(!self.fixed);
+                            if self.fixed {
+                                let _ = self.window.request_inner_size(self.initial_size);
+                            }
+                            return Ok(());
+                        }
                         _ => return Ok(()),
                     };
                     return self.send(json!({"type":"key","key":action,"text":""}));

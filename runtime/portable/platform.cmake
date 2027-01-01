@@ -9,4 +9,4 @@ find_library(fmt_lib fmt REQUIRED)
 find_library(glog_lib glog REQUIRED)
 set(platform_libs ${folly_lib} ${fmt_lib} ${glog_lib} "-framework AppKit"
     "-framework Metal" "-framework QuartzCore" "-framework CoreText" "-framework CoreGraphics" icucore)
-set(platform_sources portable/apple-fonts.cpp portable/image.mm portable/platform.mm "${RN}/jsi/jsi/jsi.cpp")
+set(platform_sources portable/apple-fonts.cpp portable/image.mm portable/platform.mm portable/swift-bridge.mm "${RN}/jsi/jsi/jsi.cpp")

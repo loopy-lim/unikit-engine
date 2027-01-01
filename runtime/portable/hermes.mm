@@ -103,7 +103,9 @@ struct Worker {
 #endif
     };
     auto patch = update.select(storage);
-    Host host(std::move(rt), args[1], args[2], args[3], 800, 600, scale, std::move(storage), state, std::move(patch),
+    auto size = unikitMacWindowSize();
+    Host host(std::move(rt), args[1], args[2], args[3], float(size.width), float(size.height), scale,
+              std::move(storage), state, std::move(patch),
               [] { bridge.requestFrame(); }, [] { bridge.requestWork(); }, install);
     bridge.listen([this] { wake(); });
     try {

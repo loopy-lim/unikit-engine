@@ -29,6 +29,8 @@
   NSTextField *field;
   uint64_t fieldGeneration;
   bool updating, composing;
+  bool windowFixed;
+  NSSize initialWindowSize;
 }
 - (id<MTLCommandQueue>)renderQueue;
 - (BOOL)canSuspend;
@@ -40,6 +42,7 @@
 - (void)fail:(const char *)message;
 - (void)frame:(CADisplayLink *)sender;
 - (void)paint:(SkSurface *)surface drawable:(id<CAMetalDrawable>)drawable;
+- (void)toggleWindowLock:(id)sender;
 @end
 
 @interface HermesView : DesktopView
@@ -51,11 +54,16 @@
 - (void)blurInput;
 @end
 
+NSSize unikitMacWindowSize();
+bool unikitMacWindowFixed();
+
 using WindowFactory = std::unique_ptr<WindowHost> (*)(const char *const *, float, std::string, const char *);
 int runMacApp(int argc, const char *const *argv, Class viewClass, WindowFactory create);
 inline int runMacApp(int argc, const char *const *argv, Class viewClass) {
   return runMacApp(argc, argv, viewClass, [](const char *const *args, float scale, std::string storage,
                                              const char *state) -> std::unique_ptr<WindowHost> {
-    return std::make_unique<Host>(args[1], args[2], args[3], 800, 600, scale, std::move(storage), state);
+    auto size = unikitMacWindowSize();
+    return std::make_unique<Host>(args[1], args[2], args[3], float(size.width), float(size.height), scale,
+                                  std::move(storage), state);
   });
 }

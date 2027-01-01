@@ -41,6 +41,8 @@ export async function bundlePortableApp(p, dir, engine = 'jsc') {
   ]);
   config.watchFolders = [...config.watchFolders, components];
   const plugins = p.rustraPlugins?.filter(plugin => plugin.status === 'selected') ?? [];
+  const swiftModules = p.swiftModules ?? [];
+  const swiftWithDirs = swiftModules.filter(mod => mod.targetDir || mod.packageEntry);
   const pluginEntry = join(dir, 'plugins.js');
   if (plugins.length) {
     for (const plugin of plugins) {
@@ -54,6 +56,10 @@ ${plugins.map(({module}, i) => `if ('${module}' in modules) throw new Error('Dup
 modules.${module} = require('unikit:plugin${i}')(invoke);`).join('\n')}
 require('unikit:original');
 `);
+  }
+  if (swiftWithDirs.length) {
+    const extraDirs = [...new Set(swiftWithDirs.flatMap(mod => [mod.targetDir, mod.packageEntry && dirname(mod.packageEntry)].filter(Boolean)))];
+    config.watchFolders.push(...extraDirs);
   }
   config.resolver.useWatchman = false;
   const resolve = config.resolver.resolveRequest;
@@ -96,6 +102,11 @@ require('unikit:original');
       if (!result.filePath) throw new Error(`${plugin.name}: cannot verify Metro resolution for ${name}`);
       inside(plugin.targetDir, realpathSync(result.filePath));
       if (name === plugin.target && plugin.packageEntry) return {type: 'sourceFile', filePath: plugin.packageEntry};
+    }
+    for (const mod of swiftModules) {
+      if (!mod.target || !mod.packageEntry || name !== mod.target) continue;
+      if (mod.targetDir && result.filePath) inside(mod.targetDir, realpathSync(result.filePath));
+      return {type: 'sourceFile', filePath: mod.packageEntry};
     }
     const replacement = overrides.get(result.filePath);
     return replacement ? {type: 'sourceFile', filePath: replacement} : result;

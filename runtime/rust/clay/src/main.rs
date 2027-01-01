@@ -73,6 +73,18 @@ enum CommitFrame {
     Presented,
 }
 
+fn window_dimension(key: &str, default: u32) -> u32 {
+    std::env::var(key)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|v| (1..=16384).contains(v))
+        .unwrap_or(default)
+}
+
+fn window_fixed() -> bool {
+    matches!(std::env::var("UNIKIT_WINDOW_FIXED").as_deref(), Ok("1") | Ok("true"))
+}
+
 struct Display {
     access: Option<accesskit_winit::Adapter>,
     focus: accesskit::NodeId,
@@ -87,6 +99,8 @@ struct Display {
     down: bool,
     modifiers: ModifiersState,
     composing: bool,
+    fixed: bool,
+    initial_size: LogicalSize<u32>,
     revision: u64,
     waiting: Option<Instant>,
 }
@@ -94,10 +108,16 @@ struct Display {
 impl Display {
     fn new(events: &ActiveEventLoop) -> Result<Self> {
         let visible = std::env::args().nth(3).as_deref() != Some("--hidden");
+        let initial_size = LogicalSize::new(
+            window_dimension("UNIKIT_WINDOW_WIDTH", 800),
+            window_dimension("UNIKIT_WINDOW_HEIGHT", 600),
+        );
+        let fixed = window_fixed();
         let attrs = Window::default_attributes()
             .with_title(std::env::args().nth(1).unwrap_or_else(|| "UniKit".into()))
             .with_visible(false)
-            .with_inner_size(LogicalSize::new(800, 600));
+            .with_inner_size(initial_size)
+            .with_resizable(!fixed);
         let window = Rc::new(events.create_window(attrs)?);
         let access = if visible {
             access::adapter(events, &window)
@@ -109,7 +129,11 @@ impl Display {
         }
         let context = Context::new(window.clone())?;
         let surface = Surface::new(&context, window.clone())?;
-        let view = View::new(800., 600., window.scale_factor() as f32)?;
+        let view = View::new(
+            initial_size.width as f32,
+            initial_size.height as f32,
+            window.scale_factor() as f32,
+        )?;
         let mut display = Self {
             access,
             focus: accesskit::NodeId(0),
@@ -124,6 +148,8 @@ impl Display {
             down: false,
             modifiers: ModifiersState::empty(),
             composing: false,
+            fixed,
+            initial_size,
             revision: 0,
             waiting: None,
         };
@@ -266,6 +292,14 @@ impl Display {
                 } else {
                     self.modifiers.control_key() && !self.modifiers.alt_key()
                 };
+                if shortcut && self.modifiers.shift_key() && key.eq_ignore_ascii_case("l") {
+                    self.fixed = !self.fixed;
+                    self.window.set_resizable(!self.fixed);
+                    if self.fixed {
+                        let _ = self.window.request_inner_size(self.initial_size);
+                    }
+                    return Ok(());
+                }
                 self.key(&key, event.text.as_deref().unwrap_or_default(), shortcut)?;
             }
             WindowEvent::CursorMoved { position, .. } => self.move_to([position.x, position.y]),

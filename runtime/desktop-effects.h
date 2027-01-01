@@ -109,9 +109,16 @@ inline void append(const BaseViewProps &props, const LayoutMetrics &layout, std:
                       std::isfinite(props.shadowOffset.width) &&
                       std::isfinite(props.shadowOffset.height) && std::isfinite(props.shadowRadius) &&
                       (!props.shadowColor || alphaFromColor(props.shadowColor) > 0);
-  if (props.boxShadow.empty() && props.backgroundImage.empty() && !legacy)
+  float elevation = 0.f;
+  if constexpr (requires(const BaseViewProps &p) { p.elevation; }) {
+    if (!legacy && props.boxShadow.empty() && std::isfinite(props.elevation) && props.elevation > 0.f) {
+      elevation = std::clamp(float(props.elevation), 0.f, 64.f);
+    }
+  }
+  const bool hasElevation = elevation > 0.f;
+  if (props.boxShadow.empty() && props.backgroundImage.empty() && !legacy && !hasElevation)
     return;
-  const bool skipShadows = props.boxShadow.size() + size_t(legacy) > maxShadows;
+  const bool skipShadows = props.boxShadow.size() + size_t(legacy) + size_t(hasElevation) > maxShadows;
   const bool skipGradients = props.backgroundImage.size() > maxGradients;
   if (skipShadows || skipGradients)
     overBudget();
@@ -145,6 +152,13 @@ inline void append(const BaseViewProps &props, const LayoutMetrics &layout, std:
       const uint32_t argb = props.shadowColor ? uint32_t(*props.shadowColor) & 0x00ffffff : 0;
       emit(props.shadowOffset.width, props.shadowOffset.height, 2 * props.shadowRadius, 0,
            std::rotl(argb | uint32_t(alpha) << 24, 8), false);
+    }
+    if (hasElevation) {
+      const float blur = std::min(maxBlur, elevation * 1.6f);
+      const float offsetY = std::min(maxExtent, elevation * 0.6f);
+      const auto alpha = uint8_t(std::clamp(int(std::lround(28.f + elevation * 2.5f)), 24, 72));
+      const uint32_t argb = props.shadowColor ? uint32_t(*props.shadowColor) & 0x00ffffff : 0;
+      emit(0.f, offsetY, blur, 0.f, std::rotl(argb | uint32_t(alpha) << 24, 8), false);
     }
   };
   size_t count = 0;
