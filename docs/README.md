@@ -37,6 +37,7 @@ npm에 아직 공개하지 않았습니다. macOS에서는 `.tgz`를 설치한 �
 
 ## 런타임에 기여할 때
 
+- [iOS 페르소나 · 휴대폰 뷰포트 · macOS Swift 모듈 자동 연결](ios-persona-and-swift.md)에서 휴대폰 고정/해제 뷰포트, `--profile ios-phone`, macOS Swift/AVFoundation 카메라 자동 연결과 다음 작업을 확인하세요.
 - [RN 공통 호환성 격차](compatibility-gaps.md)에서 아직 남은 기능·검증 공백과 공통 계층 우선 원칙을 확인하세요.
 - [런타임 구조](../runtime/README.md)에서 소스 빌드와 렌더링, 이벤트 처리를 살펴보세요.
 - [네이티브 ABI 검사](../test/abi/README.md)로 C·C++와 Rust 사이의 데이터 전달을 확인하세요.
