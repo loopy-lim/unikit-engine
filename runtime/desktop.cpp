@@ -385,7 +385,8 @@ struct Desktop : std::enable_shared_from_this<Desktop> {
     providers.add(concreteComponentDescriptorProvider<RootComponentDescriptor>());
     providers.add(concreteComponentDescriptorProvider<ViewComponentDescriptor>());
     providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopProvider>>());
-    providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSafeView>>());
+    providers.add(concreteComponentDescriptorProvider<DesktopSafeViewDescriptor>());
+    providers.add(concreteComponentDescriptorProvider<DesktopSystemSafeViewDescriptor>());
     providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopScreenContainer>>());
     providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopScreen>>());
     providers.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopNavigation>>());

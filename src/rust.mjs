@@ -147,6 +147,7 @@ export function createSurface(app, code, send, onError = error => { throw error;
       case 'size':
         if (typeof event.dark === 'boolean') context.__appearance(event.dark);
         observers.size(event.width, event.height, event.scale);
+        fabric.safeArea(event.width, event.height, safeAreaInsets);
         context.__windowSize(event.width, event.height, event.scale);
         if (started) fabric.redraw();
         else {

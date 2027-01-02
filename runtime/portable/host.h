@@ -17,6 +17,7 @@
 #include <unordered_set>
 #include <span>
 #include <vector>
+#include "desktop-safe-area.h"
 
 class SkCanvas;
 class SkMatrix;
@@ -96,6 +97,7 @@ struct Scene {
     std::optional<size_t> claySlot;
     bool clayHasAssets = false;
     bool singleLine = false;
+    float textScale = 1.f;
     std::string imageUri;
     uint64_t remoteImage = 0;
     std::pair<size_t, size_t> selectionBytes() const;
@@ -294,6 +296,7 @@ struct WindowHost {
 
 struct Host final : WindowHost {
   struct Runtime;
+  std::shared_ptr<facebook::react::DesktopSafeAreaState> safeArea = std::make_shared<facebook::react::DesktopSafeAreaState>();
   std::unique_ptr<Runtime> runtime;
   Host(const char *init, const char *bundle, const char *app, float width, float height, float scale,
        std::string storage = {}, const char *state = "active");

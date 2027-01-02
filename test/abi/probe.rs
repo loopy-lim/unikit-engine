@@ -39,7 +39,7 @@ static LAYOUT: [usize; 32] = [
     size_of::<ImageResult>(),
     offset_of!(ImageResult, height),
     size_of::<TextRun>(),
-    offset_of!(TextRun, decoration_rgba),
+    offset_of!(TextRun, variant),
     size_of::<Request>(),
     offset_of!(Request, runs),
     size_of::<Measurement>(),
@@ -92,6 +92,7 @@ unsafe extern "C" fn abi_probe(
         || paragraph.image_fade_ms != 12.5
         || paragraph.cap_insets[1] != 3.25
         || paragraph.attachment_count != 2
+        || paragraph.minimum_font_size != 12.5
         || image.tag != 12
         || retained.keep_image != 1
     {
@@ -111,6 +112,12 @@ unsafe extern "C" fn abi_probe(
         || last.end != 8
         || last.decoration_rgba != 0x1234_abcd
         || last.letter_spacing != -0.25
+        || request.minimum_font_size != 9.5
+        || last.shadow_x != 1.5
+        || last.shadow_y != -2.5
+        || last.shadow_blur != 3.5
+        || last.shadow_rgba != 0x1122_3344
+        || last.variant != 0x12
     {
         return 5;
     }

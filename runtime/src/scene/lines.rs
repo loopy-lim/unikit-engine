@@ -105,7 +105,7 @@ mod tests {
             size: 20.,
             ..Default::default()
         };
-        let p = styled_paragraph(text, style, 100., &[], 0, false);
+        let p = styled_paragraph(text, style, 100., &[], 0, false, 0., f32::INFINITY);
         let measured = lines(text, &p).unwrap();
         assert_eq!(measured.len(), p.line_number());
         assert!(measured.len() >= 5);

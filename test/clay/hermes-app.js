@@ -136,6 +136,8 @@ function Counter() {
       </ScrollView>
       <View style={{height: 120, backgroundColor: '#338855'}} />
     </ScrollView>
+    <Image source={{uri: 'data:image/gif;base64,R0lGODlhAgACAPAAAP8AAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAAAAAACwAAAAAAgACAAACAoRRACH5BAAAAAAALAAAAAACAAIAgAAA/wAAAAIChFEAOw=='}}
+      style={{position: 'absolute', left: 420, top: 260, width: 40, height: 40}} />
     {count > 0 && <RemoteImages />}
     {count > 1 && <Image source={{uri: remote + '?pending'}} style={{position: 'absolute', width: 16, height: 16}} />}
   </View>;

@@ -15,7 +15,6 @@ export async function bundlePortableApp(p, dir, engine = 'jsc') {
   const require = createRequire(app);
   const libraries = join(dirname(require.resolve('react-native/package.json')), 'Libraries');
   const overrides = new Map([
-    ['Components/SafeAreaView/SafeAreaView', 'SafeAreaView'],
     ['Components/Switch/Switch', 'Switch'],
     ['Modal/Modal', 'Modal'],
     ['../src/private/components/virtualview/VirtualView', 'VirtualView'],

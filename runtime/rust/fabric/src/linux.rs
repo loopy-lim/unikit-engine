@@ -10,7 +10,7 @@ use sdk::{Frame, Task, View};
 use serde_json::{Value, json};
 use softbuffer::{Context, Surface};
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashMap};
 use std::env;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdout, Command, Stdio};
@@ -41,6 +41,166 @@ pub(super) enum Event {
     Task(Instant, Task),
     Failure(String),
     Close,
+}
+
+#[derive(Default)]
+struct Animations {
+    next_id: u64,
+    states: HashMap<String, AnimationState>,
+}
+
+struct AnimationState {
+    frames: Vec<String>,
+    durations: Vec<u32>,
+    loops: Option<u32>,
+    index: usize,
+    plays: u32,
+    deadline: Instant,
+    finished: bool,
+}
+
+impl Animations {
+    fn clear(&mut self) {
+        self.states.clear();
+        self.next_id = 0;
+    }
+
+    fn register(&mut self, image: &unikit_assets::Raster) -> Option<String> {
+        let animation = image.animation.as_ref()?;
+        if animation.frames.len() < 2 {
+            return None;
+        }
+        let frames = animation
+            .frames
+            .iter()
+            .map(|frame| format!("data:image/png;base64,{}", STANDARD.encode(&frame.bytes)))
+            .collect();
+        let durations = animation
+            .frames
+            .iter()
+            .map(|frame| frame.duration_ms.max(1))
+            .collect::<Vec<_>>();
+        self.next_id = self.next_id.checked_add(1)?;
+        let id = self.next_id.to_string();
+        let deadline = Instant::now() + Duration::from_millis(u64::from(durations[0]));
+        self.states.insert(
+            id.clone(),
+            AnimationState {
+                frames,
+                durations,
+                loops: animation.loops,
+                index: 0,
+                plays: 0,
+                deadline,
+                finished: false,
+            },
+        );
+        Some(id)
+    }
+
+    fn tick(&mut self, now: Instant) -> bool {
+        let mut changed = false;
+        for state in self.states.values_mut() {
+            if state.finished {
+                continue;
+            }
+            while now >= state.deadline {
+                let next = state.index + 1;
+                if next >= state.frames.len() {
+                    state.plays = state.plays.saturating_add(1);
+                    if state.loops.is_some_and(|loops| state.plays >= loops) {
+                        state.finished = true;
+                        break;
+                    }
+                    state.index = 0;
+                    state.deadline += Duration::from_millis(u64::from(state.durations[0]));
+                    changed = true;
+                } else {
+                    state.index = next;
+                    state.deadline += Duration::from_millis(u64::from(state.durations[next]));
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.states
+            .values()
+            .filter(|state| !state.finished)
+            .map(|state| state.deadline)
+            .min()
+    }
+
+    fn apply(&self, tree: &mut Value) {
+        fn visit(node: &mut Value, animations: &Animations) {
+            match node {
+                Value::Array(items) => {
+                    for item in items {
+                        visit(item, animations);
+                    }
+                }
+                Value::Object(map) => {
+                    if let Some(id) = map.get("unikitAnim").and_then(Value::as_str)
+                        && let Some(state) = animations.states.get(id)
+                        && let Some(attrs) = map.get_mut("attrs").and_then(Value::as_object_mut)
+                    {
+                        attrs.insert(
+                            "src".to_owned(),
+                            Value::String(state.frames[state.index].clone()),
+                        );
+                    }
+                    if let Some(Value::Array(children)) = map.get_mut("children") {
+                        for child in children {
+                            visit(child, animations);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        visit(tree, self);
+    }
+}
+
+fn apply_tree_patch(base: &mut Value, patch: &Value) {
+    match patch {
+        Value::Null => {}
+        Value::Array(items) => {
+            let Some(base_items) = base.as_array_mut() else {
+                *base = patch.clone();
+                return;
+            };
+            for (index, item) in items.iter().enumerate() {
+                if item.is_null() {
+                    continue;
+                }
+                if let Some(existing) = base_items.get_mut(index) {
+                    apply_tree_patch(existing, item);
+                } else {
+                    base_items.push(item.clone());
+                }
+            }
+        }
+        Value::Object(fields) => {
+            let Some(base_fields) = base.as_object_mut() else {
+                *base = patch.clone();
+                return;
+            };
+            for (key, value) in fields {
+                if key == "children"
+                    && value.is_array()
+                    && let Some(children) = base_fields.get_mut("children")
+                {
+                    apply_tree_patch(children, value);
+                } else {
+                    base_fields.insert(key.clone(), value.clone());
+                }
+            }
+        }
+        _ => *base = patch.clone(),
+    }
 }
 
 pub(super) fn dispatch(event: Event) {
@@ -299,7 +459,19 @@ fn visible_image(
     Some((cropped, style, "scaleToFill"))
 }
 
-fn mount_assets(message: &mut Value, root: &std::path::Path, images: &Images) -> Result<()> {
+
+fn attach_image_animation(node: &mut Value, image: &unikit_assets::Raster, animations: &mut Animations) {
+    if let Some(id) = animations.register(image) {
+        node["unikitAnim"] = Value::String(id);
+    }
+}
+
+fn mount_assets(
+    message: &mut Value,
+    root: &std::path::Path,
+    images: &Images,
+    animations: &mut Animations,
+) -> Result<()> {
     let mut bytes = 32 * 1024 * 1024;
     let mut pixels = 16 * 1024 * 1024;
     let mut nodes: Vec<_> = message["tree"]
@@ -317,7 +489,7 @@ fn mount_assets(message: &mut Value, root: &std::path::Path, images: &Images) ->
             let Some(image) = image else {
                 continue;
             };
-            let cost = image.bytes.len();
+            let cost = image.byte_len();
             if cost > bytes {
                 continue;
             }
@@ -382,7 +554,7 @@ fn mount_assets(message: &mut Value, root: &std::path::Path, images: &Images) ->
                             },
                             None => slice,
                         };
-                        total_cost += slice.bytes.len();
+                        total_cost += slice.byte_len();
                         let style = format!(
                             "position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;",
                             dx[col] - offset[0],
@@ -390,11 +562,13 @@ fn mount_assets(message: &mut Value, root: &std::path::Path, images: &Images) ->
                             dw[col],
                             dh[row]
                         );
-                        children.push(json!({
+                        let mut child = json!({
                             "kind":"image","style":style,
-                            "attrs":{"mode":"scaleToFill","src":format!("data:{};base64,{}", slice.mime, STANDARD.encode(slice.bytes))},
+                            "attrs":{"mode":"scaleToFill","src":format!("data:{};base64,{}", slice.mime, STANDARD.encode(&slice.bytes))},
                             "children":[]
-                        }));
+                        });
+                        attach_image_animation(&mut child, &slice, animations);
+                        children.push(child);
                     }
                     if failed { break; }
                 }
@@ -424,14 +598,15 @@ fn mount_assets(message: &mut Value, root: &std::path::Path, images: &Images) ->
                 }
                 None => image,
             };
-            let extra = image.bytes.len().saturating_sub(cost);
+            let extra = image.byte_len().saturating_sub(cost);
             if extra > bytes {
                 continue;
             }
             bytes -= extra;
             node["kind"] = json!("image");
             node["style"] = Value::String(style);
-            node["attrs"] = json!({"mode": mode, "src": format!("data:{};base64,{}", image.mime, STANDARD.encode(image.bytes))});
+            node["attrs"] = json!({"mode": mode, "src": format!("data:{};base64,{}", image.mime, STANDARD.encode(&image.bytes))});
+            attach_image_animation(node, &image, animations);
         }
         if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
             nodes.extend(children);
@@ -480,6 +655,8 @@ struct Display {
     initial_size: LogicalSize<u32>,
     input: SyncSender<Value>,
     next_commit: Instant,
+    scene: Option<Value>,
+    animations: Animations,
 }
 
 impl Display {
@@ -514,6 +691,8 @@ impl Display {
             initial_size,
             input,
             next_commit: Instant::now(),
+            scene: Some(Value::Array(Vec::new())),
+            animations: Animations::default(),
         };
         display.resize()?;
         display.view.submit(&json!({"type":"commit", "tree":[]}))?;
@@ -681,11 +860,35 @@ impl Display {
             return Ok(());
         };
         if message["patch"] != true {
-            mount_assets(&mut message, assets, images)?;
+            self.animations.clear();
+            mount_assets(&mut message, assets, images, &mut self.animations)?;
+            self.scene = Some(message["tree"].clone());
+        } else if !self.animations.states.is_empty()
+            && let (Some(scene), Some(tree)) = (self.scene.as_mut(), message.get("tree"))
+        {
+            apply_tree_patch(scene, tree);
         }
         self.view.submit(&message)?;
         self.next_commit = Instant::now() + Duration::from_millis(16);
         Ok(())
+    }
+
+    fn advance_animations(&mut self, now: Instant) -> Result<()> {
+        if !self.animations.tick(now) {
+            return Ok(());
+        }
+        let Some(scene) = self.scene.as_mut() else {
+            return Ok(());
+        };
+        self.animations.apply(scene);
+        let message = json!({"type":"commit", "patch":false, "tree": scene.clone()});
+        self.view.submit(&message)?;
+        self.next_commit = now + Duration::from_millis(16);
+        Ok(())
+    }
+
+    fn animation_deadline(&self) -> Option<Instant> {
+        self.animations.deadline()
     }
 }
 
@@ -768,6 +971,9 @@ impl ApplicationHandler<Event> for App {
         {
             return self.fail(events, err);
         }
+        if let Err(err) = display.advance_animations(now) {
+            return self.fail(events, err);
+        }
         while let Some(Reverse((deadline, task))) = self.tasks.peek().copied() {
             if deadline > now {
                 break;
@@ -787,6 +993,7 @@ impl ApplicationHandler<Event> for App {
                     .is_some()
                     .then_some(display.next_commit),
             )
+            .chain(display.animation_deadline())
             .min();
         events.set_control_flow(deadline.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -919,6 +1126,36 @@ fn rows_match_the_latest_frame_even_with_older_buffers() {
         copy_rows(&mut buffer, &pixels, 2, initialized);
         assert_eq!(buffer, pixels);
     }
+}
+
+#[test]
+fn animations_decode_frames_loop_and_stop() {
+    let gif = STANDARD
+        .decode("R0lGODlhAgACAPAAAP8AAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAAAAAACwAAAAAAgACAAACAoRRACH5BAAAAAAALAAAAAACAAIAgAAA/wAAAAIChFEAOw==")
+        .unwrap();
+    let raster = unikit_assets::raster_bytes(gif)
+        .filter(unikit_assets::Raster::decodes)
+        .unwrap();
+    let mut animations = Animations::default();
+    let id = animations.register(&raster).unwrap();
+    let state = animations.states.get_mut(&id).unwrap();
+    assert_eq!(state.frames.len(), 2);
+    assert_eq!(state.durations.len(), 2);
+    let base = Instant::now();
+    state.durations = vec![10, 10];
+    state.deadline = base;
+    state.loops = Some(2);
+    assert!(animations.tick(base));
+    assert_eq!(animations.states[&id].index, 1);
+    assert_eq!(animations.states[&id].plays, 0);
+    assert!(animations.tick(base + Duration::from_millis(10)));
+    assert_eq!(animations.states[&id].index, 0);
+    assert_eq!(animations.states[&id].plays, 1);
+    assert!(animations.tick(base + Duration::from_millis(20)));
+    assert_eq!(animations.states[&id].index, 1);
+    assert!(!animations.tick(base + Duration::from_millis(30)));
+    assert!(animations.states[&id].finished);
+    assert!(animations.deadline().is_none());
 }
 
 #[test]

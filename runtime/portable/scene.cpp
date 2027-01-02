@@ -1,4 +1,5 @@
 #include "host.h"
+#include "desktop-text-features.h"
 #ifndef UNIKIT_CLAY
 #include "compositor.h"
 #endif
@@ -26,6 +27,7 @@
 #include <modules/skparagraph/include/DartTypes.h>
 #include <modules/skparagraph/include/Metrics.h>
 #include <modules/skparagraph/include/ParagraphBuilder.h>
+#include <modules/skparagraph/include/TextShadow.h>
 #include <modules/skunicode/include/SkUnicode_icu.h>
 
 #ifdef UNIKIT_SKIA
@@ -69,14 +71,15 @@ sk_sp<FontCollection> paragraphFonts() {
 #endif
 }
 
-std::unique_ptr<Paragraph> paragraph(std::string_view inputText, const fb_style &style,
-                                     std::span<const fb_text_run> inputRuns, uint32_t lines, int ellipsis, float width,
-                                     std::span<const fb_placeholder> placeholders = {}) {
+std::unique_ptr<Paragraph> paragraphAt(std::string_view inputText, const fb_style &style,
+                                       std::span<const fb_text_run> inputRuns, uint32_t lines, int ellipsis, float width,
+                                       std::span<const fb_placeholder> placeholders, float fontScale, float minFont) {
   auto fonts = paragraphFonts();
   static auto unicode = SkUnicodes::ICU::Make();
   auto makeStyle = [&](const fb_text_run &run) {
     TextStyle ts;
-    float size = run.size > 0 ? run.size : 14;
+    const float rawSize = run.size > 0 ? run.size : 14;
+    const float size = std::max(minFont, rawSize * fontScale);
     ts.setFontSize(size);
     std::vector<SkString> families;
     if (run.font_id) {
@@ -107,6 +110,11 @@ std::unique_ptr<Paragraph> paragraph(std::string_view inputText, const fb_style 
     int decorationStyle = int(run.decoration_style);
     if (decorationStyle < 0 || decorationStyle > 4) decorationStyle = 0;
     ts.setDecorationStyle(static_cast<TextDecorationStyle>(decorationStyle));
+    if (run.shadow_rgba)
+      ts.addShadow(TextShadow(color(run.shadow_rgba), SkPoint::Make(run.shadow_x, run.shadow_y),
+                              run.shadow_blur / 2.f));
+    for (const auto &feature : desktop_text::fontFeatures(run.variant))
+      ts.addFontFeature(SkString(feature.c_str()), 1);
     return ts;
   };
   auto build = [&](std::string_view text, std::span<const fb_text_run> runs, bool tail,
@@ -264,6 +272,43 @@ std::unique_ptr<Paragraph> paragraph(std::string_view inputText, const fb_style 
   }
   auto [text, runs] = candidate(best / 2, best - best / 2);
   return build(text, runs, false, {});
+}
+
+std::unique_ptr<Paragraph> paragraph(std::string_view inputText, const fb_style &style,
+                                     std::span<const fb_text_run> inputRuns, uint32_t lines, int ellipsis, float width,
+                                     std::span<const fb_placeholder> placeholders = {},
+                                     float minimumFontSize = 0.f, float maxHeight = INFINITY) {
+  auto layoutAt = [&](float scale) {
+    return paragraphAt(inputText, style, inputRuns, lines, ellipsis, width, placeholders, scale, minimumFontSize);
+  };
+  float maxSize = std::isfinite(style.font_size) ? style.font_size : 0.f;
+  for (const auto &run : inputRuns)
+    if (std::isfinite(run.size)) maxSize = std::max(maxSize, run.size > 0 ? run.size : 14.f);
+  auto full = layoutAt(1.f);
+  if (minimumFontSize <= 0 || maxSize <= minimumFontSize) return full;
+  auto fits = [&](Paragraph &layout) {
+    if (layout.didExceedMaxLines()) return false;
+    if (std::isfinite(width) && layout.getLongestLine() > width + 0.5f) return false;
+    if (std::isfinite(maxHeight) && layout.getHeight() > maxHeight + 0.5f) return false;
+    return true;
+  };
+  if (fits(*full)) return full;
+  const float lowRatio = minimumFontSize / maxSize;
+  auto lowest = layoutAt(lowRatio);
+  if (!fits(*lowest)) return lowest;
+  float bottom = lowRatio, top = 1.f;
+  auto best = std::move(lowest);
+  for (int i = 0; i < 10; ++i) {
+    const float mid = (bottom + top) / 2;
+    auto candidate = layoutAt(mid);
+    if (fits(*candidate)) {
+      bottom = mid;
+      best = std::move(candidate);
+    } else {
+      top = mid;
+    }
+  }
+  return best;
 }
 
 std::string maskInputText(std::string_view text) {
@@ -535,7 +580,9 @@ std::optional<int> Scene::textOffsetAt(int tag, float lx, float ly) const {
   const auto &p = node.props;
   if (p.kind != 2 || !p.selectable || node.text.empty()) return {};
   try {
-    auto par = paragraph(node.text, p.style, node.textRuns, p.max_lines, p.tail_ellipsis, p.style.content_width, node.placeholders);
+    const float fitHeight = p.content_height > 0 ? p.content_height : (p.layout.height > 0 ? p.layout.height : INFINITY);
+    auto par = paragraph(node.text, p.style, node.textRuns, p.max_lines, p.tail_ellipsis, p.style.content_width,
+                         node.placeholders, p.minimum_font_size, fitHeight);
     if (!par) return {};
     float px = std::clamp(lx - p.style.content_x, 0.f, std::max(0.f, p.style.content_width));
     float py = std::clamp(ly - p.style.content_y, 0.f, std::max(0.f, par->getHeight()));
@@ -743,7 +790,8 @@ void drawScrollbar(const Scene &scene, const Scene::Node &node, SkCanvas &canvas
   canvas.drawRoundRect(rect, 2, 2, paint);
 }
 
-sk_sp<SkPicture> recordText(const fb_mutation &p, std::unique_ptr<Paragraph> text) {
+sk_sp<SkPicture> recordText(const fb_mutation &p, std::unique_ptr<Paragraph> text,
+                            std::span<const fb_text_run> runs) {
   float x = p.style.content_x, y = p.style.content_y;
   if (p.kind == 6 && !(p.input_flags & 1)) y += std::max(0.f, (p.content_height - text->getHeight()) / 2);
   auto bounds = SkRect::MakeWH(p.layout.width, p.layout.height);
@@ -754,8 +802,12 @@ sk_sp<SkPicture> recordText(const fb_mutation &p, std::unique_ptr<Paragraph> tex
       bounds.join(run->bounds[i].makeOffset(x + pos.x(), y + pos.y()));
     }
   });
+  float pad = 2.f;
+  for (const auto &run : runs)
+    if (run.shadow_rgba)
+      pad = std::max(pad, 2.f + std::max(std::abs(run.shadow_x), std::abs(run.shadow_y)) + run.shadow_blur);
   SkPictureRecorder recorder;
-  text->paint(recorder.beginRecording(bounds.makeOutset(2, 2)), x, y);
+  text->paint(recorder.beginRecording(bounds.makeOutset(pad, pad)), x, y);
   return recorder.finishRecordingAsPicture();
 }
 }
@@ -822,6 +874,7 @@ bool validMeasure(const fb_measure_request *r) {
     return false;
   if (r->min_w < 0 || r->min_h < 0 || r->min_w > r->max_w || r->min_h > r->max_h) return false;
   if (r->tail_ellipsis > 3 || r->byte_len > (16u << 20)) return false;
+  if (!std::isfinite(r->minimum_font_size) || r->minimum_font_size < 0 || r->minimum_font_size > 4096) return false;
   if (r->byte_len && !r->utf8) return false;
   if (r->run_count > 0 && (!r->runs || reinterpret_cast<uintptr_t>(r->runs) % alignof(fb_text_run) != 0))
     return false;
@@ -850,7 +903,10 @@ bool validMeasure(const fb_measure_request *r) {
     const auto &run = r->runs[i];
     if (run.end <= start || run.end > text.size() || !validBold(run.bold) || run.italic > 1 ||
         run.decoration > 7 || run.decoration_style > 4 || !std::isfinite(run.letter_spacing) ||
-        !std::isfinite(run.size) || run.size <= 0 || !std::isfinite(run.line_height) || run.line_height < 0)
+        !std::isfinite(run.size) || run.size <= 0 || !std::isfinite(run.line_height) || run.line_height < 0 ||
+        !std::isfinite(run.shadow_x) || !std::isfinite(run.shadow_y) || !std::isfinite(run.shadow_blur) ||
+        std::abs(run.shadow_x) > 4096 || std::abs(run.shadow_y) > 4096 || run.shadow_blur < 0 || run.shadow_blur > 1024 ||
+        (run.variant & ~desktop_text::kFontVariantMask))
       return false;
     if (run.end < text.size() && (static_cast<unsigned char>(text[run.end]) & 0xc0) == 0x80) return false;
 #ifdef UNIKIT_SKIA
@@ -870,7 +926,8 @@ extern "C" int32_t fb_measure(const fb_measure_request *r, fb_measure_result *ou
     std::string_view text(reinterpret_cast<const char *>(r->utf8), r->byte_len);
     auto layout = paragraph(text.empty() ? std::string_view(" ") : text, r->style,
                             std::span<const fb_text_run>(r->runs, r->run_count), r->max_lines, int(r->tail_ellipsis), r->max_w,
-                            std::span<const fb_placeholder>(r->placeholders, r->placeholder_count));
+                            std::span<const fb_placeholder>(r->placeholders, r->placeholder_count),
+                            r->minimum_font_size, r->max_h);
     auto round = [scale = r->scale](float v) { return std::ceil(v * scale) / scale; };
     float w = text.empty() ? r->min_w : round(layout->getLongestLine());
     float h = round(layout->getHeight());
@@ -891,7 +948,8 @@ extern "C" int32_t fb_measure_attachments(const fb_measure_request *r, fb_placeh
     std::string_view text(reinterpret_cast<const char *>(r->utf8), r->byte_len);
     auto layout = paragraph(text, r->style, std::span<const fb_text_run>(r->runs, r->run_count),
                             r->max_lines, int(r->tail_ellipsis), r->max_w,
-                            std::span<const fb_placeholder>(r->placeholders, r->placeholder_count));
+                            std::span<const fb_placeholder>(r->placeholders, r->placeholder_count),
+                            r->minimum_font_size, r->max_h);
     auto rects = layout->getRectsForPlaceholders();
     if (rects.size() != r->placeholder_count || rects.size() > capacity) return 1;
     for (size_t i = 0; i < rects.size(); ++i) {
@@ -911,7 +969,8 @@ extern "C" int32_t fb_measure_lines(const fb_measure_request *r, void *ctx, fb_l
     if (text.empty()) return sink(ctx, nullptr, 0);
     auto layout = paragraph(text, r->style, std::span<const fb_text_run>(r->runs, r->run_count),
                             r->max_lines, int(r->tail_ellipsis), r->max_w,
-                            std::span<const fb_placeholder>(r->placeholders, r->placeholder_count));
+                            std::span<const fb_placeholder>(r->placeholders, r->placeholder_count),
+                            r->minimum_font_size, r->max_h);
     std::vector<LineMetrics> metrics;
     layout->getLineMetrics(metrics);
     if (metrics.size() > 65536) return 1;
@@ -999,7 +1058,7 @@ void Scene::Node::layoutInput() {
   inputRun.letter_spacing = props.input_letter_spacing;
   std::span<const fb_text_run> runSpan = display.empty() ? std::span<const fb_text_run>{} : std::span<const fb_text_run>(&inputRun, 1);
   paragraph = display.empty() ? nullptr : recordText(props, ::paragraph(display, style, runSpan,
-      props.input_flags & 1 ? 0 : 1, 0, style.content_width));
+      props.input_flags & 1 ? 0 : 1, 0, style.content_width), runSpan);
 #endif
 }
 
@@ -1060,7 +1119,7 @@ void Scene::releaseImage(uint64_t id) {
 #endif
 
 void Scene::apply(const fb_batch &batch) {
-  if (batch.abi_version != 23 || batch.surface != 1) throw std::runtime_error("Unexpected Fabric surface");
+  if (batch.abi_version != 24 || batch.surface != 1) throw std::runtime_error("Unexpected Fabric surface");
   epoch = batch.epoch;
   struct AnchorState {
     int scrollTag;
@@ -1273,7 +1332,9 @@ void Scene::apply(const fb_batch &batch) {
         node.layoutText();
 #else
         node.textRuns = runs;
-        node.paragraph = recordText(p, paragraph(node.text, p.style, runs, p.max_lines, p.tail_ellipsis, p.style.content_width, node.placeholders));
+        const float fitHeight = p.content_height > 0 ? p.content_height : (p.layout.height > 0 ? p.layout.height : INFINITY);
+        node.paragraph = recordText(p, paragraph(node.text, p.style, runs, p.max_lines, p.tail_ellipsis, p.style.content_width,
+                                                 node.placeholders, p.minimum_font_size, fitHeight), runs);
 #endif
       }
       break;
@@ -1651,7 +1712,9 @@ void Scene::paint(SkCanvas &canvas, const Compositor *compositor) const {
 #ifdef UNIKIT_SKIA
           if (tag == selectionTag && selectionAnchor != selectionFocus && p.selectable && !node.text.empty()) {
             try {
-              auto par = paragraph(node.text, p.style, node.textRuns, p.max_lines, p.tail_ellipsis, p.style.content_width, node.placeholders);
+              const float fitHeight = p.content_height > 0 ? p.content_height : (p.layout.height > 0 ? p.layout.height : INFINITY);
+              auto par = paragraph(node.text, p.style, node.textRuns, p.max_lines, p.tail_ellipsis, p.style.content_width,
+                                   node.placeholders, p.minimum_font_size, fitHeight);
               if (par) {
                 int a = std::min(selectionAnchor, selectionFocus);
                 int b = std::max(selectionAnchor, selectionFocus);

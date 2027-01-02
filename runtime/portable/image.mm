@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
 #include "host.h"
+#include <algorithm>
 #include <atomic>
 #include <filesystem>
 #include <include/core/SkBitmap.h>
@@ -33,41 +34,92 @@ NSString *imageType(NSString *mime) {
            @"image/gif": @"com.compuserve.gif"}[mime ?: @""];
 }
 
-sk_sp<SkImage> decodeImage(NSData *data, NSString *expected) {
+sk_sp<SkImage> decodeFrame(CGImageSourceRef source, size_t index, size_t w, size_t h) {
+  CGImageRef image = CGImageSourceCreateImageAtIndex(source, index, nullptr);
+  if (!image) return nullptr;
+  const size_t iw = CGImageGetWidth(image), ih = CGImageGetHeight(image);
+  if (!iw || !ih || iw > 4096 || ih > 4096) {
+    CGImageRelease(image);
+    return nullptr;
+  }
+  SkBitmap pixels;
+  if (!pixels.tryAllocPixels(SkImageInfo::Make(w, h, kBGRA_8888_SkColorType, kPremul_SkAlphaType))) {
+    CGImageRelease(image);
+    return nullptr;
+  }
+  auto space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  auto context = CGBitmapContextCreate(pixels.getPixels(), w, h, 8, pixels.rowBytes(), space,
+      uint32_t(kCGBitmapByteOrder32Little) | uint32_t(kCGImageAlphaPremultipliedFirst));
+  CGColorSpaceRelease(space);
+  if (context) {
+    CGContextSetBlendMode(context, kCGBlendModeCopy);
+    CGContextDrawImage(context, CGRectMake(0, 0, w, h), image);
+    CGContextRelease(context);
+  }
+  CGImageRelease(image);
+  if (!context) return nullptr;
+  pixels.setImmutable();
+  return SkImages::RasterFromBitmap(pixels);
+}
+
+int frameDelay(NSDictionary *props) {
+  double delay = 0;
+  NSDictionary *gif = props[(__bridge NSString *)kCGImagePropertyGIFDictionary];
+  if ([gif isKindOfClass:NSDictionary.class]) {
+    delay = [gif[(__bridge NSString *)kCGImagePropertyGIFUnclampedDelayTime] doubleValue];
+    if (!(delay > 0)) delay = [gif[(__bridge NSString *)kCGImagePropertyGIFDelayTime] doubleValue];
+  }
+  if (!(delay > 0)) {
+    for (NSString *key in @[@"{WebP}", @"{GIF}", @"{PNG}"]) {
+      NSDictionary *meta = props[key];
+      if (![meta isKindOfClass:NSDictionary.class]) continue;
+      delay = [meta[@"UnclampedDelayTime"] doubleValue];
+      if (!(delay > 0)) delay = [meta[@"DelayTime"] doubleValue];
+      if (delay > 0) break;
+    }
+  }
+  if (!(delay > 0)) delay = 0.1;
+  return int(std::clamp(delay * 1000.0, 1.0, 60000.0));
+}
+
+DecodedImage decodeImage(NSData *data, NSString *expected) {
   @autoreleasepool {
-    if (!data.length || data.length > maxBytes) return nullptr;
+    if (!data.length || data.length > maxBytes) return {};
     auto source = CGImageSourceCreateWithData((__bridge CFDataRef)data, nullptr);
-    if (!source) return nullptr;
+    if (!source) return {};
     NSString *type = (__bridge NSString *)CGImageSourceGetType(source);
     NSDictionary *props = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, nullptr));
     auto w = [props[(__bridge NSString *)kCGImagePropertyPixelWidth] unsignedLongValue];
     auto h = [props[(__bridge NSString *)kCGImagePropertyPixelHeight] unsignedLongValue];
     bool supported = expected ? [type isEqualToString:expected] :
         [@[@"public.png", @"public.jpeg", @"org.webmproject.webp", @"com.compuserve.gif"] containsObject:type];
-    CGImageRef image = nullptr;
-    if (supported && w && h && w <= 4096 && h <= 4096 && CGImageSourceGetCount(source) == 1 &&
-        CGImageSourceGetStatus(source) == kCGImageStatusComplete)
-      image = CGImageSourceCreateImageAtIndex(source, 0, nullptr);
+    const size_t count = CGImageSourceGetCount(source);
+    if (!supported || !w || !h || w > 4096 || h > 4096 || !count || count > 256 ||
+        CGImageSourceGetStatus(source) != kCGImageStatusComplete ||
+        uint64_t(w) * h * count > (64ull << 20) / 4) {
+      CFRelease(source);
+      return {};
+    }
+    if (count == 1) {
+      auto image = decodeFrame(source, 0, w, h);
+      CFRelease(source);
+      return {image, nullptr};
+    }
+    auto animation = std::make_shared<ImageAnimation>();
+    animation->frames.reserve(count);
+    animation->durations.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+      auto frame = decodeFrame(source, i, w, h);
+      if (!frame) {
+        CFRelease(source);
+        return {};
+      }
+      NSDictionary *frameProps = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, i, nullptr));
+      animation->frames.push_back(std::move(frame));
+      animation->durations.push_back(frameDelay(frameProps));
+    }
     CFRelease(source);
-    if (!image) return nullptr;
-    SkBitmap pixels;
-    if (!pixels.tryAllocPixels(SkImageInfo::Make(w, h, kBGRA_8888_SkColorType, kPremul_SkAlphaType))) {
-      CGImageRelease(image);
-      return nullptr;
-    }
-    auto space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    auto context = CGBitmapContextCreate(pixels.getPixels(), w, h, 8, pixels.rowBytes(), space,
-        uint32_t(kCGBitmapByteOrder32Little) | uint32_t(kCGImageAlphaPremultipliedFirst));
-    CGColorSpaceRelease(space);
-    if (context) {
-      CGContextSetBlendMode(context, kCGBlendModeCopy);
-      CGContextDrawImage(context, CGRectMake(0, 0, w, h), image);
-      CGContextRelease(context);
-    }
-    CGImageRelease(image);
-    if (!context) return nullptr;
-    pixels.setImmutable();
-    return SkImages::RasterFromBitmap(pixels);
+    return {animation->frames.front(), animation};
   }
 }
 
@@ -87,7 +139,7 @@ NSURL *remoteURL(const std::string &uri) {
 }
 
 DecodedImage Scene::decode(const std::string &uri) const {
-  return {decodeImage(readImage(assetRoot, uri), nil), nullptr};
+  return decodeImage(readImage(assetRoot, uri), nil);
 }
 
 @interface ImageReceiver : NSObject <NSURLSessionDataDelegate> {
@@ -95,6 +147,7 @@ DecodedImage Scene::decode(const std::string &uri) const {
   std::atomic_bool finished;
   std::function<void()> wake;
   sk_sp<SkImage> pixels;
+  std::shared_ptr<ImageAnimation> animation;
  @private
   NSMutableData *bytes;
   NSString *type;
@@ -128,7 +181,11 @@ DecodedImage Scene::decode(const std::string &uri) const {
   } else [bytes appendData:chunk];
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
-  if (!error && bytes) pixels = decodeImage(bytes, type);
+  if (!error && bytes) {
+    auto decoded = decodeImage(bytes, type);
+    pixels = std::move(decoded.image);
+    animation = std::move(decoded.animation);
+  }
   bytes = nil;
   finished.store(true);
   if (wake) wake();
@@ -217,6 +274,7 @@ void Scene::pollDownloads() {
       continue;
     }
     image->pixels = receiver->pixels;
+    image->animation = receiver->animation;
     image->done = true;
     image->transfer.reset();
   }

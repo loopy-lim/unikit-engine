@@ -5,10 +5,9 @@
 #include <react/renderer/components/scrollview/ScrollContentViewComponentDescriptor.h>
 #include <react/renderer/components/scrollview/ScrollViewComponentDescriptor.h>
 #include <react/renderer/components/view/ViewComponentDescriptor.h>
+#include "desktop-safe-area.h"
 
 namespace facebook::react {
-inline constexpr char safeViewName[] = "RNCSafeAreaView";
-using DesktopSafeView = ConcreteViewShadowNode<safeViewName, ViewProps, ViewEventEmitter>;
 inline constexpr char screenContainerName[] = "RNSScreenContainer";
 using DesktopScreenContainer = ConcreteViewShadowNode<screenContainerName, ViewProps, ViewEventEmitter>;
 #if defined(UNIKIT_CLAY) || defined(UNIKIT_SKIA)

@@ -9,7 +9,7 @@ raster = ["dep:image", "dep:base64"]
 
 [dependencies]
 base64 = { version = "0.22", optional = true }
-image = { version = "0.25.10", optional = true, default-features = false, features = ["png", "jpeg", "webp"] }
+image = { version = "0.25.10", optional = true, default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }

@@ -61,7 +61,7 @@ bun run rust:build
 node bin/unikit-engine.mjs dev /path/to/app --engine rust
 ```
 
-`Switch`, `Modal`, `SafeAreaView`, `Alert.alert`는 `src/rn/`에서 React Native와 TypeScript로 구현했습니다. 기존 macOS 엔진에서도 사용합니다. `--engine rust`는 자체 렌더러로 장면을 유지하고 변경 영역만 다시 그립니다. 중첩 휠 스크롤, `scrollTo`·`scrollToEnd`, 번들 이미지 캐시를 지원합니다. Rust 데스크톱 경로에서 `TextInput`, 네트워크, SQLite 저장소와 실행 폴더 패키징을 사용할 수 있습니다. 기존 macOS·Linux 호스트는 `--engine legacy`로 선택합니다. GPU 합성, 접근성, 기본 모듈 및 배포 기능은 엔진별로 다릅니다. [패키징 명령](docs/rust.md#빌드와-설치)
+`Switch`, `Modal`, `Alert.alert`는 `src/rn/`에서 React Native와 TypeScript로 구현했고, `SafeAreaView`는 RN 컴포넌트를 그대로 사용해 Fabric 레이아웃에서 safe-area inset을 적용합니다. 기존 macOS 엔진에서도 사용합니다. `--engine rust`는 자체 렌더러로 장면을 유지하고 변경 영역만 다시 그립니다. 중첩 휠 스크롤, `scrollTo`·`scrollToEnd`, 번들 이미지 캐시를 지원합니다. Rust 데스크톱 경로에서 `TextInput`, 네트워크, SQLite 저장소와 실행 폴더 패키징을 사용할 수 있습니다. 기존 macOS·Linux 호스트는 `--engine legacy`로 선택합니다. GPU 합성, 접근성, 기본 모듈 및 배포 기능은 엔진별로 다릅니다. [패키징 명령](docs/rust.md#빌드와-설치)
 
 ## CLI
 

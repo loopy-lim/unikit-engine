@@ -1,4 +1,5 @@
 #include "host.h"
+#include "desktop-text-features.h"
 #include <algorithm>
 #include <cmath>
 #include <cctype>
@@ -40,7 +41,7 @@ extern "C" void unikit_font_alias(const char *alias, const char *family) {
   if (id && validFamily(alias)) fontIds.try_emplace(alias, id);
 }
 
-static PangoLayout *paragraph(const fb_measure_request *r) {
+static PangoLayout *buildParagraph(const fb_measure_request *r, float scale, float minFont) {
   auto context = pango_font_map_create_context(pango_cairo_font_map_get_default());
   auto layout = pango_layout_new(context);
   g_object_unref(context);
@@ -59,19 +60,73 @@ static PangoLayout *paragraph(const fb_measure_request *r) {
       attr->end_index = run.end;
       pango_attr_list_insert(attrs, attr);
     };
-    add(pango_attr_size_new_absolute((run.size > 0 ? run.size : 14) * PANGO_SCALE));
+    const float size = std::max(minFont, (run.size > 0 ? run.size : 14.f) * scale);
+    add(pango_attr_size_new_absolute(size * PANGO_SCALE));
     if (run.font_id) add(pango_attr_family_new(families.at(run.font_id).c_str()));
     if (run.bold == 1 || run.bold >= 600) add(pango_attr_weight_new(PANGO_WEIGHT_BOLD));
     if (run.italic) add(pango_attr_style_new(PANGO_STYLE_ITALIC));
     if (run.line_height > 0) add(pango_attr_line_height_new_absolute(run.line_height * PANGO_SCALE));
     if (run.letter_spacing) add(pango_attr_letter_spacing_new(run.letter_spacing * PANGO_SCALE));
+    const auto features = desktop_text::pangoFeatures(run.variant);
+    if (!features.empty()) add(pango_attr_font_features_new(features.c_str()));
     start = run.end;
   };
   for (auto &run : std::span(r->runs, r->run_count)) span(run);
-  if (!r->run_count) span({r->byte_len, 0, r->style.bold_end ? 1u : 0u, 0, 0, r->style.font_size, r->style.line_height});
+  if (!r->run_count) {
+    fb_text_run fallback{};
+    fallback.end = r->byte_len;
+    fallback.bold = r->style.bold_end ? 1u : 0u;
+    fallback.size = r->style.font_size;
+    fallback.line_height = r->style.line_height;
+    span(fallback);
+  }
   pango_layout_set_attributes(layout, attrs);
   pango_attr_list_unref(attrs);
   return layout;
+}
+
+static bool paragraphFits(PangoLayout *layout, const fb_measure_request *r) {
+  if (r->max_lines && pango_layout_is_ellipsized(layout)) return false;
+  int width = 0, height = 0;
+  pango_layout_get_pixel_size(layout, &width, &height);
+  if (std::isfinite(r->max_w) && float(width) > r->max_w + 0.5f) return false;
+  if (std::isfinite(r->max_h) && float(height) > r->max_h + 0.5f) return false;
+  return true;
+}
+
+static PangoLayout *paragraph(const fb_measure_request *r, float *usedScale = nullptr) {
+  float maxSize = std::isfinite(r->style.font_size) ? r->style.font_size : 0.f;
+  for (const auto &run : std::span(r->runs, r->run_count))
+    if (std::isfinite(run.size)) maxSize = std::max(maxSize, run.size > 0 ? run.size : 14.f);
+  auto full = buildParagraph(r, 1.f, r->minimum_font_size);
+  if (usedScale) *usedScale = 1.f;
+  if (r->minimum_font_size <= 0 || maxSize <= r->minimum_font_size) return full;
+  if (paragraphFits(full, r)) return full;
+  const float lowRatio = r->minimum_font_size / maxSize;
+  auto lowest = buildParagraph(r, lowRatio, r->minimum_font_size);
+  if (!paragraphFits(lowest, r)) {
+    g_object_unref(full);
+    if (usedScale) *usedScale = lowRatio;
+    return lowest;
+  }
+  g_object_unref(full);
+  float bottom = lowRatio, top = 1.f;
+  auto best = lowest;
+  float bestScale = lowRatio;
+  for (int i = 0; i < 10; ++i) {
+    const float mid = (bottom + top) / 2;
+    auto candidate = buildParagraph(r, mid, r->minimum_font_size);
+    if (paragraphFits(candidate, r)) {
+      bottom = mid;
+      g_object_unref(best);
+      best = candidate;
+      bestScale = mid;
+    } else {
+      g_object_unref(candidate);
+    }
+  }
+  if (usedScale) *usedScale = bestScale;
+  return best;
 }
 
 extern "C" int32_t fb_measure_attachments(const fb_measure_request *r, fb_placeholder_rect *out,
@@ -126,9 +181,23 @@ extern "C" int32_t fb_measure(const fb_measure_request *r, fb_measure_result *ou
 }
 
 void Scene::Node::layoutText() {
-  fb_measure_request request{reinterpret_cast<const uint8_t *>(text.data()), uint32_t(text.size()), props.style,
-      0, INFINITY, 0, INFINITY, props.layout.scale, runs.data(), uint32_t(runs.size())};
-  auto layout = paragraph(&request);
+  fb_measure_request request{};
+  request.utf8 = reinterpret_cast<const uint8_t *>(text.data());
+  request.byte_len = uint32_t(text.size());
+  request.style = props.style;
+  request.min_w = 0;
+  request.max_w = props.style.content_width > 0 ? props.style.content_width : INFINITY;
+  request.min_h = 0;
+  request.max_h = props.content_height > 0 ? props.content_height : INFINITY;
+  request.scale = props.layout.scale;
+  request.runs = runs.data();
+  request.run_count = uint32_t(runs.size());
+  request.max_lines = props.max_lines;
+  request.tail_ellipsis = props.tail_ellipsis;
+  request.minimum_font_size = props.minimum_font_size;
+  float scale = 1.f;
+  auto layout = paragraph(&request, &scale);
+  textScale = scale;
   int width;
   pango_layout_get_pixel_size(layout, &width, nullptr);
   singleLine = pango_layout_get_line_count(layout) == 1 && width <= props.style.content_width + 1 / props.layout.scale;
@@ -206,13 +275,20 @@ dynamic text(const Scene::Node &node, float cutX, float cutY, bool focused) {
       for (unsigned char c : node.text) if ((c & 0xc0) != 0x80) value += "•";
     }
   }
-  auto font = [](const fb_text_run &run) {
-    auto css = fmt::format("font-size:{}px;color:{};", run.size > 0 ? run.size : 14, color(run.rgba));
+  auto font = [&](const fb_text_run &run) {
+    float size = (run.size > 0 ? run.size : 14.f) * node.textScale;
+    if (node.props.minimum_font_size > 0) size = std::max(node.props.minimum_font_size, size);
+    auto css = fmt::format("font-size:{}px;color:{};", size, color(run.rgba));
     if (run.font_id) css += fmt::format("font-family:{};", families.at(run.font_id));
     if (run.bold == 1 || run.bold >= 600) css += "font-weight:bold;";
     if (run.italic) css += "font-style:italic;";
     if (run.line_height > 0) css += fmt::format("line-height:{}px;", run.line_height);
     if (run.letter_spacing) css += fmt::format("letter-spacing:{}px;", run.letter_spacing);
+    const auto features = desktop_text::cssFeatures(run.variant);
+    if (!features.empty()) css += "font-feature-settings:" + features + ";";
+    if (run.shadow_rgba)
+      css += fmt::format("text-shadow:{}px {}px {}px {};", run.shadow_x, run.shadow_y, run.shadow_blur,
+                         color(run.shadow_rgba));
     return css;
   };
   auto css = fmt::format("position:absolute;left:{}px;top:{}px;width:{}px;", s.content_x - cutX, s.content_y - cutY, s.content_width);

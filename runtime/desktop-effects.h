@@ -104,17 +104,23 @@ inline void overBudget() {
   std::call_once(warned, [] { std::fputs("Skipping over-budget view shadows or gradients\n", stderr); });
 }
 
+template <typename Props>
+inline float elevationOf(const Props &props) {
+  if constexpr (requires(const Props &p) { p.elevation; }) {
+    return std::isfinite(props.elevation) && props.elevation > 0.f ? float(props.elevation) : 0.f;
+  } else {
+    return 0.f;
+  }
+}
+
 inline void append(const BaseViewProps &props, const LayoutMetrics &layout, std::string &bytes) {
   const bool legacy = props.shadowOpacity > 0 && std::isfinite(props.shadowOpacity) &&
                       std::isfinite(props.shadowOffset.width) &&
                       std::isfinite(props.shadowOffset.height) && std::isfinite(props.shadowRadius) &&
                       (!props.shadowColor || alphaFromColor(props.shadowColor) > 0);
   float elevation = 0.f;
-  if constexpr (requires(const BaseViewProps &p) { p.elevation; }) {
-    if (!legacy && props.boxShadow.empty() && std::isfinite(props.elevation) && props.elevation > 0.f) {
-      elevation = std::clamp(float(props.elevation), 0.f, 64.f);
-    }
-  }
+  if (!legacy && props.boxShadow.empty())
+    elevation = std::clamp(elevationOf(props), 0.f, 64.f);
   const bool hasElevation = elevation > 0.f;
   if (props.boxShadow.empty() && props.backgroundImage.empty() && !legacy && !hasElevation)
     return;

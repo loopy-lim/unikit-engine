@@ -20,6 +20,8 @@ typedef struct {
   uint32_t end, rgba, bold, font_id, italic;
   float size, line_height, letter_spacing;
   uint32_t decoration, decoration_style, decoration_rgba;
+  float shadow_x, shadow_y, shadow_blur;
+  uint32_t shadow_rgba, variant;
 } fb_text_run;
 typedef struct {
   uint32_t kind;
@@ -82,6 +84,7 @@ typedef struct {
   float image_fade_ms;
   float cap_insets[4];
   uint32_t attachment_offset, attachment_count;
+  float minimum_font_size;
 } fb_mutation;
 typedef struct {
   int32_t width, height;
@@ -105,6 +108,7 @@ typedef struct {
   uint32_t run_count, max_lines, tail_ellipsis;
   const fb_placeholder *placeholders;
   uint32_t placeholder_count;
+  float minimum_font_size;
 } fb_measure_request;
 typedef struct {
   float width, height, baseline;

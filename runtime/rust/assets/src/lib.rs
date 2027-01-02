@@ -20,35 +20,143 @@ pub fn read_asset(root: &Path, uri: &str, limit: usize) -> Option<Vec<u8>> {
 }
 
 #[cfg(feature = "raster")]
+#[derive(Clone, Debug)]
+pub struct AnimationFrame {
+    pub bytes: Vec<u8>,
+    pub duration_ms: u32,
+}
+
+#[cfg(feature = "raster")]
+#[derive(Clone, Debug)]
+pub struct RasterAnimation {
+    pub frames: Vec<AnimationFrame>,
+    pub loops: Option<u32>,
+}
+
+#[cfg(feature = "raster")]
 #[derive(Clone)]
 pub struct Raster {
     pub bytes: Vec<u8>,
     pub mime: &'static str,
     pub width: u32,
     pub height: u32,
+    pub animation: Option<RasterAnimation>,
+}
+
+#[cfg(feature = "raster")]
+fn encode_png(pixels: &image::RgbaImage) -> Option<Vec<u8>> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    pixels
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .ok()?;
+    Some(bytes.into_inner())
+}
+
+#[cfg(feature = "raster")]
+fn animation_from_frames(
+    frames: impl Iterator<Item = image::ImageResult<image::Frame>>,
+    width: u32,
+    height: u32,
+    loops: Option<u32>,
+) -> Option<Raster> {
+    const MAX_FRAMES: usize = 256;
+    const MAX_ANIMATION_BYTES: usize = 16 * 1024 * 1024;
+    let mut encoded: Vec<(Vec<u8>, u32)> = Vec::new();
+    let mut total = 0usize;
+    for frame in frames {
+        if encoded.len() >= MAX_FRAMES {
+            return None;
+        }
+        let frame = frame.ok()?;
+        let (fw, fh) = frame.buffer().dimensions();
+        if (fw, fh) != (width, height) {
+            return None;
+        }
+        let (num, den) = frame.delay().numer_denom_ms();
+        let duration = if num == 0 || den == 0 {
+            100
+        } else {
+            ((u64::from(num) + u64::from(den) / 2) / u64::from(den)).clamp(1, 60_000) as u32
+        };
+        let bytes = encode_png(frame.buffer())?;
+        total = total.checked_add(bytes.len())?;
+        if total > MAX_ANIMATION_BYTES {
+            return None;
+        }
+        encoded.push((bytes, duration));
+    }
+    if encoded.is_empty() {
+        return None;
+    }
+    if encoded.len() == 1 {
+        let bytes = encoded.remove(0).0;
+        return Some(Raster {
+            bytes,
+            mime: "image/png",
+            width,
+            height,
+            animation: None,
+        });
+    }
+    let animation = RasterAnimation {
+        frames: encoded
+            .iter()
+            .map(|(bytes, duration_ms)| AnimationFrame {
+                bytes: bytes.clone(),
+                duration_ms: *duration_ms,
+            })
+            .collect(),
+        loops,
+    };
+    let bytes = encoded.remove(0).0;
+    Some(Raster {
+        bytes,
+        mime: "image/png",
+        width,
+        height,
+        animation: Some(animation),
+    })
 }
 
 #[cfg(feature = "raster")]
 impl Raster {
+    pub fn byte_len(&self) -> usize {
+        self.bytes.len().saturating_add(
+            self.animation
+                .as_ref()
+                .map_or(0, |animation| {
+                    animation.frames.iter().map(|frame| frame.bytes.len()).sum()
+                }),
+        )
+    }
+
     pub fn decodes(&self) -> bool {
         image::load_from_memory(&self.bytes).is_ok()
     }
 
     pub fn tint(mut self, rgba: u32) -> Option<Self> {
         let [r, g, b, alpha] = rgba.to_be_bytes();
-        let mut pixels = image::load_from_memory(&self.bytes).ok()?.into_rgba8();
-        for pixel in pixels.pixels_mut() {
-            let coverage = (u16::from(pixel[3]) * u16::from(alpha) + 127) / 255;
-            *pixel = image::Rgba([r, g, b, coverage as u8]);
+        let tint_frame = |bytes: &[u8]| -> Option<Vec<u8>> {
+            let mut pixels = image::load_from_memory(bytes).ok()?.into_rgba8();
+            for pixel in pixels.pixels_mut() {
+                let coverage = (u16::from(pixel[3]) * u16::from(alpha) + 127) / 255;
+                *pixel = image::Rgba([r, g, b, coverage as u8]);
+            }
+            encode_png(&pixels)
+        };
+        if let Some(animation) = self.animation.as_mut() {
+            for frame in &mut animation.frames {
+                frame.bytes = tint_frame(&frame.bytes)?;
+            }
+            self.bytes = animation.frames[0].bytes.clone();
+        } else {
+            self.bytes = tint_frame(&self.bytes)?;
         }
-        let mut bytes = std::io::Cursor::new(Vec::new());
-        pixels.write_to(&mut bytes, image::ImageFormat::Png).ok()?;
-        self.bytes = bytes.into_inner();
         self.mime = "image/png";
         Some(self)
     }
 
-    pub fn crop(self, left: u32, top: u32, right: u32, bottom: u32) -> Option<Self> {
+    pub fn crop(mut self, left: u32, top: u32, right: u32, bottom: u32) -> Option<Self> {
         if left >= right || top >= bottom || right > self.width || bottom > self.height {
             return None;
         }
@@ -57,29 +165,45 @@ impl Raster {
         }
         let width = right - left;
         let height = bottom - top;
-        let cropped = image::load_from_memory(&self.bytes)
-            .ok()?
-            .crop_imm(left, top, width, height);
-        let mut bytes = std::io::Cursor::new(Vec::new());
-        cropped.write_to(&mut bytes, image::ImageFormat::Png).ok()?;
-        Some(Self {
-            bytes: bytes.into_inner(),
-            mime: "image/png",
-            width,
-            height,
-        })
+        let crop_frame = |bytes: &[u8]| -> Option<Vec<u8>> {
+            let cropped = image::load_from_memory(bytes)
+                .ok()?
+                .crop_imm(left, top, width, height);
+            let mut png = std::io::Cursor::new(Vec::new());
+            cropped.write_to(&mut png, image::ImageFormat::Png).ok()?;
+            Some(png.into_inner())
+        };
+        if let Some(animation) = self.animation.as_mut() {
+            for frame in &mut animation.frames {
+                frame.bytes = crop_frame(&frame.bytes)?;
+            }
+            self.bytes = animation.frames[0].bytes.clone();
+        } else {
+            self.bytes = crop_frame(&self.bytes)?;
+        }
+        self.mime = "image/png";
+        self.width = width;
+        self.height = height;
+        Some(self)
     }
 }
 
 #[cfg(feature = "raster")]
 pub fn raster(root: &Path, uri: &str, limit: usize) -> Option<Raster> {
-    if let Some(data) = uri.strip_prefix("data:image/png;base64,") {
+    const PREFIXES: [&str; 4] = [
+        "data:image/png;base64,",
+        "data:image/jpeg;base64,",
+        "data:image/webp;base64,",
+        "data:image/gif;base64,",
+    ];
+    for prefix in PREFIXES {
+        let Some(data) = uri.strip_prefix(prefix) else { continue; };
         use base64::{Engine, engine::general_purpose::STANDARD};
         if data.len() > 1024 * 1024 || data.len() > limit.div_ceil(3).saturating_mul(4) {
             return None;
         }
         let bytes = STANDARD.decode(data).ok()?;
-        if bytes.len() > limit || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        if bytes.len() > limit {
             return None;
         }
         return raster_bytes(bytes).filter(Raster::decodes);
@@ -89,16 +213,18 @@ pub fn raster(root: &Path, uri: &str, limit: usize) -> Option<Raster> {
 
 #[cfg(feature = "raster")]
 pub fn raster_bytes(bytes: Vec<u8>) -> Option<Raster> {
-    use image::{ImageFormat, ImageReader};
+    use image::codecs::gif::GifDecoder;
+    use image::codecs::webp::WebPDecoder;
+    use image::metadata::LoopCount;
+    use image::{AnimationDecoder, ImageFormat, ImageReader};
     if bytes.len() > MAX_BYTES as usize {
         return None;
     }
     let format = image::guess_format(&bytes).ok()?;
-    let mime = match format {
-        ImageFormat::Png | ImageFormat::WebP => "image/png",
-        ImageFormat::Jpeg => "image/jpeg",
+    match format {
+        ImageFormat::Png | ImageFormat::WebP | ImageFormat::Jpeg | ImageFormat::Gif => {}
         _ => return None,
-    };
+    }
     let (width, height) = ImageReader::with_format(std::io::Cursor::new(&bytes), format)
         .into_dimensions()
         .ok()?;
@@ -110,10 +236,20 @@ pub fn raster_bytes(bytes: Vec<u8>) -> Option<Raster> {
     {
         return None;
     }
-    let bytes = if format == ImageFormat::WebP {
-        let decoder = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(&bytes)).ok()?;
+    let loops = |count: LoopCount| match count {
+        LoopCount::Infinite => None,
+        LoopCount::Finite(n) => Some(n.get()),
+    };
+    if format == ImageFormat::Gif {
+        let decoder = GifDecoder::new(std::io::Cursor::new(bytes.as_slice())).ok()?;
+        let loops = loops(decoder.loop_count());
+        return animation_from_frames(decoder.into_frames(), width, height, loops);
+    }
+    if format == ImageFormat::WebP {
+        let decoder = WebPDecoder::new(std::io::Cursor::new(bytes.as_slice())).ok()?;
         if decoder.has_animation() {
-            return None;
+            let loops = loops(decoder.loop_count());
+            return animation_from_frames(decoder.into_frames(), width, height, loops);
         }
         let pixels = image::DynamicImage::from_decoder(decoder).ok()?;
         let mut png = std::io::Cursor::new(Vec::new());
@@ -121,15 +257,20 @@ pub fn raster_bytes(bytes: Vec<u8>) -> Option<Raster> {
         if png.position() > MAX_BYTES {
             return None;
         }
-        png.into_inner()
-    } else {
-        bytes
-    };
+        return Some(Raster {
+            bytes: png.into_inner(),
+            mime: "image/png",
+            width,
+            height,
+            animation: None,
+        });
+    }
     Some(Raster {
         bytes,
-        mime,
+        mime: if format == ImageFormat::Png { "image/png" } else { "image/jpeg" },
         width,
         height,
+        animation: None,
     })
 }
 
@@ -153,6 +294,26 @@ fn inline_images_are_bounded_png_only() {
     assert!(load(&format!("data:image/png;base64,{truncated}"), 1024).is_none());
     let oversized = format!("data:image/png;base64,{}", "A".repeat(1024 * 1024 + 4));
     assert!(load(&oversized, usize::MAX).is_none());
+}
+
+#[cfg(all(test, feature = "raster"))]
+#[test]
+fn animated_gif_and_webp_preserve_frames_and_delays() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    const GIF: &str = "R0lGODlhAgACAPAAAP8AAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAAAAAACwAAAAAAgACAAACAoRRACH5BAAAAAAALAAAAAACAAIAgAAA/wAAAAIChFEAOw==";
+    const WEBP: &str = "UklGRsAAAABXRUJQVlA4WAoAAAACAAAAAQAAAQAAQU5JTQYAAAD/////AABBTk1GSAAAAAAAAAAAAAEAAAEAAGQAAAJWUDggMAAAANABAJ0BKgIAAgACADQloAJ0ugH4AAOwAP7wxAv/ILlhdcjX/yA/5Af8gP/48gAAAEFOTUZEAAAAAAAAAAAAAQAAAQAAZAAAAFZQOCAsAAAAlAEAnQEqAgACAAAANCWgAnS6AAOYAP75k2//kB//kB//kB//ID/iF3sgMAA=";
+    for encoded in [GIF, WEBP] {
+        let decoded = raster_bytes(STANDARD.decode(encoded).unwrap()).unwrap();
+        assert_eq!((decoded.width, decoded.height), (2, 2));
+        let animation = decoded.animation.unwrap();
+        assert_eq!(animation.frames.len(), 2);
+        assert!(animation.frames.iter().all(|f| f.duration_ms > 0 && f.duration_ms <= 60_000));
+        assert_ne!(animation.frames[0].bytes, animation.frames[1].bytes);
+        assert_eq!(decoded.bytes, animation.frames[0].bytes);
+        let uri = format!("data:image/{};base64,{}", if encoded == GIF { "gif" } else { "webp" }, encoded);
+        let inline = raster(Path::new("/"), &uri, 2 * 1024 * 1024).unwrap();
+        assert_eq!(inline.animation.unwrap().frames.len(), 2);
+    }
 }
 
 #[cfg(all(test, feature = "raster"))]

@@ -1,7 +1,7 @@
 use skia_safe::{
-    Canvas, Color, FontMgr, Paint, RRect, Rect,
+    Canvas, Color, FontMgr, Paint, Point, RRect, Rect,
     textlayout::{
-        FontCollection, Paragraph, ParagraphBuilder, ParagraphStyle, TextStyle,
+        FontCollection, Paragraph, ParagraphBuilder, ParagraphStyle, TextShadow, TextStyle,
         TypefaceFontProvider,
     },
 };
@@ -40,6 +40,13 @@ fn valid_runs(text: &str, runs: &[TextRun]) -> bool {
             || r.size <= 0.
             || !r.line_height.is_finite()
             || r.line_height < 0.
+            || !r.shadow_x.is_finite()
+            || !r.shadow_y.is_finite()
+            || !r.shadow_blur.is_finite()
+            || r.shadow_x.abs() > 4096.
+            || r.shadow_y.abs() > 4096.
+            || !(0. ..=1024.).contains(&r.shadow_blur)
+            || r.variant & !0x03ff_fffe != 0
         {
             return false;
         }
@@ -103,22 +110,48 @@ fn color(rgba: u32) -> Color {
     Color::new(rgba.rotate_right(8))
 }
 fn paragraph(text: &str, s: Style, width: f32) -> Paragraph {
-    styled_paragraph(text, s, width, &[], 0, false)
+    styled_paragraph(text, s, width, &[], 0, false, 0., f32::INFINITY)
 }
-fn styled_paragraph(
+fn font_features(variant: u32) -> Vec<String> {
+    let mut features = Vec::new();
+    if variant == 0 || variant & !0x03ff_fffe != 0 {
+        return features;
+    }
+    for (bit, name) in [
+        (1, "smcp"),
+        (2, "onum"),
+        (3, "lnum"),
+        (4, "tnum"),
+        (5, "pnum"),
+    ] {
+        if variant & (1 << bit) != 0 {
+            features.push(name.to_string());
+        }
+    }
+    for bit in 6..=25 {
+        if variant & (1 << bit) != 0 {
+            features.push(format!("ss{:02}", bit - 5));
+        }
+    }
+    features
+}
+fn styled_paragraph_at(
     text: &str,
     s: Style,
     width: f32,
     runs: &[TextRun],
     max_lines: u32,
     tail: bool,
+    font_scale: f32,
+    min_font_size: f32,
 ) -> Paragraph {
     let mut style = TextStyle::new();
     style.set_font_families(&["Desktop", "Symbols", "ExtraSymbols", "Emoji", "CJK"]);
-    style.set_font_size(s.size).set_color(color(s.foreground));
+    let base_size = (s.size * font_scale).max(min_font_size);
+    style.set_font_size(base_size).set_color(color(s.foreground));
     if s.line_height > 0. {
         style
-            .set_height(s.line_height / s.size)
+            .set_height(s.line_height / base_size)
             .set_height_override(true);
     }
     let mut ps = ParagraphStyle::new();
@@ -172,9 +205,22 @@ fn styled_paragraph(
             4 => TextDecorationStyle::Wavy,
             _ => TextDecorationStyle::Solid,
         });
+        let size = (run.size * font_scale).max(min_font_size);
+        style.reset_shadows();
+        if run.shadow_rgba != 0 {
+            style.add_shadow(TextShadow::new(
+                color(run.shadow_rgba),
+                Point::new(run.shadow_x, run.shadow_y),
+                f64::from(run.shadow_blur) / 2.0,
+            ));
+        }
+        style.reset_font_features();
+        for feature in font_features(run.variant) {
+            style.add_font_feature(feature, 1);
+        }
         style
             .set_letter_spacing(run.letter_spacing)
-            .set_font_size(run.size)
+            .set_font_size(size)
             .set_color(color(run.rgba))
             .set_font_style(skia_safe::FontStyle::new(
                 skia_safe::font_style::Weight::from(if run.bold >= 100 {
@@ -191,7 +237,7 @@ fn styled_paragraph(
                     skia_safe::font_style::Slant::Upright
                 },
             ))
-            .set_height(run.line_height / run.size)
+            .set_height(run.line_height / size)
             .set_height_override(run.line_height > 0.);
         b.push_style(&style);
         b.add_text(&text[end..run.end as usize]);
@@ -215,6 +261,51 @@ fn styled_paragraph(
     }
     p
 }
+fn paragraph_fits(p: &Paragraph, width: f32, max_height: f32) -> bool {
+    !p.did_exceed_max_lines()
+        && (!width.is_finite() || p.longest_line() <= width + 0.5)
+        && (!max_height.is_finite() || p.height() <= max_height + 0.5)
+}
+fn styled_paragraph(
+    text: &str,
+    s: Style,
+    width: f32,
+    runs: &[TextRun],
+    max_lines: u32,
+    tail: bool,
+    min_font_size: f32,
+    max_height: f32,
+) -> Paragraph {
+    let mut max_size = if s.size.is_finite() { s.size } else { 0. };
+    for run in runs {
+        if run.size.is_finite() {
+            max_size = max_size.max(if run.size > 0. { run.size } else { 14. });
+        }
+    }
+    let full = styled_paragraph_at(text, s, width, runs, max_lines, tail, 1., min_font_size);
+    if min_font_size <= 0. || max_size <= min_font_size || paragraph_fits(&full, width, max_height) {
+        return full;
+    }
+    let low_ratio = min_font_size / max_size;
+    let lowest = styled_paragraph_at(text, s, width, runs, max_lines, tail, low_ratio, min_font_size);
+    if !paragraph_fits(&lowest, width, max_height) {
+        return lowest;
+    }
+    let (mut bottom, mut top) = (low_ratio, 1.);
+    let mut best = lowest;
+    for _ in 0..10 {
+        let mid = (bottom + top) / 2.;
+        let candidate = styled_paragraph_at(text, s, width, runs, max_lines, tail, mid, min_font_size);
+        if paragraph_fits(&candidate, width, max_height) {
+            bottom = mid;
+            best = candidate;
+        } else {
+            top = mid;
+        }
+    }
+    best
+}
+
 unsafe fn measure_request(
     req: *const Request,
     consume: impl FnOnce(&Request, &str, &Paragraph) -> i32 + std::panic::UnwindSafe,
@@ -226,6 +317,9 @@ unsafe fn measure_request(
         let r = unsafe { &*req };
         if r.tail_ellipsis > 3
             || !valid_text(r.style)
+            || !r.minimum_font_size.is_finite()
+            || r.minimum_font_size < 0.
+            || r.minimum_font_size > 4096.
             || !r.scale.is_finite()
             || r.scale <= 0.
             || ![(r.min_w, r.max_w), (r.min_h, r.max_h)]
@@ -256,6 +350,8 @@ unsafe fn measure_request(
             runs,
             r.max_lines,
             r.tail_ellipsis == 1,
+            r.minimum_font_size,
+            r.max_h,
         );
         consume(r, text, &p)
     })
@@ -448,6 +544,13 @@ struct Node {
 }
 impl Node {
     fn paragraph(&self) -> Paragraph {
+        let fit_height = if self.data.content_height > 0. {
+            self.data.content_height
+        } else if self.data.layout.h > 0. {
+            self.data.layout.h
+        } else {
+            f32::INFINITY
+        };
         styled_paragraph(
             &self.text,
             self.data.style,
@@ -455,6 +558,8 @@ impl Node {
             self.runs.as_deref().unwrap_or_default(),
             self.data.max_lines,
             self.data.tail_ellipsis == 1,
+            self.data.minimum_font_size,
+            fit_height,
         )
     }
     fn axis(&self, offset: f32) -> (f32, f32) {
@@ -562,6 +667,9 @@ impl Scene {
                         || (m.input_flags & 16 != 0 && (m.op != 16 || m.len != 0))
                         || !m.content_height.is_finite()
                         || m.content_height < 0.
+                        || !m.minimum_font_size.is_finite()
+                        || m.minimum_font_size < 0.
+                        || m.minimum_font_size > 4096.
                         || m.accessibility >= 1024
                         || m.overlay_flags
                             > match m.kind {
@@ -1889,7 +1997,7 @@ mod tests {
             height: -1,
         }; 2];
         let mut batch = Batch {
-            version: 23,
+            version: 24,
             size: size_of::<Batch>() as u32,
             surface: 1,
             root: 1,
@@ -1956,6 +2064,11 @@ mod tests {
             line_height: 0.,
             bold: 1,
             rgba: 0,
+            shadow_x: 0.,
+            shadow_y: 0.,
+            shadow_blur: 0.,
+            shadow_rgba: 0,
+            variant: 0,
         };
         let last = TextRun { end: 4, ..first };
         assert!(valid_runs("한x", &[first, last]));
@@ -1978,6 +2091,31 @@ mod tests {
                 ..last
             }]
         ));
+        let styled = TextRun {
+            shadow_x: 4096.,
+            shadow_y: -4096.,
+            shadow_blur: 1024.,
+            shadow_rgba: 0xff0000ff,
+            variant: 0x03ff_fffe,
+            ..last
+        };
+        assert!(valid_runs("한x", &[TextRun { end: 3, ..styled }, TextRun { end: 4, ..styled }]));
+        for bad in [
+            TextRun { shadow_x: f32::NAN, ..styled },
+            TextRun { shadow_y: f32::INFINITY, ..styled },
+            TextRun { shadow_x: 4096.1, ..styled },
+            TextRun { shadow_y: -4096.1, ..styled },
+            TextRun { shadow_blur: -0.1, ..styled },
+            TextRun { shadow_blur: 1024.1, ..styled },
+            TextRun { shadow_blur: f32::NAN, ..styled },
+            TextRun { variant: 1, ..styled },
+            TextRun { variant: 0x0400_0000, ..styled },
+        ] {
+            assert!(!valid_runs("한x", &[TextRun { end: 3, ..bad }, last]));
+        }
+        assert_eq!(font_features(0), Vec::<String>::new());
+        assert_eq!(font_features(1 << 1 | 1 << 4 | 1 << 6 | 1 << 25), ["smcp", "tnum", "ss01", "ss20"]);
+        assert!(font_features(1).is_empty());
     }
     #[test]
     fn text_ranges_and_scroll_coordinates() {
@@ -2429,7 +2567,7 @@ mod tests {
         };
         let mut submit = |epoch, transaction, items: &[Mutation]| {
             let batch = Batch {
-                version: 23,
+                version: 24,
                 size: size_of::<Batch>() as u32,
                 surface: 1,
                 root: 1,

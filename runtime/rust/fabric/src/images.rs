@@ -33,7 +33,7 @@ struct Entry {
 impl Entry {
     fn cost(&self) -> usize {
         match &self.state {
-            State::Ready(image, _) => image.bytes.len(),
+            State::Ready(image, _) => image.byte_len(),
             _ => 0,
         }
     }
@@ -56,7 +56,7 @@ impl Images {
         let id = key.strip_prefix("remote:")?.parse::<u64>().ok()?;
         let entry = self.entries.iter().find(|e| e.users.contains(&id))?;
         match &entry.state {
-            State::Ready(image, _) if image.bytes.len() <= budget => Some(image.clone()),
+            State::Ready(image, _) if image.byte_len() <= budget => Some(image.clone()),
             _ => None,
         }
     }
@@ -233,7 +233,14 @@ mod tests {
         assert!(images.get("remote:1", MAX_BYTES).is_none());
         assert!(images.get("remote:2", 1).is_none());
         let mut message = json!({"tree":[{"asset":"remote:3", "bounds":[2,1,0,0,2,1]}, {"asset":"https://example.invalid/"}]});
-        super::super::mount_assets(&mut message, std::path::Path::new("/assets"), &images).unwrap();
+        let mut animations = super::super::Animations::default();
+        super::super::mount_assets(
+            &mut message,
+            std::path::Path::new("/assets"),
+            &images,
+            &mut animations,
+        )
+        .unwrap();
         assert_eq!(
             message["tree"][0]["attrs"]["src"],
             format!("data:image/png;base64,{PNG}")

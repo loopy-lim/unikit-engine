@@ -29,13 +29,15 @@
 - `AccessibilityManager`/`I18nManager`/`SettingsManager` 기본 등록, Skia `LayoutAnimation`
 - `zIndex`, `hitSlop`, `outlineWidth`/`Style`/`Color`/`Offset` (Skia/Clay 공통 ABI, Clay는 일부 속성만 렌더링), `Image.blurRadius`, Clay `z-index`·`hitSlop`·outline·입력 타이포그래피
 - View `mixBlendMode`·`isolation`, Image `sources` 배열에서 레이아웃 크기·배율 기준 최적 소스 선택, `method`/`body`/`headers` 요청 옵션, `defaultSource`/`loadingIndicatorSource` 로딩·오류 대체 표시, `capInsets` 9-slice, `fadeDuration` 페이드 (Skia·Clay 공통 계약; 요청/대체/9-slice는 Skia·Clay 픽셀 검증, 페이드는 Skia 중간 프레임 검증; macOS는 소스 구현), SVG `vectorEffect`, `fx`/`fy`, 중첩 `SvgView`의 transform·opacity·상속 스타일 (Skia; View 스타일은 Clay CSS에도 전달)
-- 공통 portable `NativePerformanceCxx`/`PerformanceObserver`(mark·measure), Skia·Clay `LayoutAnimation` 드라이버, Skia 애니메이션 GIF/WebP 프레임 재생, 공통 `Modal` `animationType`(`none`/`slide`/`fade`)·`presentationStyle`(`formSheet`/`pageSheet` 포함)·`onShow`/`onDismiss` 애니메이션 수명주기, 공통 SVG raw-props 직렬화와 Skia `SkSVGDOM`/Clay 공유 XML 경로(`Text`/`TSpan`/`TextPath`/`ClipPath`/`Mask`/`Pattern`/`Use`/`Symbol`/`Image`/`Polygon`/`Polyline`, 기존 도형·그라데이션 포함), 버전 목록 없이 해석 경로로 찾는 공통 native-stack 어댑터와 JS 헤더 렌더링(`RNSScreenStackHeaderConfig`는 숨김 메타데이터로 처리)
+- 공통 portable `NativePerformanceCxx`/`PerformanceObserver`(mark·measure), Skia·Clay `LayoutAnimation` 드라이버, Skia 애니메이션 GIF/WebP 프레임 재생, macOS ImageIO 다중 프레임 소스, Linux Clay desktop의 `unikit-assets` GIF/WebP 프레임 디코드·Rust `Animations` 프레임 재생, 공통 `Modal` `animationType`(`none`/`slide`/`fade`)·`presentationStyle`(`formSheet`/`pageSheet` 포함)·`onShow`/`onDismiss` 애니메이션 수명주기, 공통 SVG raw-props 직렬화와 Skia `SkSVGDOM`/Clay 공유 XML 경로(`Text`/`TSpan`/`TextPath`/`ClipPath`/`Mask`/`Pattern`/`Use`/`Symbol`/`Image`/`Polygon`/`Polyline`, 기존 도형·그라데이션 포함), 버전 목록 없이 해석 경로로 찾는 공통 native-stack 어댑터와 JS 헤더 렌더링(`RNSScreenStackHeaderConfig`는 숨김 메타데이터로 처리)
+- 코어 RN `SafeAreaView`와 `react-native-safe-area-context` `RNCSafeAreaView`의 safe-area inset을 Fabric 레이아웃 단계에서 적용한다(`padding`/`margin` 모드, `additive`/`maximum`/`off` edge, 호스트 `--safe-area`·`--profile` 값). `src/rn/SafeAreaView.tsx`의 no-op 대체를 제거해 실제 RN JS 컴포넌트를 사용한다. Skia·Clay·macOS Portable 공통 `host.cpp`와 Node 브리지(`rust-fabric.mjs`)에서 동작한다.
+- `Text` `textTransform`(`uppercase`/`lowercase`/`capitalize`)을 공통 텍스트 준비 단계에서 fragment별로 적용해 측정·그리기·`onTextLayout` 결과가 일치한다. 전역 1:1 유니코드 케이스 매핑을 사용하며 `ß`→`SS`처럼 길이가 바뀌는 전체 케이스 매핑은 지원하지 않는다.
 
 ## P0 — 대표 앱을 막는 공통 기능
 
 | 영역 | 현재 상태와 위치 | 다음 작업 | 확인 기준 |
 | --- | --- | --- | --- |
-| **동적 이미지 확장** | Skia `decodeBytes`가 다중 프레임 GIF/WebP를 디코드해 Scene이 프레임을 순환한다. macOS `image.mm`은 아직 첫 프레임만, Clay `unikit-assets`는 정적 WebP만 지원한다. | macOS ImageIO 프레임·Clay 전송 경로를 연결하고 반복/무한 루프·종료 동작을 검증한다. | 애니메이션 GIF/WebP의 두 프레임 이상 픽셀, macOS·Clay 확인 |
+| **동적 이미지 잔여 경로** | Skia·macOS Portable·Linux Clay desktop은 다중 프레임 GIF/WebP를 재생한다. macOS ImageIO 구현은 실기기 검증 전이고, `unikit-clay` standalone/mobile의 `runtime/rust/clay/src/images.rs`는 아직 정적 PNG/JPEG만 전달한다. | macOS 실기기에서 반복·종료 동작을 확인하고 standalone/mobile Clay도 공통 `RasterAnimation` 전송 경로에 연결한다. | macOS·standalone Clay의 두 프레임 이상 픽셀과 종료 |
 | **SVG 확장 잔여** | 공통 raw-props 직렬화와 Skia `SkSVGDOM`/Clay 공유 XML 경로로 `Text`/`TSpan`/`TextPath`/`ClipPath`/`Mask`/`Pattern`/`Use`/`Symbol`/`Image`/`Polygon`/`Polyline`을 지원한다. `Marker`는 직렬화에서 제외되고, `Symbol` viewport 크기 조정과 Clay의 SVG 래스터 `Image` 리소스 로더·`Pattern` 안정성, 비portable Rust wire 경로의 새 요소 바이트 인코딩은 남아 있다. | SVG `Marker`(방향·`markerUnits`·`refX`/`refY`), `Symbol` viewport 변환, Clay 이미지 리소스 공급자, Rust wire 인코더를 공통 직렬화 계약에 맞춰 연결한다. | `Marker`/스케일된 `Symbol` 픽셀, Clay 이미지, ABI/descriptor 검사 |
 | **View 스타일** | Clay는 `outlineOffset`, `Image.blurRadius`, `boxShadow`, `filter`, `backgroundImage`, 점선/파선 테두리를 그리지 않는다. | Clay 지원 여부를 구현하거나 `STATUS.md`에 명시적 제약으로 유지한다. | Skia 픽셀 테스트, Clay는 제약 문서 일치 |
 | **데스크톱 상호작용** | `runtime/desktop-interop.h`의 `RCTDragDropView`·`ContextMenu`가 `UNIKIT_PORTABLE`에서 제외되어 Skia/Clay portable 경로에 연결되지 않는다. 우클릭·중클릭 포인터 구분도 공통 입력에 없다. | 공통 이벤트 매핑과 `src/rn` 레이어를 먼저 만들고, `window.rs`·mac 입력과 Clay 입력은 OS 이벤트만 전달한다. | 우클릭 메뉴 선택/취소, 파일 드롭, 버튼별 포인터 |
@@ -49,6 +51,8 @@
 | **`LayoutAnimation` macOS Portable** | Skia·Clay는 공통 `DesktopLayoutDriver`에 연결했지만 macOS Portable `host.cmake`에는 아직 연결되지 않는다. | macOS `app_host`에 애니메이션 소스와 진행률 패치를 포함해 같은 드라이버를 연결하고 실기기에서 확인한다. |
 
 ## P1 — 경로별 남은 작업
+
+- 모바일 RN 텍스트·레이아웃 잔여: `textTransform`, `textShadow*`, `fontVariant`, `adjustsFontSizeToFit`(`minimumFontScale`)은 Skia·Clay portable 문단 생성과 Rust 데스크톱 호스트에 반영했다. 동적 텍스트 색(`PlatformColor`/`DynamicColorIOS`)과 SF Pro/Roboto 대비 자폭·줄바꿈·말줄임 지점의 미세 차이는 남아 있다. 76개 모바일 RN 프로젝트 조사에서 `textTransform` 14개, `fontVariant` 14개, `adjustsFontSizeToFit` 10개, `textShadow*` 3개가 사용됐다.
 
 ### macOS Portable
 

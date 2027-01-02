@@ -613,7 +613,7 @@ function emitBorders(decl, props) {
   if (brEE !== null) decl('border-end-end-radius', brEE);
 }
 
-function emitTypography(decl, props, kind) {
+function emitTypography(decl, props, kind, pushRaw) {
   const color = parseColor(props.color);
   if (color !== null) decl('color', color);
 
@@ -667,6 +667,26 @@ function emitTypography(decl, props, kind) {
 
   const textShadow = parseTextShadow(props);
   if (textShadow !== null) decl('text-shadow', textShadow);
+
+  if (props.textTransform === 'uppercase' || props.textTransform === 'lowercase' || props.textTransform === 'capitalize') {
+    decl('text-transform', props.textTransform);
+  }
+
+  const variantFeatures = new Map([
+    ['small-caps', 'smcp'], ['oldstyle-nums', 'onum'], ['lining-nums', 'lnum'],
+    ['tabular-nums', 'tnum'], ['proportional-nums', 'pnum'],
+  ]);
+  const stylistic = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
+    'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
+  if (Array.isArray(props.fontVariant)) {
+    const features = [];
+    for (const value of props.fontVariant) {
+      const index = typeof value === 'string' && value.startsWith('stylistic-') ? stylistic.indexOf(value.slice(10)) : -1;
+      const feature = variantFeatures.get(value) ?? (index >= 0 ? `ss${String(index + 1).padStart(2, '0')}` : null);
+      if (feature !== null) features.push(`"${feature}" 1`);
+    }
+    if (features.length > 0) pushRaw(`font-feature-settings:${features.join(', ')}`);
+  }
 
   if (kind === 'text') {
     const lines = Number.isInteger(props.numberOfLines) && props.numberOfLines >= 1 ? props.numberOfLines : 0;
@@ -821,7 +841,7 @@ function buildStyle(name, kind, props, ctx) {
     if (typeof props.direction === 'string' && DIRECTIONS.has(props.direction)) {
       decl('direction', props.direction);
     }
-    emitTypography(decl, props, kind);
+    emitTypography(decl, props, kind, raw => declarations.push(raw));
     return declarations.join(';');
   }
 
@@ -961,7 +981,7 @@ function buildStyle(name, kind, props, ctx) {
   if (transformOrigin !== null) decl('transform-origin', transformOrigin);
 
   if (kind === 'text' || kind === 'input' || kind === 'textarea') {
-    emitTypography(decl, props, kind);
+    emitTypography(decl, props, kind, raw => declarations.push(raw));
   }
 
   return declarations.join(';');

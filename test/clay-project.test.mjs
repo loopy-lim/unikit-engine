@@ -6,6 +6,7 @@ import {dirname, join} from 'node:path';
 import {test} from 'node:test';
 import {createContext, runInContext} from 'node:vm';
 import {mobileBridge} from '../src/mobile.mjs';
+import {createFabric} from '../src/rust-fabric.mjs';
 import {checkLinuxModule, nativePackages} from '../src/native-packages.mjs';
 import {resolveEntry} from '../src/project.mjs';
 
@@ -155,16 +156,36 @@ test('iOS initial safe area, edge modes and inset-only updates use logical point
   const provider = ui.createNode(2, 'RNCSafeAreaProvider', 1, {onLayout: true}, {});
   ui.appendChild(provider, ui.createNode(4, 'RNCSafeAreaView', 1, {paddingTop: 8, paddingBottom: 38,
     edges: {top: 'additive', bottom: 'maximum'}}, {}));
+  ui.appendChild(provider, ui.createNode(5, 'SafeAreaView', 1, {paddingLeft: 4}, {}));
   ui.completeRoot(1, [provider]);
   const layout = revision => g.__unikitReceive(JSON.stringify({type: 'layout', revision, boxes: [[2, 0, 10, 390, 834]]}));
   assert.match(frames[0].tree[0].children[0].style, /padding-top:55px/);
   assert.match(frames[0].tree[0].children[0].style, /padding-bottom:38px/);
+  assert.match(frames[0].tree[0].children[1].style, /padding-left:4px/);
+  assert.match(frames[0].tree[0].children[1].style, /padding-top:47px/);
   layout(1);
   g.__unikitReceive(JSON.stringify({type: 'size', width: 390, height: 844, scale: 3, insets: {...insets, top: 59}}));
   layout(2);
   assert.deepEqual(events.map(([name, data]) => [name, data.insets?.top]), [['topLayout', undefined], ['topInsetsChange', 37], ['topInsetsChange', 49]]);
   assert.equal(initialWindowMetrics.insets.top, 47);
   g.__unikitClose();
+});
+
+test('desktop fabric bridge applies safe area insets to SafeAreaView components', () => {
+  const trees = [];
+  const fabric = createFabric(tree => trees.push(tree), () => {}, () => {});
+  fabric.dom.linkRootNode(1, {});
+  const ui = fabric.manager;
+  const root = ui.createNode(2, 'RNCSafeAreaView', 1, {paddingTop: 8, paddingBottom: 38,
+    edges: {top: 'additive', bottom: 'maximum'}}, {});
+  ui.completeRoot(1, [root, ui.createNode(3, 'SafeAreaView', 1, {paddingLeft: 4}, {})]);
+  fabric.safeArea(390, 844, {top: 47, left: 0, bottom: 34, right: 0});
+  fabric.redraw();
+  assert.equal(trees.at(-1)[0].props.paddingTop, 55);
+  assert.equal(trees.at(-1)[0].props.paddingBottom, 38);
+  assert.equal(trees.at(-1)[1].props.paddingTop, 47);
+  assert.equal(trees.at(-1)[1].props.paddingLeft, 4);
+  assert.equal(trees.at(-1)[1].props.paddingBottom, 34);
 });
 
 test('automatic SDK repair never overwrites an unmanaged directory or switches renderer', t => {

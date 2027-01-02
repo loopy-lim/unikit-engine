@@ -123,7 +123,7 @@ export function createFabric(commit, command, inputCommand, access) {
     return {
       tag: node.tag,
       name: node.name,
-      props: node.name === 'RNCSafeAreaView' && windowSize?.insets ? safeStyle(node.props) : node.props,
+      props: (node.name === 'RNCSafeAreaView' || node.name === 'SafeAreaView') && windowSize?.insets ? safeStyle(node.props) : node.props,
       children: node.children.map(child => snapshot(child, node)),
     };
   }
@@ -441,7 +441,7 @@ export function createFabric(commit, command, inputCommand, access) {
       command: manager.dispatchCommand, box: tag => boxes.get(tag), find: tag => nodes.get(tag)});
   }
   const components = new Set(['RCTView', 'RCTText', 'RCTRawText', 'RCTVirtualText', 'RCTImageView', 'RCTScrollView',
-    'RCTScrollContentView', 'RCTSinglelineTextInputView', 'RCTMultilineTextInputView', 'RNCSafeAreaProvider', 'RNCSafeAreaView']);
+    'RCTScrollContentView', 'RCTSinglelineTextInputView', 'RCTMultilineTextInputView', 'RNCSafeAreaProvider', 'RNCSafeAreaView', 'SafeAreaView']);
   const viewConfig = name => components.has(name) ? {Manager: name, NativeProps: {}} : null;
   const globals = {
     __nativeComponentRegistry__hasComponent: name => components.has(name),

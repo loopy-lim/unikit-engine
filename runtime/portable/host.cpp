@@ -207,11 +207,13 @@ struct Host::Runtime {
 
   Scene &scene;
   Runtime(std::unique_ptr<jsi::Runtime> engine, Scene &scene, std::string storage,
-          std::function<void()> frame, std::function<void()> work)
+          std::function<void()> frame, std::function<void()> work,
+          std::shared_ptr<DesktopSafeAreaState> safeArea)
       : engine(std::move(engine)), mount(makeMount(&scene, 1)), scene(scene) {
     queue->wake = std::move(work);
     scene.requestFrame = std::move(frame);
     context->insert("DesktopCommands", commands);
+    context->insert(safeAreaStateKey, std::move(safeArea));
     context->insert(RuntimeSchedulerKey, std::weak_ptr<RuntimeScheduler>(scheduler));
     scheduler->setShadowTreeRevisionConsistencyManager(manager->getShadowTreeRevisionConsistencyManager());
     scheduler->setPerformanceEntryReporter(PerformanceEntryReporter::getInstance().get());
@@ -244,7 +246,8 @@ struct Host::Runtime {
     providers.setComponentDescriptorProviderRequest([this](ComponentName name) {
       RequestedComponent requested{providers, name};
       requested.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopProvider>>());
-      requested.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopSafeView>>());
+      requested.add(concreteComponentDescriptorProvider<DesktopSafeViewDescriptor>());
+      requested.add(concreteComponentDescriptorProvider<DesktopSystemSafeViewDescriptor>());
       requested.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopImage>>());
       requested.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopScreen>>());
       requested.add(concreteComponentDescriptorProvider<ConcreteComponentDescriptor<DesktopScreenContainer>>());
@@ -467,7 +470,7 @@ Host::Host(std::unique_ptr<jsi::Runtime> engine, const char *init, const char *b
            std::function<void()> frame, std::function<void()> work, Install install,
            std::function<void(uint64_t, const std::string &)> imageRequest,
            std::function<void(const std::string &, const std::string &, const std::string &)> fatalHandler)
-    : runtime(std::make_unique<Runtime>(std::move(engine), scene, std::move(storage), std::move(frame), std::move(work))),
+    : runtime(std::make_unique<Runtime>(std::move(engine), scene, std::move(storage), std::move(frame), std::move(work), safeArea)),
       fatal(std::move(fatalHandler)) {
   auto &r = *runtime;
   scene.scale = scale;
@@ -531,6 +534,7 @@ Host::Host(std::unique_ptr<jsi::Runtime> engine, const char *init, const char *b
         r.safeAreaInsets = {readEdge("top"), readEdge("right"), readEdge("bottom"), readEdge("left")};
       }
     }
+    safeArea->set(r.safeAreaInsets[0], r.safeAreaInsets[1], r.safeAreaInsets[2], r.safeAreaInsets[3]);
     auto global = r.rt.global();
     bool compiled = global.hasProperty(r.rt, "__unikitAotEntry");
     if (compiled) global.getPropertyAsFunction(r.rt, "__unikitAotInit").call(r.rt);

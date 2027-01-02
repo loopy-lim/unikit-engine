@@ -39,7 +39,7 @@ node bin/unikit-engine.mjs run /path/to/app --platform android --engine rust --i
 
 | 작업 | 파일 |
 | --- | --- |
-| RN 컴포넌트 | `src/rn/Switch.tsx`, `SafeAreaView.tsx`, `Modal.tsx` |
+| RN 컴포넌트 | `src/rn/Switch.tsx`, `Modal.tsx` |
 | 알림과 버튼 콜백 | `src/rn/install.tsx` |
 | 모달의 React Context를 유지하면서 화면 위에 배치 | `src/rn/layers.ts` |
 | 앱 Metro 설정 유지, RN 파일 교체 | `src/portable-bundle.mjs` |
@@ -69,7 +69,7 @@ node bin/unikit-engine.mjs run /path/to/app --platform android --engine rust --i
 ## 현재 범위
 
 - 기본 Flexbox, 배경색, 균일한 테두리와 둥근 모서리, 중첩 텍스트, `Pressable` 클릭, 창 크기와 포커스 변경, `onLayout` 및 비동기 `measure`를 처리한다.
-- `Switch`는 제어형 값·색·비활성화와 변경 콜백을 처리한다. `SafeAreaView`의 데스크톱 여백은 0이다. `Modal`은 루트 오버레이이며 별도 OS 창이 아니다. `Alert.alert`는 버튼과 대기열을 제공한다. 데스크톱은 `Alert.prompt` 입력과 버튼식 `ActionSheetIOS`, `Share.share`의 복사·취소를 제공한다. 네이티브 공유 패널이나 시스템 닫기 제스처는 아니다.
+- `Switch`는 제어형 값·색·비활성화와 변경 콜백을 처리한다. `SafeAreaView`는 별도 JS 대체 없이 RN 컴포넌트를 사용하며 safe-area inset이 있으면 패딩으로 반영한다. `Modal`은 루트 오버레이이며 별도 OS 창이 아니다. `Alert.alert`는 버튼과 대기열을 제공한다. 데스크톱은 `Alert.prompt` 입력과 버튼식 `ActionSheetIOS`, `Share.share`의 복사·취소를 제공한다. 네이티브 공유 패널이나 시스템 닫기 제스처는 아니다.
 - `Image`와 `Image.getSize`는 앱 번들의 `file:///assets/` 아래 단일 PNG·JPEG를 읽는다. 번들 파일에는 사용자 지정 헤더, 심볼릭 링크, 경로 이탈을 허용하지 않는다. 데스크톱과 모바일은 HTTPS GET·헤더·`getSizeWithHeaders`·`prefetch`·`queryCache`를 지원한다. 이미지 다운로드에 세션 쿠키를 사용하지 않는다. 받은 바이트는 데스크톱의 창별 임시 폴더나 모바일의 메모리에 보관한다(32 MiB·128개). 별도 대기자가 없는 이미지의 다운로드는 언마운트할 때 취소한다. 파일당 8 MiB, 한 변 4096, 이미지당 8 Mi픽셀, 프레임당 파일 64개·입력 32 MiB·16 Mi픽셀 제한이다.
 - 휠·Shift+휠과 RN 스크롤 명령, 초기 `contentOffset`, 중첩 스크롤을 처리한다. 드래그·휠·포커스 이탈 시 진행 중인 클릭을 취소한다. RN 고정 헤더의 스크롤 값을 JS 애니메이션에 전달한다. 숫자 `translateX`·`translateY`를 그리기와 적중 검사에 반영한다. 터치 관성, 스냅, 스크롤바 드래그, 복합 제스처는 미지원이다.
 - 하나의 메시지는 최대 8 MiB, 트리는 8192노드·깊이 64, 원시 텍스트는 총 64 KiB로 제한한다. 고해상도 품질과 Yoga 레이아웃 일치 여부는 앱마다 확인해야 한다.

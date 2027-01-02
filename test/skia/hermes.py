@@ -51,6 +51,32 @@ function Visual() {
 }
 AppRegistry.registerComponent('Visual', () => Visual);
 """
+
+MOBILE_COMPAT = """
+(() => {
+  const {AppRegistry, SafeAreaView, Text, View} = require('react-native');
+  function MobileCompat() {
+    return <View style={{flex: 1, backgroundColor: '#202020'}}>
+      <SafeAreaView style={{height: 200, width: 200, backgroundColor: '#101010'}} onLayout={e => console.log('CORE_SAFE=' + Math.round(e.nativeEvent.layout.y))}>
+        <View style={{height: 10}} onLayout={e => console.log('CORE_CHILD=' + Math.round(e.nativeEvent.layout.y))} />
+      </SafeAreaView>
+      <Text style={{textTransform: 'uppercase', fontSize: 20, color: '#ffffff'}} onTextLayout={e => console.log('TRANSFORM_UPPER=' + e.nativeEvent.lines.map(line => line.text).join('|'))}>hello 안녕</Text>
+      <Text style={{textTransform: 'lowercase', fontSize: 20, color: '#ffffff'}} onTextLayout={e => console.log('TRANSFORM_LOWER=' + e.nativeEvent.lines.map(line => line.text).join('|'))}>HeLLo</Text>
+      <Text style={{textTransform: 'capitalize', fontSize: 20, color: '#ffffff'}} onTextLayout={e => console.log('TRANSFORM_CAPITAL=' + e.nativeEvent.lines.map(line => line.text).join('|'))}>hello WORLD foo</Text>
+      <Text style={{textTransform: 'capitalize', fontSize: 20, color: '#ffffff'}} onTextLayout={e => console.log('TRANSFORM_CAPITAL_MARK=' + e.nativeEvent.lines.map(line => line.text).join('|'))}>{'de\u0301ja\u0300 vu'}</Text>
+      <View style={{flexDirection: 'row'}}>
+        <Text style={{fontSize: 20, color: '#ffffff'}} onLayout={e => console.log('VARIANT_NORMAL=' + Math.round(e.nativeEvent.layout.width))}>1111</Text>
+        <Text style={{fontSize: 20, color: '#ffffff', fontVariant: ['tabular-nums']}} onLayout={e => console.log('VARIANT_TABULAR=' + Math.round(e.nativeEvent.layout.width))}>1111</Text>
+      </View>
+      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.25} style={{width: 120, fontSize: 32, color: '#ffffff'}}
+        onTextLayout={e => console.log('FIT_SMALL=' + (e.nativeEvent.lines.length === 1 && e.nativeEvent.lines[0].height < 30 ? 'yes' : 'no'))}>WWWWWWWWWW</Text>
+      <Text style={{position: 'absolute', left: 20, top: 420, fontSize: 40, color: '#00ff00', textShadowColor: '#ff0000', textShadowOffset: {width: 4, height: 4}, textShadowRadius: 2}} onLayout={() => console.log('SHADOW_READY')}>MMMM</Text>
+    </View>;
+  }
+  AppRegistry.registerComponent('MobileCompat', () => MobileCompat);
+})();
+"""
+
 MODALS = """
 (() => {
   const {Modal, Pressable, TextInput, View} = require('react-native');
@@ -311,7 +337,7 @@ def package_app(tmp, port, https, env):
     remote = 'https://raw.githubusercontent.com/github/explore/main/topics/react/react.png' if https else ''
     source = (ROOT/'test/clay/hermes-app.js').read_text()
     shared = SHARED.replace('TEST_PORT', str(port))
-    (project/'index.js').write_text(source.replace('TEST_PORT', str(port)).replace('TEST_HTTPS', remote) + VISUAL + MODALS + SECURE + shared)
+    (project/'index.js').write_text(source.replace('TEST_PORT', str(port)).replace('TEST_HTTPS', remote) + VISUAL + MODALS + SECURE + shared + MOBILE_COMPAT)
     package = tmp/'package'
     cli = ['node', str(ROOT/'bin/unikit-engine.mjs')]
     args = [str(project), '--app', 'Counter']
@@ -697,6 +723,31 @@ def secure_ime(tmp, display, package, env, ime):
         assert not leaked(package), 'unikit-skia still running after exit'
 
 
+def mobile_compat(tmp, display, package, env):
+    env = dict(env, XDG_DATA_HOME=str(tmp/'compat-data'), UNIKIT_SAFE_AREA_INSETS='47,0,34,0',
+               UNIKIT_IOS_PROFILE='ios', UNIKIT_INTERFACE_IDIOM='phone')
+    log = tmp/'compat.log'
+    with x11(display) as x, application([package/'unikit-skia', 'MobileCompat', package, tmp/'compat.sqlite'], env, tmp, log) as app:
+        wait(app, log, lambda: all(line in (seen := log.read_text().splitlines()) for line in [
+            'CORE_SAFE=0', 'CORE_CHILD=47', 'TRANSFORM_UPPER=HELLO 안녕',
+            'TRANSFORM_LOWER=hello', 'TRANSFORM_CAPITAL=Hello WORLD Foo',
+            'TRANSFORM_CAPITAL_MARK=De\u0301ja\u0300 Vu', 'FIT_SMALL=yes'])
+            and any(line.startswith('VARIANT_NORMAL=') for line in seen)
+            and any(line.startswith('VARIANT_TABULAR=') for line in seen),
+            'core SafeAreaView, textTransform and mobile text styles')
+        widths = {line.split('=', 1)[0]: int(line.split('=', 1)[1]) for line in log.read_text().splitlines()
+                  if line.startswith(('VARIANT_NORMAL=', 'VARIANT_TABULAR='))}
+        assert widths == {'VARIANT_NORMAL': 46, 'VARIANT_TABULAR': 46}, widths
+        def shadow_visible():
+            return any((pixel >> 16) > 70 and ((pixel >> 8) & 0xff) < 70 and (pixel & 0xff) < 70
+                       for px in range(20, 100, 2) for py in range(422, 478, 2)
+                       if (pixel := x.pixel(px, py)))
+        wait(app, log, lambda: 'SHADOW_READY' in log.read_text() and shadow_visible(), 'mobile text shadow pixels')
+        x.close()
+        assert app.wait(timeout=6) == 0, log.read_text()
+        assert not leaked(package), 'unikit-skia still running after exit'
+
+
 def shared_features(tmp, display, package, env):
     env = dict(env, XDG_DATA_HOME=str(tmp/'shared-data'))
     log = tmp/'shared.log'
@@ -864,6 +915,7 @@ def main():
             shared_features(tmp, display, package, dict(env, DISPLAY=display,
                 UNIKIT_DESKTOP_IMAGE_LOOPBACK_PORT=str(server.server_port),
                 UNIKIT_DESKTOP_XHR_LOOPBACK_PORT=str(server.server_port)))
+            mobile_compat(tmp, display, package, dict(env, DISPLAY=display))
             if ime:
                 secure_ime(tmp, display, package, dict(env, DISPLAY=display), ime)
     finally:
@@ -875,6 +927,7 @@ def main():
           'overflow with rotated child and wrapped text height passed')
     print('Stacked sibling modals: both rendered, topmost on top, topmost click and focus, lower sibling interactive after dismissal, slide Modal show/dismiss passed')
     print('Shared features: zIndex, hitSlop, outline, Image blurRadius, multi-source selection, request options and fallback, mixBlendMode/isolation, PerformanceObserver, Text head/middle ellipsis and inline image, animated GIF/WebP frames, pagingEnabled snap, Ctrl+Backspace/Z/Y, Tab/Enter/Escape, Blob/FileReader, Linking, Alert.prompt and LayoutAnimation passed')
+    print('Mobile RN compat: core SafeAreaView insets, textTransform, fontVariant, adjustsFontSizeToFit/minimumFontScale and textShadow pixels passed')
     if '--ime' in sys.argv:
         print('Fcitx5 Hangul preedit and commit, secure-field gating and plain-field recovery passed')
     if '--https' in sys.argv:

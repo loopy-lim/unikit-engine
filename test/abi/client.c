@@ -28,15 +28,15 @@ __attribute__((used, section(WIRE_SECTION))) static const size_t layout[] = {
     sizeof(fb_input), alignof(fb_input), offsetof(fb_input, phase), offsetof(fb_input, pointer_flags),
     sizeof(fb_scroll_command), offsetof(fb_scroll_command, x),
     offsetof(fb_scroll_command, action), offsetof(fb_scroll_command, animated),
-    sizeof(fb_image_result), offsetof(fb_image_result, height), sizeof(fb_text_run), offsetof(fb_text_run, decoration_rgba),
+    sizeof(fb_image_result), offsetof(fb_image_result, height), sizeof(fb_text_run), offsetof(fb_text_run, variant),
     sizeof(fb_measure_request), offsetof(fb_measure_request, runs), sizeof(fb_measure_result), offsetof(fb_measure_result, baseline),
 };
 
 static_assert(sizeof(void *) == 8 && sizeof(size_t) == 8, "64-bit target");
 static_assert(sizeof(fb_batch) == 72 && offsetof(fb_batch, payload) == 48, "batch");
-static_assert(sizeof(fb_mutation) == 520 && offsetof(fb_mutation, input_letter_spacing) == 448 && offsetof(fb_mutation, image_headers_len) == 484 && offsetof(fb_mutation, cap_insets) == 492 && offsetof(fb_mutation, attachment_offset) == 508, "mutation");
-static_assert(sizeof(fb_text_run) == 44 && sizeof(fb_text_line) == 40, "text");
-static_assert(sizeof(fb_measure_request) == 120 && sizeof(fb_measure_result) == 12 && sizeof(fb_placeholder) == 12, "measurement");
+static_assert(sizeof(fb_mutation) == 520 && offsetof(fb_mutation, input_letter_spacing) == 448 && offsetof(fb_mutation, image_headers_len) == 484 && offsetof(fb_mutation, cap_insets) == 492 && offsetof(fb_mutation, attachment_offset) == 508 && offsetof(fb_mutation, minimum_font_size) == 516, "mutation");
+static_assert(sizeof(fb_text_run) == 64 && offsetof(fb_text_run, shadow_x) == 44 && offsetof(fb_text_run, variant) == 60 && sizeof(fb_text_line) == 40, "text");
+static_assert(sizeof(fb_measure_request) == 120 && offsetof(fb_measure_request, minimum_font_size) == 116 && sizeof(fb_measure_result) == 12 && sizeof(fb_placeholder) == 12, "measurement");
 static_assert(sizeof(fb_filter) == 20 && sizeof(fb_image_ready) == 40, "resources");
 static_assert(sizeof(fb_input) == 56 && sizeof(fb_scroll_command) == 40, "input");
 static_assert(sizeof(fb_viewport) == 24 && sizeof(fb_scroll) == 64, "viewport");
@@ -65,7 +65,7 @@ static int32_t check(int32_t expected) {
 }
 
 int32_t exercise(void) {
-  batch.abi_version = 23;
+  batch.abi_version = 24;
   batch.struct_size = sizeof(batch);
   batch.surface = batch.root_tag = 1;
   batch.epoch = input.epoch = scroll.epoch = UINT64_C(0xfeedbeef10000001);
@@ -107,6 +107,7 @@ int32_t exercise(void) {
   items[0].image_fade_ms = 12.5f;
   items[0].cap_insets[1] = 3.25f;
   items[0].attachment_count = 2;
+  items[0].minimum_font_size = 12.5f;
   items[1].kind = items[2].kind = 4;
   items[1].tag = 12;
   items[1].layout.width = 61;
@@ -119,17 +120,26 @@ int32_t exercise(void) {
   request.scale = 1.25f;
   request.runs = runs;
   request.run_count = 2;
+  request.minimum_font_size = 9.5f;
   runs[0].end = 3;
   runs[1].end = 8;
   runs[1].decoration_rgba = 0x1234abcd;
   runs[1].letter_spacing = -0.25f;
   runs[1].size = 16;
+  runs[1].shadow_x = 1.5f;
+  runs[1].shadow_y = -2.5f;
+  runs[1].shadow_blur = 3.5f;
+  runs[1].shadow_rgba = 0x11223344u;
+  runs[1].variant = 0x12u;
   input.pointer_flags = 0x80000010;
   input.local_y = -12.5f;
   scroll.x = 100.25f;
   batch.abi_version = 22;
   if (!check(1)) return 11;
   batch.abi_version = 23;
+  batch.struct_size = sizeof(batch);
+  if (!check(1)) return 12;
+  batch.abi_version = 24;
   batch.struct_size = 64;
   if (!check(1)) return 12;
   batch.struct_size = sizeof(batch);

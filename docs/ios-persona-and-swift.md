@@ -6,7 +6,7 @@
 
 1. **뷰포트 · SafeArea · StatusBar · Keyboard:** 기본 800×600 가로 창에서는 360~430pt 세로 화면을 전제한 레이아웃이 늘어나거나 하단이 잘린다. SafeArea/StatusBar가 0이고 소프트 키보드 높이 이벤트가 없어 상단 여백이나 `KeyboardAvoidingView` 동작이 달라진다.
 2. **플랫폼 정체성 불일치:** Metro 번들은 데스크톱에서도 `platform: 'ios'`로 묶지만, 기존 `PlatformConstants`는 `systemName: 'Linux'|'macOS'`, `interfaceIdiom: 'desktop'|'mac'`, 호스트 OS 버전을 그대로 내려주어 `Platform.OS === 'ios'` 분기와 어긋났다.
-3. **폰트 · 텍스트 메트릭 · TextInput:** SF Pro/Roboto 대신 OS 시스템 폰트를 쓰므로 자폭·줄바꿈·말줄임 지점이 달라질 수 있다. `textShadow*`, `adjustsFontSizeToFit`, `fontVariant`, `textTransform` 일부와 macOS `editor.mm` 세부 타이포그래피는 아직 격차가 남아 있다.
+3. **폰트 · 텍스트 메트릭 · TextInput:** SF Pro/Roboto 대신 OS 시스템 폰트를 쓰므로 자폭·줄바꿈·말줄임 지점이 달라질 수 있다. `textTransform`, `textShadow*`, `adjustsFontSizeToFit`, `fontVariant`는 공통 텍스트 계층에서 처리하고, 동적 텍스트 색(`PlatformColor`/`DynamicColorIOS`)과 macOS `editor.mm` 세부 타이포그래피는 아직 격차가 남아 있다.
 4. **스타일 · 네이티브 UI:** `Modal`, `Switch`, `Alert`, `ActionSheet`, `native-stack` 헤더는 JS 구현을 사용한다. Android `elevation` 그림자, 3D `perspective`/`rotateX`/`rotateY` 변환, ScrollView 바운스/감속 물리감도 모바일과 차이가 있다.
 5. **입력 · 네이티브 모듈:** 단일 마우스 포인터 중심이며 `BackHandler`는 iOS 번들에서 no-op이다. 카메라·생체인증·권한·센서 등은 플랫폼 브리지 없이는 동작하지 않는다.
 
@@ -53,6 +53,13 @@ unikit run
   - [Modal.tsx](../src/rn/Modal.tsx)는 뷰포트 폭이 500px 이하일 때 `pageSheet`/`formSheet`를 하단 시트 형태로 표시한다.
   - [desktop-effects.h](../runtime/desktop-effects.h)는 `boxShadow`와 iOS `shadow*`가 없을 때 Android `elevation`을 그림자로 변환한다.
 
+### SafeAreaView·텍스트 변환 공통 보완
+
+- 코어 RN `SafeAreaView`와 `react-native-safe-area-context`의 `RNCSafeAreaView`가 `--safe-area` 값을 실제 Fabric 레이아웃 패딩/마진에 반영하도록 공통 `desktop-safe-area.h` 디스크립터를 추가했다. `src/rn/SafeAreaView.tsx`의 no-op 대체는 제거했다. Skia·Clay·macOS Portable C++ 호스트와 `rust-fabric.mjs` Node 브리지가 같은 `edges`/`mode` 계약을 따른다.
+
+  전역 창 inset을 모든 대상 뷰에 적용하므로 뷰가 이미 안전 영역 안에 있을 때 위치만큼 깎는 계산, 퍼센트·`auto` 패딩, `cornerAdaptation`은 지원하지 않는다.
+- `Text`의 `textTransform`(`uppercase`/`lowercase`/`capitalize`)을 `fabric.cpp`의 공통 텍스트 준비 단계에서 fragment별로 적용해 측정·그리기·`onTextLayout` 결과를 일치시켰다. 1:1 유니코드 케이스 매핑이며 길이가 변하는 케이스 매핑은 지원하지 않는다.
+
 ## 3. macOS Swift 모듈 자동 연결과 `AVFoundation` 카메라
 
 구현 위치: [src/swift-modules.mjs](../src/swift-modules.mjs), [src/rust-swift.mjs](../src/rust-swift.mjs), [runtime/portable/swift/](../runtime/portable/swift/), [runtime/portable/swift-bridge.mm](../runtime/portable/swift-bridge.mm), [src/rn/adapters/vision-camera.js](../src/rn/adapters/vision-camera.js).
@@ -97,7 +104,7 @@ public func unikitRegisterSwiftModule() -> UniKitSwiftModule {
 
 ### 통과한 자동 검사
 
-- `bun run test` — 236건 중 201 통과, 0 실패, 35 스킵 ([test/viewport-profile.test.mjs](../test/viewport-profile.test.mjs), [test/swift-modules.test.mjs](../test/swift-modules.test.mjs) 포함: 실제 `swiftc` 컴파일, `AVFoundation` 권한/장치 조회, 동기·비동기 커스텀 Swift 모듈, 예약명/경로 탈출/잘못된 base64 차단, `dataUri`→`unikit-image`→`clayTree` 통과)
+- `bun run test` — 통과(플랫폼 스킵 포함) ([test/viewport-profile.test.mjs](../test/viewport-profile.test.mjs), [test/swift-modules.test.mjs](../test/swift-modules.test.mjs) 포함: 실제 `swiftc` 컴파일, `AVFoundation` 권한/장치 조회, 동기·비동기 커스텀 Swift 모듈, 예약명/경로 탈출/잘못된 base64 차단, `dataUri`→`unikit-image`→`clayTree` 통과)
 - `cargo test --locked --manifest-path runtime/rust/Cargo.toml --workspace`
 - `cargo check --locked --manifest-path runtime/rust/Cargo.toml --workspace --all-features`
 - `xcrun clang++ -std=c++20 -fobjc-arc -fsyntax-only` (`runtime/portable/platform.mm`, `runtime/portable/swift-bridge.mm`)
@@ -107,5 +114,5 @@ public func unikitRegisterSwiftModule() -> UniKitSwiftModule {
 1. **macOS 네이티브 호스트 전체 빌드·실화면 검증:** `bash runtime/portable/build-macos.sh`로 `app_host`·`rustra-host` 전체 링크를 확인하고, 실제 창에서 `--profile ios-phone`, `Cmd+Shift+L` 잠금 전환, `Info.plist` `UniKitViewport` 기반 `.app` 실행 및 `patchMacApp` Swift 변경 거부를 확인한다.
 2. **실물 카메라 검증 및 라이브 프리뷰 스트리밍:** 현재 `UniKitCamera`는 사진 촬영(`capturePhoto`) 후 스냅샷 미리보기까지 구현되어 있다. 다음 세션에서 실물 Mac 카메라로 TCC 권한 요청·촬영을 검증하고, `AVCaptureVideoDataOutput` 기반 실시간 프리뷰 프레임 스트리밍을 연결한다.
 3. **추가 iOS/Swift 자동 연결 모듈 확장:** `react-native-vision-camera`와 같은 패턴으로 자주 쓰이는 모바일 패키지(`react-native-image-picker`의 `launchCamera`, `react-native-permissions`, `expo-haptics`/`react-native-haptic-feedback`, `react-native-biometrics`, `react-native-share`, 위치/알림 등)를 macOS Swift 내장 모듈 및 Linux Rustra 플러그인으로 확장한다.
-4. **모바일 RN 시각·입력 잔여 격차 축소:** Linux Xvfb/Windows 실화면에서 뷰포트 고정·전환을 검증하고, `textShadow*`·`fontVariant`·`adjustsFontSizeToFit`, macOS `editor.mm` 세부 타이포그래피, 기본 폰트 메트릭 정렬을 보완한다.
+4. **모바일 RN 시각·입력 잔여 격차 축소:** Linux Xvfb/Windows 실화면에서 뷰포트 고정·전환을 검증하고, 동적 텍스트 색(`PlatformColor`/`DynamicColorIOS`), macOS `editor.mm` 세부 타이포그래피, 기본 폰트 메트릭 정렬을 보완한다.
 5. **표준 Swift/ObjC RN 패키지 호환성 확대:** 현재 앱/패키지 Swift 모듈은 `unikitRegisterSwiftModule()` 진입점을 사용한다. 기존 iOS RN 패키지의 `RCT_EXPORT_MODULE` / `@objc` / TurboModule 스펙을 더 적은 보일러플레이트로 자동 래핑하는 코드젠 또는 브리지 레이어를 설계한다.

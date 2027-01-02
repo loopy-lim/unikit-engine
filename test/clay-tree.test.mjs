@@ -580,6 +580,8 @@ test('maps transforms, perspective, transformOrigin, boxShadow, and textShadow',
         textShadowColor: 0x80000000,
         textShadowOffset: {width: 1, height: 2},
         textShadowRadius: 3,
+        fontVariant: ['tabular-nums', 'small-caps', 'stylistic-two', 'stylistic-twenty', 'stylistic-21', 'bad;value'],
+        textTransform: 'uppercase',
       },
       children: [{tag: 6, name: 'RCTRawText', props: {text: 'Hi'}, children: []}],
     },
@@ -597,6 +599,8 @@ test('maps transforms, perspective, transformOrigin, boxShadow, and textShadow',
   const st = parseDecls(text.style);
   assert.equal(st.get('box-shadow'), 'inset 2px 3px 6px 1px #112233');
   assert.equal(st.get('text-shadow'), '1px 2px 3px rgba(0,0,0,0.502)');
+  assert.equal(st.get('font-feature-settings'), '"tnum" 1, "smcp" 1, "ss02" 1, "ss20" 1');
+  assert.equal(st.get('text-transform'), 'uppercase');
 });
 
 test('blocks CSS, script, and URL injection through every style property', () => {

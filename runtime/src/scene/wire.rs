@@ -119,6 +119,7 @@ pub(super) struct Mutation {
     pub(super) cap_insets: [f32; 4],
     pub(super) attachment_offset: u32,
     pub(super) attachment_count: u32,
+    pub(super) minimum_font_size: f32,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -134,6 +135,11 @@ pub(super) struct TextRun {
     pub(super) decoration: u32,
     pub(super) decoration_style: u32,
     pub(super) decoration_rgba: u32,
+    pub(super) shadow_x: f32,
+    pub(super) shadow_y: f32,
+    pub(super) shadow_blur: f32,
+    pub(super) shadow_rgba: u32,
+    pub(super) variant: u32,
 }
 
 #[repr(C)]
@@ -164,7 +170,7 @@ pub(super) struct Batch {
 }
 impl Batch {
     pub(super) fn valid_header([version, size]: [u32; 2]) -> bool {
-        version == 23 && size as usize == size_of::<Self>()
+        version == 24 && size as usize == size_of::<Self>()
     }
 
     pub(super) unsafe fn contents(&self) -> Option<(&[Mutation], &[u8])> {
@@ -194,6 +200,7 @@ pub(super) struct Request {
     pub(super) tail_ellipsis: u32,
     pub(super) placeholders: *const (),
     pub(super) placeholder_count: u32,
+    pub(super) minimum_font_size: f32,
 }
 #[repr(C)]
 pub(super) struct Measurement {
@@ -216,7 +223,8 @@ const _: () = {
     );
     assert!(offset_of!(Mutation, cursor) == 232);
     assert!(offset_of!(Mutation, image_mode) == 236 && offset_of!(Mutation, image_scale) == 244);
-    assert!(size_of::<TextRun>() == 44 && offset_of!(Mutation, run_offset) == 248);
+    assert!(size_of::<TextRun>() == 64 && offset_of!(Mutation, run_offset) == 248);
+    assert!(offset_of!(TextRun, shadow_x) == 44 && offset_of!(TextRun, variant) == 60);
     assert!(
         offset_of!(Mutation, border_widths) == 264 && offset_of!(Mutation, border_colors) == 280
     );
@@ -229,6 +237,7 @@ const _: () = {
     assert!(offset_of!(Mutation, image_fallback_offset) == 456 && offset_of!(Mutation, image_headers_len) == 484);
     assert!(offset_of!(Mutation, image_fade_ms) == 488 && offset_of!(Mutation, cap_insets) == 492);
     assert!(offset_of!(Mutation, attachment_offset) == 508 && offset_of!(Mutation, attachment_count) == 512);
+    assert!(offset_of!(Mutation, minimum_font_size) == 516);
     assert!(offset_of!(Mutation, svg_offset) == 344);
     assert!(offset_of!(Mutation, effects_offset) == 352);
     assert!(offset_of!(Mutation, border_styles) == 360);
@@ -241,6 +250,7 @@ const _: () = {
     assert!(size_of::<Batch>() == 72 && offset_of!(Batch, bytes) == 48);
     assert!(size_of::<ImageResult>() == 8 && offset_of!(Batch, images) == 64);
     assert!(size_of::<Request>() == 120 && offset_of!(Request, runs) == 80 && offset_of!(Request, placeholders) == 104);
+    assert!(offset_of!(Request, minimum_font_size) == 116);
 };
 
 pub(super) unsafe fn borrowed<'a, T>(data: *const T, len: u32) -> Option<&'a [T]> {

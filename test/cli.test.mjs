@@ -696,7 +696,7 @@ test('notification permission applies only to the opted-in app process', linuxOn
 test('only opted-in app executions receive the link target and scheme', linuxOnly, t => {
   const { root, invoke } = desktop(t);
   const identity = JSON.parse(invoke(['doctor', root]).stdout);
-  assert.deepEqual(Object.keys(identity).sort(), ['app', 'cache', 'data', 'entry', 'host', 'platform', 'root', 'versions']);
+  assert.deepEqual(Object.keys(identity).sort(), ['app', 'cache', 'data', 'entry', 'host', 'platform', 'root', 'versions', 'viewport']);
   const { root: project, app, entry, cache } = identity;
   const target = () => digest(JSON.stringify([project, app, entry]));
   const built = invoke(['build', project]);

@@ -1,4 +1,5 @@
 #include "mount.h"
+#include "desktop-unicode-case.h"
 #if defined(UNIKIT_DESKTOP_COMPONENTS) || defined(UNIKIT_PORTABLE) || defined(UNIKIT_SKIA)
 #include "desktop-components.h"
 #include "desktop-svg.h"
@@ -49,9 +50,10 @@ static_assert(offsetof(fb_mutation, disable_interval_momentum) == 220);
 static_assert(offsetof(fb_mutation, anchor_from) == 224 && offsetof(fb_mutation, autoscroll_threshold) == 228);
 static_assert(offsetof(fb_mutation, cursor) == 232 && uint32_t(Cursor::Pointer) == 24 && uint32_t(Cursor::ZoomOut) == 35);
 static_assert(offsetof(fb_mutation, image_mode) == 236 && offsetof(fb_mutation, image_scale) == 244);
-static_assert(sizeof(fb_text_line) == 40 && sizeof(fb_text_run) == 44 && offsetof(fb_mutation, run_offset) == 248);
+static_assert(sizeof(fb_text_line) == 40 && sizeof(fb_text_run) == 64 && offsetof(fb_text_run, shadow_x) == 44 &&
+              offsetof(fb_text_run, variant) == 60 && offsetof(fb_mutation, run_offset) == 248);
 static_assert(offsetof(fb_mutation, border_widths) == 264 && offsetof(fb_mutation, border_colors) == 280);
-static_assert(sizeof(fb_mutation) == 520 && offsetof(fb_mutation, generation) == 32);
+static_assert(sizeof(fb_mutation) == 520 && offsetof(fb_mutation, minimum_font_size) == 516 && offsetof(fb_mutation, generation) == 32);
 static_assert(sizeof(fb_filter) == 20 && offsetof(fb_mutation, filter_offset) == 384);
 static_assert(offsetof(fb_mutation, z_index) == 392 && offsetof(fb_mutation, view_flags) == 396);
 static_assert(offsetof(fb_mutation, hit_slop) == 400 && offsetof(fb_mutation, outline_width) == 416);
@@ -60,6 +62,7 @@ static_assert(offsetof(fb_mutation, input_letter_spacing) == 448 && offsetof(fb_
 static_assert(offsetof(fb_mutation, image_fallback_offset) == 456 && offsetof(fb_mutation, image_headers_len) == 484);
 static_assert(offsetof(fb_mutation, image_fade_ms) == 488 && offsetof(fb_mutation, cap_insets) == 492);
 static_assert(offsetof(fb_mutation, attachment_offset) == 508 && offsetof(fb_mutation, attachment_count) == 512);
+
 static_assert(uint32_t(FilterType::Blur) == 0 && uint32_t(FilterType::DropShadow) == 9);
 static_assert(offsetof(fb_mutation, svg_offset) == 344 && offsetof(fb_mutation, effects_offset) == 352);
 static_assert(offsetof(fb_mutation, border_styles) == 360 && offsetof(fb_mutation, vertical_radii) == 368);
@@ -68,21 +71,50 @@ static_assert(offsetof(fb_mutation, input_flags) == 296 && offsetof(fb_mutation,
 static_assert(offsetof(fb_mutation, keep_image) == 28);
 static_assert(sizeof(fb_batch) == 72 && offsetof(fb_batch, payload) == 48);
 static_assert(sizeof(fb_image_result) == 8 && offsetof(fb_batch, images) == 64);
-static_assert(sizeof(fb_measure_request) == 120 && offsetof(fb_measure_request, runs) == 80);
+static_assert(sizeof(fb_measure_request) == 120 && offsetof(fb_measure_request, runs) == 80 &&
+              offsetof(fb_measure_request, minimum_font_size) == 116);
 
 static uint32_t rgba(SharedColor c) { return std::rotl(uint32_t(*c), 8); }
 
-static std::vector<fb_text_run> textStyle(const AttributedString &s, fb_style &style,
-                                          std::vector<fb_placeholder> *placeholders = nullptr) {
+static uint8_t transformKind(const std::optional<TextTransform> &transform) {
+  if (!transform)
+    return 0;
+  switch (*transform) {
+    case TextTransform::Uppercase:
+      return 1;
+    case TextTransform::Lowercase:
+      return 2;
+    case TextTransform::Capitalize:
+      return 3;
+    default:
+      return 0;
+  }
+}
+
+static std::string textStyle(const AttributedString &s, fb_style &style,
+                             std::vector<fb_text_run> &runs,
+                             std::vector<fb_placeholder> *placeholders = nullptr) {
   auto &fragments = s.getFragments();
-  std::vector<fb_text_run> runs;
+  const auto &base = s.getBaseTextAttributes();
+  runs.clear();
+  if (placeholders)
+    placeholders->clear();
+  std::string text;
   bool hasAttachment = false;
   for (const auto &fragment : fragments) if (fragment.isAttachment()) hasAttachment = true;
   size_t offset = 0;
   for (const auto &fragment : fragments) {
-    const auto end = offset + fragment.string.size();
+    auto fragmentText = fragment.string;
+    if (!fragment.isAttachment()) {
+      const auto &transform = fragment.textAttributes.textTransform.has_value()
+          ? fragment.textAttributes.textTransform : base.textTransform;
+      const auto kind = transformKind(transform);
+      if (kind)
+        fragmentText = desktop_case::transform(fragmentText, kind);
+    }
+    const auto end = offset + fragmentText.size();
     if (end > UINT32_MAX)
-      throw std::runtime_error("Text exceeds ABI limit");
+      throw std::length_error("Text exceeds ABI limit");
     if (fragment.isAttachment()) {
       if (placeholders) {
         const auto &size = fragment.parentShadowView.layoutMetrics.frame.size;
@@ -91,6 +123,7 @@ static std::vector<fb_text_run> textStyle(const AttributedString &s, fb_style &s
         placeholders->push_back({uint32_t(offset), w, h});
       }
     }
+    text += fragmentText;
     if (end == offset)
       continue;
     const auto &a = fragment.textAttributes;
@@ -102,23 +135,52 @@ static std::vector<fb_text_run> textStyle(const AttributedString &s, fb_style &s
     const auto weight = weightValue == uint32_t(FontWeight::Regular) ? 0u : weightValue;
     const bool plainBold = weight == 0 || weight == uint32_t(FontWeight::Bold);
     const auto decoration = uint32_t(a.textDecorationLineType.value_or(TextDecorationLineType::None));
-    if (!hasAttachment && fragments.size() == 1 && !font && !italic && !decoration && spacing == 0 && plainBold) {
+    const auto variant = uint32_t((a.fontVariant.has_value() ? a.fontVariant : base.fontVariant).value_or(FontVariant::Default));
+    const auto &shadowOffset = a.textShadowOffset.has_value() ? a.textShadowOffset : base.textShadowOffset;
+    const float radius = std::isfinite(a.textShadowRadius) ? a.textShadowRadius : base.textShadowRadius;
+    const auto shadowColor = a.textShadowColor ? a.textShadowColor : base.textShadowColor;
+    auto finite = [](Float value, float fallback) { return std::isfinite(value) ? float(value) : fallback; };
+    const float shadowX = shadowOffset ? std::clamp(finite(shadowOffset->width, 0.f), -4096.f, 4096.f) : 0.f;
+    const float shadowY = shadowOffset ? std::clamp(finite(shadowOffset->height, 0.f), -4096.f, 4096.f) : 0.f;
+    const float shadowBlur = std::clamp(finite(radius, 0.f), 0.f, 1024.f);
+    const uint32_t shadowRgba = shadowColor ? rgba(shadowColor) : 0x000000ffu;
+    const uint32_t shadow = ((shadowOffset.has_value() || shadowBlur > 0 || shadowColor) && (shadowRgba >> 24))
+                                ? shadowRgba : 0u;
+    if (!hasAttachment && fragments.size() == 1 && !font && !italic && !decoration && spacing == 0 && plainBold &&
+        !shadow && !variant) {
       style.bold_end = weight ? uint32_t(end) : 0u;
     } else {
       runs.push_back({uint32_t(end), rgba(a.foregroundColor), weight,
                       font, uint32_t(italic), a.fontSize, std::isnan(a.lineHeight) ? 0.f : a.lineHeight,
                       spacing, decoration, uint32_t(a.textDecorationStyle.value_or(TextDecorationStyle::Solid)),
-                      rgba(a.textDecorationColor ? a.textDecorationColor : a.foregroundColor)});
+                      rgba(a.textDecorationColor ? a.textDecorationColor : a.foregroundColor),
+                      shadowX, shadowY, shadowBlur, shadow, variant});
     }
     offset = end;
   }
-  const auto &a = fragments.empty() ? s.getBaseTextAttributes() : fragments.front().textAttributes;
+  const auto &a = fragments.empty() ? base : fragments.front().textAttributes;
   style.alignment = uint32_t(a.alignment.value_or(TextAlignment::Natural)) |
                     (a.baseWritingDirection == WritingDirection::RightToLeft ? 8u : 0u);
   style.font_size = a.fontSize;
   style.text_rgba = rgba(a.foregroundColor);
   style.line_height = std::isnan(a.lineHeight) ? 0 : a.lineHeight;
-  return runs;
+  return text;
+}
+
+static float minimumFontSize(const ParagraphAttributes &attrs, const AttributedString &s) {
+  if (!attrs.adjustsFontSizeToFit)
+    return 0.f;
+  float largest = 0.f;
+  auto consider = [&](float size) { if (std::isfinite(size) && size > 0) largest = std::max(largest, size); };
+  consider(s.getBaseTextAttributes().fontSize);
+  for (const auto &fragment : s.getFragments())
+    consider(fragment.textAttributes.fontSize);
+  if (largest <= 0)
+    largest = 14.f;
+  if (std::isfinite(attrs.minimumFontSize))
+    return std::max(float(attrs.minimumFontSize), 1.f);
+  const float scale = attrs.minimumFontScale;
+  return std::isfinite(scale) ? std::max(scale * largest, 4.f) : 4.f;
 }
 
 TextLayoutManager::TextLayoutManager(const std::shared_ptr<const ContextContainer> &context)
@@ -127,12 +189,15 @@ TextLayoutManager::TextLayoutManager(const std::shared_ptr<const ContextContaine
 static auto measureParagraph(const AttributedStringBox &box, const ParagraphAttributes &attrs,
                              Float scale, const LayoutConstraints &limits, auto consume) {
   auto &s = box.getValue();
-  auto bytes = s.getString();
-  if (bytes.size() > UINT32_MAX)
+  fb_style style{};
+  std::vector<fb_text_run> runs;
+  std::vector<fb_placeholder> placeholders;
+  auto text = textStyle(s, style, runs, &placeholders);
+  if (text.size() > UINT32_MAX)
     throw std::length_error("Text exceeds ABI limit");
-  fb_measure_request request{reinterpret_cast<const uint8_t *>(bytes.data()),
-                             uint32_t(bytes.size()),
-                             {},
+  fb_measure_request request{reinterpret_cast<const uint8_t *>(text.data()),
+                             uint32_t(text.size()),
+                             style,
                              limits.minimumSize.width,
                              limits.maximumSize.width,
                              limits.minimumSize.height,
@@ -141,9 +206,8 @@ static auto measureParagraph(const AttributedStringBox &box, const ParagraphAttr
                              uint32_t(std::max(0, attrs.maximumNumberOfLines)),
                              uint32_t(attrs.ellipsizeMode == EllipsizeMode::Clip ? 0u :
                                attrs.ellipsizeMode == EllipsizeMode::Tail ? 1u :
-                               attrs.ellipsizeMode == EllipsizeMode::Middle ? 2u : 3u)};
-  std::vector<fb_placeholder> placeholders;
-  auto runs = textStyle(s, request.style, &placeholders);
+                               attrs.ellipsizeMode == EllipsizeMode::Middle ? 2u : 3u),
+                             nullptr, 0, minimumFontSize(attrs, s)};
   request.runs = runs.data();
   request.run_count = runs.size();
   request.placeholders = placeholders.data();
@@ -417,6 +481,7 @@ struct Mount {
         item.kind = 2;
       else if (view.componentHandle == ScrollContentViewShadowNode::Handle() ||
                view.componentHandle == DesktopSafeView::Handle() ||
+               view.componentHandle == DesktopSystemSafeView::Handle() ||
                view.componentHandle == DesktopProvider::Handle())
         item.kind = 1;
       else if (view.componentHandle == TextInputShadowNode::Handle())
@@ -739,7 +804,9 @@ struct Mount {
                                mode == EllipsizeMode::Tail ? 1u :
                                mode == EllipsizeMode::Middle ? 2u : 3u;
           std::vector<fb_placeholder> placeholders;
-          auto runs = textStyle(data.attributedString, item.style, &placeholders);
+          std::vector<fb_text_run> runs;
+          item.minimum_font_size = minimumFontSize(data.paragraphAttributes, data.attributedString);
+          auto text = textStyle(data.attributedString, item.style, runs, &placeholders);
           if (!runs.empty()) {
             if (runs.size() > (UINT32_MAX - bytes.size()) / sizeof(fb_text_run))
               throw std::length_error("Text runs exceed ABI limit");
@@ -759,7 +826,7 @@ struct Mount {
           item.style.content_x = content.origin.x;
           item.style.content_y = content.origin.y;
           item.style.content_width = std::max(0.f, content.size.width);
-          auto text = data.attributedString.getString();
+          item.content_height = std::max(0.f, content.size.height);
           append(item, text);
         }
       }
@@ -797,7 +864,7 @@ struct Mount {
     }
 #endif
     std::vector<fb_image_result> results(imageUpdates.size());
-    fb_batch batch{23,
+    fb_batch batch{24,
                    sizeof(fb_batch),
                    transaction.getSurfaceId(),
                    1,

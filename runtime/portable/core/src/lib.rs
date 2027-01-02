@@ -60,9 +60,6 @@ unsafe extern "C" fn unikit_asset_dimensions(
     let Ok(uri) = std::str::from_utf8(unsafe { std::slice::from_raw_parts(uri, len) }) else {
         return 0;
     };
-    if len > 1024 && !uri.starts_with("data:image/png;base64,") {
-        return 0;
-    }
     unikit_assets::raster(root, uri, unikit_assets::MAX_BYTES as usize)
         .filter(unikit_assets::Raster::decodes)
         .map_or(0, |image| {

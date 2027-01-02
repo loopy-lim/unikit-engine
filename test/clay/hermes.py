@@ -257,6 +257,16 @@ def exercise(tmp, display, server, ime):
                     events = ['REMOTE_SIZE=2x1', 'CACHED_WIDTH=2', 'REMOTE_END', 'REMOTE_ERROR', 'ERROR_END']
                     wait(lambda: pixel(600, 280) == 0xcc3388 and all(event in log.read_text() for event in events), 'remote image')
                     wait(lambda: pixel(740, 280) == 0xcc3388 and 'POST_IMAGE=loaded' in log.read_text(), 'POST image request options')
+                    seen = set()
+                    deadline = time.monotonic() + 4
+                    while time.monotonic() < deadline and app.poll() is None:
+                        value = pixel(440, 280)
+                        red, green, blue = (value >> 16) & 255, (value >> 8) & 255, value & 255
+                        if red > 200 and green < 80 and blue < 80: seen.add('red')
+                        if blue > 200 and red < 80 and green < 80: seen.add('blue')
+                        if {'red', 'blue'} <= seen: break
+                        time.sleep(.04)
+                    assert {'red', 'blue'} <= seen, (seen, hex(pixel(440, 280)), log.read_text())
                     wait(lambda: pixel(740, 325) == 0x00ff00, 'defaultSource fallback on image error')
                     assert sorted(server.images) == ['/image-request:ok', '/image.png', '/image.png?invalid'], server.images
                     if https:
