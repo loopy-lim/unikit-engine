@@ -169,3 +169,41 @@ test('Rustra rejects mismatches, duplicate selections and adapters outside their
   writeFileSync(join(dep, 'package.json'), JSON.stringify({name: spec.unikitRustra.target, version: '2.0.0'}));
   assert.throws(() => plan(name), /expected .*1.11.0, found 2.0.0/);
 });
+
+test('Rustra plugin metadata supports darwin-arm64, darwin-x64 and win32-x64 targets with platform link validation', t => {
+  const {root, name, plugin} = fixture(t);
+  const path = join(plugin, 'package.json');
+  const spec = json(path);
+  writeFileSync(path, JSON.stringify({
+    ...spec,
+    unikitRustra: {
+      ...spec.unikitRustra,
+      platforms: ['linux-x64', 'darwin-arm64', 'darwin-x64', 'win32-x64'],
+      macosFrameworks: ['Metal', 'CoreVideo'],
+      windowsLibraries: ['d3d11', 'dxgi'],
+    },
+  }));
+  const macArm = {root, platform: 'macos', arch: 'arm64', nativePackages: nativePackages(root, 'macos', 'hermes-fabric')};
+  rustraPlugins(macArm, [name]);
+  assert.equal(macArm.rustraPlugins[0].status, 'selected');
+  generateRustraCrate({...macArm, pluginDir: join(root, 'build-mac-arm')});
+  assert.equal(readFileSync(join(root, 'build-mac-arm/crate/macos-frameworks'), 'utf8'), 'Metal;CoreVideo');
+
+  const macX64 = {root, platform: 'macos', arch: 'x64', nativePackages: nativePackages(root, 'macos', 'hermes-fabric')};
+  rustraPlugins(macX64, [name]);
+  assert.equal(macX64.rustraPlugins[0].status, 'selected');
+  assert.notEqual(macArm.pluginKey, macX64.pluginKey);
+
+  const win = {root, platform: 'windows', arch: 'x64', nativePackages: nativePackages(root, 'windows', 'hermes-fabric')};
+  rustraPlugins(win, [name]);
+  assert.equal(win.rustraPlugins[0].status, 'selected');
+  assert.notEqual(macArm.pluginKey, win.pluginKey);
+  generateRustraCrate({...win, pluginDir: join(root, 'build-win')});
+  assert.equal(readFileSync(join(root, 'build-win/crate/windows-libraries'), 'utf8'), 'd3d11;dxgi');
+
+  writeFileSync(path, JSON.stringify({
+    ...spec,
+    unikitRustra: {...spec.unikitRustra, platforms: ['darwin-arm64'], macosFrameworks: ['-framework Bad']},
+  }));
+  assert.throws(() => rustraPlugins({root, platform: 'macos', arch: 'arm64', nativePackages: []}, [name]), /invalid macOS frameworks/);
+});

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { accessSync, closeSync, constants, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -92,6 +92,75 @@ export function metroRequire(require) {
   }
 }
 
+const allowedConfigKeys = new Set(['app', 'entry', 'viewport', 'fixed', 'resizable', 'profile', 'safeArea']);
+
+export function readProjectConfig(root, pkg = json(join(root, 'package.json'))) {
+  const file = join(root, 'unikit.json');
+  const fileStat = lstatSync(file, { throwIfNoEntry: false });
+  if (fileStat?.isSymbolicLink()) {
+    throw new Error('Invalid unikit.json: symlinks are not allowed');
+  }
+  const hasFile = fileStat?.isFile() === true;
+  const hasPkg = pkg.unikit !== undefined;
+  if (hasFile && hasPkg) {
+    throw new Error('Define UniKit defaults in either unikit.json or package.json#unikit, not both');
+  }
+  if (!hasFile && !hasPkg) return { source: null, values: {} };
+  const source = hasFile ? 'unikit.json' : 'package.json#unikit';
+  let raw;
+  try {
+    raw = hasFile ? json(file) : pkg.unikit;
+  } catch (error) {
+    throw new Error(`Invalid ${source}: ${error.message}`);
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`Invalid ${source}: expected a JSON object`);
+  }
+  const values = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!allowedConfigKeys.has(key)) {
+      if (key === 'rustraPlugins' || key === 'rustraPlugin' || key === 'plugins') {
+        throw new Error(`Invalid ${source}: "${key}" is not allowed in config; pass --rustra-plugin explicitly`);
+      }
+      throw new Error(`Invalid ${source}: unknown option "${key}"`);
+    }
+    if (key === 'fixed' || key === 'resizable') {
+      if (typeof value !== 'boolean') throw new Error(`Invalid ${source}: "${key}" must be a boolean`);
+    } else if (typeof value !== 'string' || !value.trim() || value.includes('\0')) {
+      throw new Error(`Invalid ${source}: "${key}" must be a non-empty string`);
+    }
+    values[key] = value;
+  }
+  if (values.fixed !== undefined && values.resizable !== undefined) {
+    throw new Error(`Invalid ${source}: cannot specify both fixed and resizable`);
+  }
+  return { source, values };
+}
+
+export function resolveAppName(root, pkg, options = {}, configValues = {}) {
+  const config = join(root, 'app.json');
+  const appJson = statSync(config, { throwIfNoEntry: false }) ? json(config) : null;
+  const fromAppJson = typeof appJson?.name === 'string' && appJson.name.trim()
+    ? appJson.name
+    : typeof appJson?.expo?.name === 'string' && appJson.expo.name.trim()
+      ? appJson.expo.name
+      : undefined;
+  const app = options.app ?? configValues.app ?? fromAppJson ?? pkg.name;
+  if (typeof app !== 'string' || !app.trim() || app.includes('\0')) throw new Error('Missing AppRegistry name: use --app NAME');
+  return app;
+}
+
+export function versionPins(options = {}) {
+  return options.nativeBuild
+    ? { 'react-native': '0.89.1' }
+    : { react: '19.3.0', 'react-native': '0.89.1', metro: '0.88.2', '@react-native/metro-config': '0.89.1' };
+}
+
+export function isCompatibleVersion(name, installed, expected, options = {}) {
+  if (installed === expected) return true;
+  return Boolean(options.desktopFabric && name === 'react' && installed === '19.3.1');
+}
+
 export function project(directory, options = {}, env = process.env) {
   const root = realpathSync(directory);
   const manifest = join(root, 'package.json');
@@ -99,25 +168,26 @@ export function project(directory, options = {}, env = process.env) {
     throw new Error('No package.json here. Run unikit-engine in a React Native app or pass ./path/to/app.');
   }
   const pkg = json(manifest);
-  const config = join(root, 'app.json');
-  const app = options.app ?? (statSync(config, { throwIfNoEntry: false }) ? json(config).name : undefined) ?? pkg.name;
-  if (typeof app !== 'string' || !app.trim() || app.includes('\0')) throw new Error('Missing AppRegistry name: use --app NAME');
-  const nativeEntry = options.nativeBuild && options.entry === undefined;
-  const entry = nativeEntry ? null : resolveEntry(root, pkg.main, options.entry, options.platform?.[0]);
+  const projectConfig = readProjectConfig(root, pkg);
+  const app = resolveAppName(root, pkg, options, projectConfig.values);
+  const nativeEntry = options.nativeBuild && options.entry === undefined && projectConfig.values.entry === undefined;
+  const entry = nativeEntry ? null : resolveEntry(root, pkg.main, options.entry ?? projectConfig.values.entry, options.platform?.[0]);
   const require = createRequire(manifest);
   const metro = options.nativeBuild ? null : metroRequire(require);
   const versions = {};
-  const pins = options.nativeBuild ? {'react-native': '0.89.1'} :
-    { react: '19.3.0', 'react-native': '0.89.1', metro: '0.88.2', '@react-native/metro-config': '0.89.1' };
-  for (const [name, expected] of Object.entries(pins)) {
+  for (const [name, expected] of Object.entries(versionPins(options))) {
     const resolver = name === 'metro' ? metro : require;
     const installed = json(resolver.resolve(`${name}/package.json`)).version;
-    const compatiblePatch = options.desktopFabric && name === 'react' && installed === '19.3.1';
-    if (installed !== expected && !compatiblePatch) throw new Error(`${name}: expected ${expected}, found ${installed}`);
+    if (!isCompatibleVersion(name, installed, expected, options)) throw new Error(`${name}: expected ${expected}, found ${installed}`);
     versions[name] = installed;
   }
   if (!options.nativeBuild) require.resolve('react-native/setup-env');
   const id = digest(JSON.stringify([root, app]));
   const base = (key, fallback) => join(isAbsolute(env[key] || '') ? env[key] : join(homedir(), fallback), 'unikit-desktop', id);
-  return { root, app, entry, versions, cache: base('XDG_CACHE_HOME', '.cache'), data: base('XDG_DATA_HOME', '.local/share') };
+  return {
+    root, app, entry, versions,
+    cache: base('XDG_CACHE_HOME', '.cache'),
+    data: base('XDG_DATA_HOME', '.local/share'),
+    ...(projectConfig.source && { projectConfig }),
+  };
 }

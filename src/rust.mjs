@@ -1,5 +1,5 @@
 import {execFileSync, spawn} from 'node:child_process';
-import {accessSync, constants, copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, watch} from 'node:fs';
+import {accessSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, watch} from 'node:fs';
 import {constants as osConstants, release, tmpdir} from 'node:os';
 import {extname, join, sep} from 'node:path';
 import {createInterface} from 'node:readline';
@@ -320,6 +320,7 @@ export function watchBundle(p, dir, rebundle, log = line => console.error(line))
 const grace = 3000;
 
 async function launchHost(p, dir, host, env, watch) {
+  mkdirSync(p.data, {recursive: true, mode: 0o700});
   const watcher = watch?.();
   const child = spawn(host, [p.app, dir, join(p.data, 'storage.sqlite')], {cwd: p.root, stdio: 'inherit', env});
   const forward = signal => child.kill(signal);
@@ -349,7 +350,7 @@ async function launchFabric(p, dir, binaries) {
 }
 
 async function launchSkia(p, dir, binaries, dev) {
-  const env = {...process.env, ...viewportEnv(p.viewport), ...(dev ? {UNIKIT_DEV_RELOAD: '1'} : {})};
+  const env = {...process.env, ...viewportEnv(p.viewport), UNIKIT_ENGINE_APP_DATA: p.data, ...(dev ? {UNIKIT_DEV_RELOAD: '1'} : {})};
   const rebundle = dev ? (await import('./portable-bundle.mjs')).bundlePortableApp : undefined;
   const watch = !dev ? undefined : () => watchBundle(p, dir, staging => rebundle(p, staging, 'hermes'));
   return launchHost(p, dir, rustHost('unikit-skia', binaries), env, watch);

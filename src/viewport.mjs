@@ -55,8 +55,27 @@ export function parseSafeArea(raw) {
   return { top, right, bottom, left };
 }
 
+export function mergeViewportOptions(defaults = {}, cli = {}) {
+  if (cli.fixed && cli.resizable) {
+    throw new Error('Cannot combine --fixed and --resizable');
+  }
+  const hasCliLock = cli.fixed !== undefined || cli.resizable !== undefined;
+  return {
+    viewport: cli.viewport ?? defaults.viewport,
+    profile: cli.profile ?? defaults.profile,
+    'safe-area': cli['safe-area'] ?? defaults.safeArea,
+    fixed: hasCliLock ? cli.fixed : defaults.fixed,
+    resizable: hasCliLock ? cli.resizable : defaults.resizable,
+  };
+}
+
 export function resolveViewport(values = {}) {
+  const hasFixed = values.fixed !== undefined;
+  const hasResizable = values.resizable !== undefined;
   if (values.fixed && values.resizable) {
+    throw new Error('Cannot combine --fixed and --resizable');
+  }
+  if (hasFixed && hasResizable && values.fixed === values.resizable) {
     throw new Error('Cannot combine --fixed and --resizable');
   }
   const profileName = values.profile !== undefined ? String(values.profile).trim().toLowerCase() : undefined;
@@ -67,11 +86,11 @@ export function resolveViewport(values = {}) {
   const viewportSpec = values.viewport ?? profile?.viewport;
   const hasViewport = viewportSpec !== undefined;
   const hasSafeArea = values['safe-area'] !== undefined;
-  if (!hasViewport && !profile && !values.fixed && !values.resizable && !hasSafeArea) {
+  if (!hasViewport && !profile && !hasFixed && !hasResizable && !hasSafeArea) {
     return null;
   }
   const base = hasViewport ? parseDimensionSpec(String(viewportSpec)) : { ...presets.desktop };
-  const fixed = values.fixed ? true : values.resizable ? false : base.fixed;
+  const fixed = hasFixed ? Boolean(values.fixed) : hasResizable ? !values.resizable : base.fixed;
   const persona = profile?.persona ?? null;
   const idiom = persona === 'ios'
     ? (base.idiom === 'desktop' ? 'phone' : base.idiom)

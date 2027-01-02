@@ -1,4 +1,4 @@
-import {copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync} from 'node:fs';
+import {copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -6,6 +6,7 @@ import {digest, inside, json} from './project.mjs';
 
 const engine = fileURLToPath(new URL('../', import.meta.url));
 const core = join(engine, 'runtime/portable/core');
+const examples = join(engine, 'examples');
 const npmName = /^(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/;
 
 function file(root, name) {
@@ -15,16 +16,52 @@ function file(root, name) {
   return path;
 }
 
+export function builtinRustraCatalog(examplesDir = examples) {
+  const catalog = new Map();
+  if (!existsSync(examplesDir)) return catalog;
+  for (const entry of readdirSync(examplesDir, {withFileTypes: true}).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+    const dir = join(examplesDir, entry.name);
+    const manifest = join(dir, 'package.json');
+    if (!existsSync(manifest)) continue;
+    const pkg = json(manifest);
+    const spec = pkg.unikitRustra;
+    if (!spec || Array.isArray(spec) || (spec.scope && spec.scope !== 'package')) continue;
+    if (typeof pkg.name !== 'string' || !npmName.test(pkg.name) || typeof spec.target !== 'string') continue;
+    catalog.set(pkg.name, {dir: realpathSync(dir), pkg, source: 'builtin'});
+  }
+  return catalog;
+}
+
+function pluginPlatformTag(p) {
+  const platform = p.platform ?? 'linux';
+  const arch = p.arch ?? process.arch;
+  if (platform === 'linux') return `linux-${arch}`;
+  if (platform === 'macos') return `darwin-${arch}`;
+  if (platform === 'windows') return `win32-${arch}`;
+  return `${platform}-${arch}`;
+}
+
 export function rustraPlugins(p, selected = []) {
+  const platformTag = pluginPlatformTag(p);
   const root = realpathSync(p.root);
   const manifest = join(root, 'package.json');
   const pkg = json(manifest);
   const require = createRequire(manifest);
   const dependencies = {...pkg.dependencies, ...pkg.optionalDependencies, ...pkg.devDependencies};
-  function installed(name) {
-    if (!npmName.test(name) || !Object.hasOwn(dependencies, name)) return;
+  const targetDependencies = {...pkg.dependencies, ...pkg.optionalDependencies, ...pkg.peerDependencies};
+  function installedIn(map, name) {
+    if (!npmName.test(name) || !Object.hasOwn(map, name)) return;
     const path = require.resolve.paths(name)?.map(base => join(base, name, 'package.json')).find(existsSync);
     if (path) return {dir: dirname(realpathSync(path)), pkg: json(path)};
+  }
+  const installed = name => installedIn(dependencies, name);
+  const catalog = builtinRustraCatalog();
+  function resolvePlugin(name) {
+    const direct = installed(name);
+    if (direct) return direct;
+    const builtin = catalog.get(name);
+    if (builtin && installedIn(targetDependencies, builtin.pkg.unikitRustra.target)) return builtin;
   }
   const choices = selected.flatMap(group => group.split(','));
   if (choices.includes('')) throw new Error('Invalid --rustra-plugin package name');
@@ -39,7 +76,7 @@ export function rustraPlugins(p, selected = []) {
     if (matches.length !== 1) throw new Error(`${name}: expected exactly one app binding for ${pkg.name}`);
     const spec = matches[0];
     const {platforms, target, versions, module, cargo, adapter, scope = 'package'} = spec;
-    if (!Array.isArray(platforms) || !platforms.includes('linux-x64')) throw new Error(`${name}: unsupported platform linux-x64`);
+    if (!Array.isArray(platforms) || !platforms.includes(platformTag)) throw new Error(`${name}: unsupported platform ${platformTag}`);
     const local = scope === 'app';
     const validTarget = typeof target === 'string' && (npmName.test(target) || (local && /^[A-Za-z0-9][\w.-]*$/.test(target)));
     if (spec.packageEntry !== undefined && (local || typeof spec.packageEntry !== 'string' ||
@@ -50,7 +87,7 @@ export function rustraPlugins(p, selected = []) {
         typeof cargo !== 'string' || !/^[A-Za-z][\w-]*$/.test(cargo) || typeof adapter !== 'string' || !adapter.endsWith('.js')) {
       throw new Error(`${name}: invalid unikitRustra metadata`);
     }
-    const actual = local ? {pkg, dir: root} : installed(target);
+    const actual = local ? {pkg, dir: root} : (installed(target) ?? installedIn(targetDependencies, target));
     if (actual?.pkg.name !== target || !versions.includes(actual.pkg.version)) {
       throw new Error(`${name}: expected ${target} ${versions.join(' or ')}, found ${actual?.pkg.version ?? 'not installed'}`);
     }
@@ -59,17 +96,22 @@ export function rustraPlugins(p, selected = []) {
         p.nativePackages?.some(dep => dep.adapter === module)) throw new Error(`${name}: conflicting adapter for ${target} / ${module}`);
     return {spec, actual, native, local};
   }
-  for (const name of new Set([...names, ...Object.keys(dependencies)])) {
-    const dep = installed(name);
+  const builtinCandidates = [...catalog.entries()]
+    .filter(([name, entry]) => !Object.hasOwn(dependencies, name) && installedIn(targetDependencies, entry.pkg.unikitRustra.target))
+    .map(([name]) => name);
+  for (const name of new Set([...names, ...Object.keys(dependencies), ...builtinCandidates])) {
+    const dep = resolvePlugin(name);
     if (!names.has(name)) {
       if (!dep?.pkg.unikitRustra) continue;
-      const entry = {name, version: dep.pkg.version, status: 'disabled'};
+      const entry = {name, version: dep.pkg.version, status: 'disabled', ...(dep.source && {source: dep.source})};
       try {
         const {spec, actual} = match(name, dep);
         Object.assign(entry, {target: spec.target, targetVersion: actual.pkg.version, module: spec.module,
           metadataMatch: true, selectArgs: ['--rustra-plugin', name]});
       } catch (error) {
-        Object.assign(entry, {metadataMatch: false, reason: error.message});
+        const target = !Array.isArray(dep.pkg.unikitRustra) && typeof dep.pkg.unikitRustra?.target === 'string'
+          ? dep.pkg.unikitRustra.target : undefined;
+        Object.assign(entry, {metadataMatch: false, reason: error.message, ...(target && {target})});
       }
       plugins.push(entry);
       continue;
@@ -92,17 +134,28 @@ export function rustraPlugins(p, selected = []) {
     if (!Array.isArray(libraries) || !libraries.every(lib => typeof lib === 'string' && /^[A-Za-z][A-Za-z0-9_.+-]{0,63}$/.test(lib))) {
       throw new Error(`${name}: invalid Linux link libraries`);
     }
+    const macosFrameworks = spec.macosFrameworks ?? [];
+    if (!Array.isArray(macosFrameworks) || !macosFrameworks.every(fw => typeof fw === 'string' && /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(fw))) {
+      throw new Error(`${name}: invalid macOS frameworks`);
+    }
+    const windowsLibraries = spec.windowsLibraries ?? [];
+    if (!Array.isArray(windowsLibraries) || !windowsLibraries.every(lib => typeof lib === 'string' && /^[A-Za-z][A-Za-z0-9_.+-]{0,63}$/.test(lib))) {
+      throw new Error(`${name}: invalid Windows link libraries`);
+    }
     file(dep.dir, 'Cargo.toml');
-    plugins.push({name, version: dep.pkg.version, status: 'selected', target, targetVersion: actual.pkg.version, ...(bindings.length && {bindings}),
+    plugins.push({name, version: dep.pkg.version, status: 'selected', ...(dep.source && {source: dep.source}), target, targetVersion: actual.pkg.version, ...(bindings.length && {bindings}),
       ...(spec.packageEntry && {packageEntry: file(dep.dir, spec.packageEntry)}),
-      ...(libraries.length && {libraries}), ...(local ? {scope} : {targetDir: actual.dir}), module, cargo, dir: dep.dir, adapter: file(dep.dir, adapter)});
+      ...(libraries.length && {libraries}),
+      ...(macosFrameworks.length && {macosFrameworks}),
+      ...(windowsLibraries.length && {windowsLibraries}),
+      ...(local ? {scope} : {targetDir: actual.dir}), module, cargo, dir: dep.dir, adapter: file(dep.dir, adapter)});
     const link = {adapter: module, support: 'plugin', plugin: name, ...(local && {scope})};
     if (native) Object.assign(native, link);
     else p.nativePackages.push({name: target, version: actual.pkg.version, ...link});
   }
   p.rustraPlugins = plugins;
   if (selected.length) {
-    p.pluginKey = digest(JSON.stringify([root, plugins.filter(plugin => plugin.status === 'selected')]));
+    p.pluginKey = digest(JSON.stringify([root, platformTag, plugins.filter(plugin => plugin.status === 'selected')]));
     p.pluginDir = join(engine, '.build/rustra-plugins', p.pluginKey);
   }
 }
@@ -116,6 +169,10 @@ export function generateRustraCrate(p) {
     if (!existsSync(path) || readFileSync(path, 'utf8') !== text) writeFileSync(path, text);
   };
   write('linux-libraries', [...new Set(plugins.flatMap(plugin => plugin.libraries ?? []))].join(';'));
+  const macosFrameworks = [...new Set(plugins.flatMap(plugin => plugin.macosFrameworks ?? []))].join(';');
+  if (macosFrameworks) write('macos-frameworks', macosFrameworks);
+  const windowsLibraries = [...new Set(plugins.flatMap(plugin => plugin.windowsLibraries ?? []))].join(';');
+  if (windowsLibraries) write('windows-libraries', windowsLibraries);
   write('Cargo.toml', `[workspace]
 [package]
 name = "unikit-plugin-host"

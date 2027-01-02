@@ -19,7 +19,7 @@ use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState};
-use winit::window::{CursorIcon, Theme, Window, WindowId};
+use winit::window::{CursorIcon, Fullscreen, Theme, Window, WindowId, WindowLevel};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -60,6 +60,13 @@ struct UnikitHostCallbacks {
     set_ime_allowed: Option<unsafe extern "C" fn(*mut c_void, bool)>,
     set_cursor: Option<unsafe extern "C" fn(*mut c_void, u32)>,
     request_image: Option<unsafe extern "C" fn(*mut c_void, u64, *const c_char, usize)>,
+    set_title: Option<unsafe extern "C" fn(*mut c_void, *const c_char, usize)>,
+    set_fullscreen: Option<unsafe extern "C" fn(*mut c_void, bool)>,
+    set_always_on_top: Option<unsafe extern "C" fn(*mut c_void, bool)>,
+    set_decorated: Option<unsafe extern "C" fn(*mut c_void, bool)>,
+    set_visible: Option<unsafe extern "C" fn(*mut c_void, bool)>,
+    set_size: Option<unsafe extern "C" fn(*mut c_void, u32, u32)>,
+    focus_window: Option<unsafe extern "C" fn(*mut c_void)>,
 }
 
 unsafe extern "C" {
@@ -135,6 +142,13 @@ enum Event {
     Image(u64, Vec<u8>),
     Loaded(Fetched),
     Access(accesskit_winit::Event),
+    SetTitle(String),
+    SetFullscreen(bool),
+    SetAlwaysOnTop(bool),
+    SetDecorated(bool),
+    SetVisible(bool),
+    SetSize(u32, u32),
+    FocusWindow,
 }
 
 impl From<accesskit_winit::Event> for Event {
@@ -172,6 +186,39 @@ unsafe fn image_request(data: *const c_char, len: usize) -> Vec<u8> {
 
 unsafe extern "C" fn request_image(ctx: *mut c_void, id: u64, data: *const c_char, len: usize) {
     unsafe { post(ctx, Event::Image(id, image_request(data, len))) };
+}
+
+unsafe extern "C" fn set_title(ctx: *mut c_void, data: *const c_char, len: usize) {
+    if data.is_null() {
+        return;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), len.min(512)) };
+    let title = String::from_utf8_lossy(slice).into_owned();
+    unsafe { post(ctx, Event::SetTitle(title)) };
+}
+
+unsafe extern "C" fn set_fullscreen(ctx: *mut c_void, enabled: bool) {
+    unsafe { post(ctx, Event::SetFullscreen(enabled)) };
+}
+
+unsafe extern "C" fn set_always_on_top(ctx: *mut c_void, enabled: bool) {
+    unsafe { post(ctx, Event::SetAlwaysOnTop(enabled)) };
+}
+
+unsafe extern "C" fn set_decorated(ctx: *mut c_void, enabled: bool) {
+    unsafe { post(ctx, Event::SetDecorated(enabled)) };
+}
+
+unsafe extern "C" fn set_visible(ctx: *mut c_void, visible: bool) {
+    unsafe { post(ctx, Event::SetVisible(visible)) };
+}
+
+unsafe extern "C" fn set_size(ctx: *mut c_void, width: u32, height: u32) {
+    unsafe { post(ctx, Event::SetSize(width, height)) };
+}
+
+unsafe extern "C" fn focus_window(ctx: *mut c_void) {
+    unsafe { post(ctx, Event::FocusWindow) };
 }
 
 unsafe fn post(ctx: *mut c_void, event: Event) {
@@ -424,7 +471,10 @@ impl<D: Fn(Fetched) + Clone + Send + 'static> App<D> {
         proxy: &'static EventLoopProxy<Event>,
         images: Images<D>,
     ) -> Self {
-        let title = app.to_string_lossy().into_owned();
+        let title = std::env::var("UNIKIT_WINDOW_TITLE")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| app.to_string_lossy().into_owned());
         Self {
             title,
             app,
@@ -438,6 +488,13 @@ impl<D: Fn(Fetched) + Clone + Send + 'static> App<D> {
                 set_ime_allowed: Some(set_ime_allowed),
                 set_cursor: Some(set_cursor),
                 request_image: Some(request_image),
+                set_title: Some(set_title),
+                set_fullscreen: Some(set_fullscreen),
+                set_always_on_top: Some(set_always_on_top),
+                set_decorated: Some(set_decorated),
+                set_visible: Some(set_visible),
+                set_size: Some(set_size),
+                focus_window: Some(focus_window),
             }),
             proxy,
             host: std::ptr::null_mut(),
@@ -458,15 +515,20 @@ impl<D: Fn(Fetched) + Clone + Send + 'static> App<D> {
     }
 
     fn open(&mut self, events: &ActiveEventLoop) -> Result<()> {
-        let window = Rc::new(
-            events.create_window(
-                Window::default_attributes()
-                    .with_title(self.title.clone())
-                    .with_inner_size(self.size)
-                    .with_resizable(!self.fixed)
-                    .with_visible(false),
-            )?,
-        );
+        let decorated = !matches!(std::env::var("UNIKIT_WINDOW_DECORATED").as_deref(), Ok("0") | Ok("false"));
+        let mut attrs = Window::default_attributes()
+            .with_title(self.title.clone())
+            .with_inner_size(self.size)
+            .with_resizable(!self.fixed)
+            .with_decorations(decorated)
+            .with_visible(false);
+        if flag("UNIKIT_WINDOW_ALWAYS_ON_TOP") {
+            attrs = attrs.with_window_level(WindowLevel::AlwaysOnTop);
+        }
+        if flag("UNIKIT_WINDOW_FULLSCREEN") {
+            attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(None)));
+        }
+        let window = Rc::new(events.create_window(attrs)?);
         let size = window.inner_size();
         let scale = window.scale_factor();
         if size.width > MAX_EDGE
@@ -855,6 +917,48 @@ impl<D: Fn(Fetched) + Clone + Send + 'static> App<D> {
                 }
             }
             Event::Access(event) => self.access_event(event),
+            Event::SetTitle(title) => {
+                self.title = title;
+                if let Some(window) = &self.window {
+                    window.set_title(&self.title);
+                }
+            }
+            Event::SetFullscreen(enabled) => {
+                if let Some(window) = &self.window {
+                    window.set_fullscreen(enabled.then_some(Fullscreen::Borderless(None)));
+                }
+            }
+            Event::SetAlwaysOnTop(enabled) => {
+                if let Some(window) = &self.window {
+                    window.set_window_level(if enabled {
+                        WindowLevel::AlwaysOnTop
+                    } else {
+                        WindowLevel::Normal
+                    });
+                }
+            }
+            Event::SetDecorated(enabled) => {
+                if let Some(window) = &self.window {
+                    window.set_decorations(enabled);
+                }
+            }
+            Event::SetVisible(visible) => {
+                if let Some(window) = &self.window {
+                    window.set_visible(visible);
+                }
+            }
+            Event::SetSize(width, height) => {
+                let w = width.clamp(100, MAX_EDGE);
+                let h = height.clamp(100, MAX_EDGE);
+                if let Some(window) = &self.window {
+                    let _ = window.request_inner_size(LogicalSize::new(w, h));
+                }
+            }
+            Event::FocusWindow => {
+                if let Some(window) = &self.window {
+                    window.focus_window();
+                }
+            }
         }
     }
 

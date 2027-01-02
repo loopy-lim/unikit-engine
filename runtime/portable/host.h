@@ -208,6 +208,9 @@ struct HostInvokerPump {
   virtual ~HostInvokerPump() = default;
   virtual void pumpSyncTasks() = 0;
 };
+bool unikitIsLiveSurfaceUri(std::string_view uri);
+sk_sp<SkImage> unikitSurfaceImage(std::string_view uri);
+uint64_t unikitSurfaceRevision(std::string_view uri);
 void paintRedBox(SkCanvas &canvas, float width, float height, std::string_view title,
                  std::string_view message, std::string_view stack);
 struct SkiaVulkan;

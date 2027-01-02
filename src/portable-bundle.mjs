@@ -15,11 +15,12 @@ export async function bundlePortableApp(p, dir, engine = 'jsc') {
   const require = createRequire(app);
   const libraries = join(dirname(require.resolve('react-native/package.json')), 'Libraries');
   const overrides = new Map([
-    ['Components/Switch/Switch', 'Switch'],
-    ['Modal/Modal', 'Modal'],
-    ['../src/private/components/virtualview/VirtualView', 'VirtualView'],
-    ['Image/ImageViewNativeComponent', 'ImageViewNativeComponent'],
-  ].map(([file, name]) => [join(libraries, `${file}.js`), join(components, `${name}.${name === 'ImageViewNativeComponent' ? 'js' : 'tsx'}`)]));
+    ['Components/Switch/Switch', 'Switch.tsx'],
+    ['Modal/Modal', 'Modal.tsx'],
+    ['../src/private/components/virtualview/VirtualView', 'VirtualView.tsx'],
+    ['Image/ImageViewNativeComponent', 'ImageViewNativeComponent.js'],
+    ['StyleSheet/PlatformColorValueTypes.ios', 'PlatformColorValueTypes.js'],
+  ].map(([file, name]) => [join(libraries, `${file}.js`), join(components, name)]));
   const stackAdapter = join(components, 'NativeStackView.tsx');
   let stackView;
   const isNativeStackView = file => {
@@ -50,9 +51,41 @@ export async function bundlePortableApp(p, dir, engine = 'jsc') {
     config.watchFolders.push(dir, ...plugins.map(plugin => plugin.dir));
     config.cacheVersion += `-rustra-${p.pluginKey}`;
     writeFileSync(pluginEntry, `const modules = globalThis.nativeModuleProxy;
-const invoke = (name, args) => globalThis.__unikitNative.invokeTyped(name, args);
+const native = globalThis.__unikitNative;
+const invoke = (name, args) => native.invokeTyped(name, args);
+const invokeAsync = (name, args) => new Promise((resolve, reject) => {
+  if (typeof native?.invokeTypedAsync === 'function') {
+    try {
+      native.invokeTypedAsync(name, args, resolve, error => reject(new Error(String(error))));
+    } catch (error) {
+      reject(error);
+    }
+    return;
+  }
+  try {
+    resolve(invoke(name, args));
+  } catch (error) {
+    reject(error);
+  }
+});
+const cancel = id => typeof native?.invokeCancel === 'function' ? native.invokeCancel(id) : false;
+const on = (name, callback) => {
+  if (typeof native?.onEvent !== 'function') {
+    throw new Error('Unikit native event push is unavailable');
+  }
+  native.onEvent(name, callback);
+  return () => native.offEvent?.(name);
+};
+const off = name => native?.offEvent?.(name);
+const drainEvents = () => typeof native?.drainEvents === 'function' ? native.drainEvents() : 0;
+invoke.async = invokeAsync;
+invoke.cancel = cancel;
+invoke.on = on;
+invoke.off = off;
+invoke.drainEvents = drainEvents;
+const bridge = {invoke, invokeAsync, cancel, on, off, drainEvents};
 ${plugins.map(({module}, i) => `if ('${module}' in modules) throw new Error('Duplicate native module: ${module}');
-modules.${module} = require('unikit:plugin${i}')(invoke);`).join('\n')}
+modules.${module} = require('unikit:plugin${i}')(invoke, bridge);`).join('\n')}
 require('unikit:original');
 `);
   }
@@ -72,11 +105,23 @@ require('unikit:original');
       const plugin = plugins.find((_, i) => name === `unikit:plugin${i}`);
       if (plugin) return {type: 'sourceFile', filePath: plugin.adapter};
     }
+    if (context.originModulePath === join(components, 'PlatformColorValueTypes.js') && name === 'unikit:parsePlatformColorArgs') {
+      return {type: 'sourceFile', filePath: join(libraries, 'StyleSheet/parsePlatformColorArgs.js')};
+    }
+    if (context.originModulePath === join(components, 'PlatformColorValueTypes.js') && name === 'unikit:normalizeColor') {
+      return {type: 'sourceFile', filePath: join(libraries, 'StyleSheet/normalizeColor.js')};
+    }
     if (context.originModulePath === join(components, 'install.tsx') && name === 'unikit:assets') {
       return {type: 'sourceFile', filePath: join(libraries, 'Image/resolveAssetSource.js')};
     }
     if (context.originModulePath === join(components, 'layers.ts') && name === 'unikit:animated') {
       return {type: 'sourceFile', filePath: join(libraries, 'Animated/AnimatedImplementation.js')};
+    }
+    if (context.originModulePath === join(components, 'layers.ts') && name === 'unikit:style-attributes') {
+      return {type: 'sourceFile', filePath: join(libraries, 'Components/View/ReactNativeStyleAttributes.js')};
+    }
+    if (context.originModulePath === join(components, 'layers.ts') && name === 'unikit:platform-colors') {
+      return {type: 'sourceFile', filePath: join(components, 'PlatformColorValueTypes.js')};
     }
     if (context.originModulePath.startsWith(components) && name === 'unikit:fabric') {
       return {type: 'sourceFile', filePath: join(libraries, 'ReactNative/FabricUIManager.js')};

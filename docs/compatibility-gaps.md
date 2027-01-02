@@ -32,6 +32,10 @@
 - 공통 portable `NativePerformanceCxx`/`PerformanceObserver`(mark·measure), Skia·Clay `LayoutAnimation` 드라이버, Skia 애니메이션 GIF/WebP 프레임 재생, macOS ImageIO 다중 프레임 소스, Linux Clay desktop의 `unikit-assets` GIF/WebP 프레임 디코드·Rust `Animations` 프레임 재생, 공통 `Modal` `animationType`(`none`/`slide`/`fade`)·`presentationStyle`(`formSheet`/`pageSheet` 포함)·`onShow`/`onDismiss` 애니메이션 수명주기, 공통 SVG raw-props 직렬화와 Skia `SkSVGDOM`/Clay 공유 XML 경로(`Text`/`TSpan`/`TextPath`/`ClipPath`/`Mask`/`Pattern`/`Use`/`Symbol`/`Image`/`Polygon`/`Polyline`, 기존 도형·그라데이션 포함), 버전 목록 없이 해석 경로로 찾는 공통 native-stack 어댑터와 JS 헤더 렌더링(`RNSScreenStackHeaderConfig`는 숨김 메타데이터로 처리)
 - 코어 RN `SafeAreaView`와 `react-native-safe-area-context` `RNCSafeAreaView`의 safe-area inset을 Fabric 레이아웃 단계에서 적용한다(`padding`/`margin` 모드, `additive`/`maximum`/`off` edge, 호스트 `--safe-area`·`--profile` 값). `src/rn/SafeAreaView.tsx`의 no-op 대체를 제거해 실제 RN JS 컴포넌트를 사용한다. Skia·Clay·macOS Portable 공통 `host.cpp`와 Node 브리지(`rust-fabric.mjs`)에서 동작한다.
 - `Text` `textTransform`(`uppercase`/`lowercase`/`capitalize`)을 공통 텍스트 준비 단계에서 fragment별로 적용해 측정·그리기·`onTextLayout` 결과가 일치한다. 전역 1:1 유니코드 케이스 매핑을 사용하며 `ß`→`SS`처럼 길이가 바뀌는 전체 케이스 매핑은 지원하지 않는다.
+- 공통 `PlatformColor`·`DynamicColorIOS` 오버라이드(`src/rn/PlatformColorValueTypes.js`)와 `src/rn/layers.ts`의 동적 컬러 섀도 트리 재커밋으로 Apple UIKit 시맨틱 컬러, `{ fallback }`, 다크/라이트 동적 컬러를 `StyleSheet.create` 정적 참조에서도 런타임 `Appearance` 전환 시 React 상태를 유지한 채 즉시 갱신한다(RN 0.89.1 Metro 번들·`createSurface` 및 Linux Skia Xvfb 라이트↔다크 픽셀·클릭 검증 완료).
+- 공통 `Vibration` TurboModule 계약(`runtime/portable/init.js`)을 등록해 데스크톱에서 `Vibration` 접근·호출 시 예외가 나지 않도록 보강했다(`audit:clay` `Vibration: present` 및 Skia Xvfb 실행 확인).
+- Linux Rustra 코어에 `accessibilityState` 명령(`runtime/portable/core/src/accessibility.rs`)을 추가해 `gsettings`·`NO_AT_BRIDGE`·`GTK_THEME` 기반 스크린리더·모션 감소·고대비 상태를 `init.js`의 `AccessibilityManager`와 연결했다(Rust 단위 테스트·스키마 생성·`unikit-skia` 재빌드 후 Xvfb `GTK_THEME=HighContrast` 통합 검증 완료).
+- 무변환 도입 지원: `unikit check` 사전 호환성 진단 커맨드(`src/check.mjs`), 엔진 내장 Rustra 플러그인 카탈로그 자동 탐색·무수정 선택(`src/rustra-plugins.mjs`), Expo `app.json#expo.name` 인식 및 선택적 `unikit.json`/`package.json#unikit` 뷰포트 기본값(`src/project.mjs`)을 추가했다.
 
 ## P0 — 대표 앱을 막는 공통 기능
 
@@ -46,13 +50,13 @@
 
 | 항목 | 현재 상태와 위치 | 다음 작업 |
 | --- | --- | --- |
-| **`AccessibilityManager` 실제 상태** | `init.js`의 기본 스텁이 모든 상태를 `false`로 응답한다. | Skia/AT-SPI와 macOS/AppKit의 스크린리더·모션 감소 상태를 공통 브리지로 전달하고, 값이 바뀔 때 리스너에 알린다. |
-| **`Linking` 플랫폼** | `init.js`의 `openURL`/`openSettings`는 Linux의 `__unikitNative.invokeTyped` 경로만 호출하고 macOS/Windows에서는 예외를 낸다. | 플랫폼별 URL 열기 구현을 공통 `LinkingManager` 계약 뒤에 연결한다. |
+| **`AccessibilityManager` 실제 상태** | Linux Rustra `accessibilityState` 명령(`runtime/portable/core/src/accessibility.rs`)으로 `screenReader`·`reduceMotion`·`highContrast` 조회를 연결하고 재빌드된 `unikit-skia` Xvfb 실행에서 확인했다. 변경 이벤트 구독과 macOS AppKit 상태 전달은 남아 있다. | macOS AppKit 상태 조회와 OS 설정 변경 시 실시간 이벤트 전파를 연결한다. |
+| **`Linking` 플랫폼** | Linux(`runtime/portable/core/src/linking.rs`)와 macOS(`runtime/portable/platform.mm`)가 공통 `LinkingManager`에 연결되었다. Windows는 아직 미구현이다. | Windows URL 열기 구현을 공통 `LinkingManager` 계약 뒤에 연결한다. |
 | **`LayoutAnimation` macOS Portable** | Skia·Clay는 공통 `DesktopLayoutDriver`에 연결했지만 macOS Portable `host.cmake`에는 아직 연결되지 않는다. | macOS `app_host`에 애니메이션 소스와 진행률 패치를 포함해 같은 드라이버를 연결하고 실기기에서 확인한다. |
 
 ## P1 — 경로별 남은 작업
 
-- 모바일 RN 텍스트·레이아웃 잔여: `textTransform`, `textShadow*`, `fontVariant`, `adjustsFontSizeToFit`(`minimumFontScale`)은 Skia·Clay portable 문단 생성과 Rust 데스크톱 호스트에 반영했다. 동적 텍스트 색(`PlatformColor`/`DynamicColorIOS`)과 SF Pro/Roboto 대비 자폭·줄바꿈·말줄임 지점의 미세 차이는 남아 있다. 76개 모바일 RN 프로젝트 조사에서 `textTransform` 14개, `fontVariant` 14개, `adjustsFontSizeToFit` 10개, `textShadow*` 3개가 사용됐다.
+- 모바일 RN 텍스트·레이아웃 잔여: `textTransform`, `textShadow*`, `fontVariant`, `adjustsFontSizeToFit`(`minimumFontScale`), `PlatformColor`/`DynamicColorIOS`(런타임 다크모드 전환 포함)는 공통 계층에 반영했다. SF Pro/Roboto 대비 자폭·줄바꿈·말줄임 지점의 미세 차이는 남아 있다. 76개 모바일 RN 프로젝트 조사에서 `textTransform` 14개, `fontVariant` 14개, `adjustsFontSizeToFit` 10개, `textShadow*` 3개가 사용됐다.
 
 ### macOS Portable
 

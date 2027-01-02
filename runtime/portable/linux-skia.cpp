@@ -8,6 +8,7 @@
 #include <react/featureflags/ReactNativeFeatureFlagsDefaults.h>
 #include <sys/utsname.h>
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -19,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -45,6 +47,9 @@ std::function<void()> installNetwork(jsi::Runtime &, std::shared_ptr<CallInvoker
 extern "C" size_t unikit_grapheme_bytes(const char *, size_t, bool);
 extern "C" bool unikit_clipboard_write(const char *, size_t);
 extern "C" bool unikit_clipboard_read(void *, void (*)(void *, const char *, size_t));
+extern "C" void unikit_surface_set_sink(
+    bool (*)(const char *, uint32_t, uint32_t, const uint8_t *, size_t),
+    void (*)(const char *));
 
 struct RemoteImage::Transfer {
   uint64_t id = 0;
@@ -100,12 +105,116 @@ struct UnikitHost {
   mutable uint64_t accessibilitySceneRevision = 0;
   mutable int accessibilityFocus = -1;
   mutable int accessibilityInput = -1;
+  uint64_t lastSurfaceRevision = 0;
 };
 
 namespace {
 using Clock = std::chrono::steady_clock;
 constexpr size_t maxImageBytes = 16u << 20;
 constexpr auto caretBlinkInterval = std::chrono::milliseconds(530);
+constexpr std::string_view kLiveSurfacePrefix = "unikit-surface://";
+constexpr size_t kMaxLiveSurfaces = 16;
+constexpr uint32_t kMaxLiveSurfaceEdge = 8192;
+constexpr uint64_t kMaxLiveSurfacePixels = 16777216ULL;
+
+struct LiveSurfaceEntry {
+  sk_sp<SkImage> image;
+  uint64_t revision = 0;
+};
+
+struct SurfaceHostObserver {
+  UnikitHost *host = nullptr;
+  void (*request_redraw)(void *) = nullptr;
+  void *ctx = nullptr;
+};
+
+std::mutex g_surfaceMutex;
+std::unordered_map<std::string, LiveSurfaceEntry> g_liveSurfaces;
+std::atomic<uint64_t> g_surfaceGlobalRevision{0};
+std::mutex g_surfaceHostsMutex;
+std::vector<SurfaceHostObserver> g_surfaceHosts;
+
+bool validSurfaceName(std::string_view name) {
+  if (name.empty() || name.size() > 128) return false;
+  for (unsigned char c : name) {
+    bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+    if (!ok) return false;
+  }
+  return true;
+}
+
+void notifyLiveSurfaceRedraw() {
+  std::vector<std::pair<void (*)(void *), void *>> targets;
+  {
+    std::lock_guard lock(g_surfaceHostsMutex);
+    targets.reserve(g_surfaceHosts.size());
+    for (const auto &entry : g_surfaceHosts) {
+      if (entry.request_redraw) targets.emplace_back(entry.request_redraw, entry.ctx);
+    }
+  }
+  for (const auto &[cb, ctx] : targets) {
+    cb(ctx);
+  }
+}
+
+bool skiaSurfacePublishRgba(const char *rawName, uint32_t width, uint32_t height,
+                            const uint8_t *rgba, size_t len) {
+  if (!rawName || !rgba || width == 0 || height == 0 ||
+      width > kMaxLiveSurfaceEdge || height > kMaxLiveSurfaceEdge) {
+    return false;
+  }
+  uint64_t pixels = uint64_t(width) * uint64_t(height);
+  if (pixels == 0 || pixels > kMaxLiveSurfacePixels) return false;
+  size_t expected = size_t(pixels) * 4u;
+  if (len != expected) return false;
+  std::string_view name(rawName);
+  if (!validSurfaceName(name)) return false;
+  auto data = SkData::MakeWithCopy(rgba, len);
+  if (!data) return false;
+  auto info = SkImageInfo::Make(int(width), int(height), kRGBA_8888_SkColorType, kOpaque_SkAlphaType);
+  auto image = SkImages::RasterFromData(info, std::move(data), size_t(width) * 4u);
+  if (!image) return false;
+  {
+    std::lock_guard lock(g_surfaceMutex);
+    auto it = g_liveSurfaces.find(std::string(name));
+    if (it == g_liveSurfaces.end() && g_liveSurfaces.size() >= kMaxLiveSurfaces) return false;
+    uint64_t next = g_surfaceGlobalRevision.fetch_add(1, std::memory_order_acq_rel) + 1;
+    if (it == g_liveSurfaces.end()) {
+      g_liveSurfaces.emplace(std::string(name), LiveSurfaceEntry{std::move(image), next});
+    } else {
+      it->second.image = std::move(image);
+      it->second.revision = next;
+    }
+  }
+  notifyLiveSurfaceRedraw();
+  return true;
+}
+
+void skiaSurfaceRemove(const char *rawName) {
+  if (!rawName) return;
+  std::string_view name(rawName);
+  if (!validSurfaceName(name)) return;
+  bool removed = false;
+  {
+    std::lock_guard lock(g_surfaceMutex);
+    removed = g_liveSurfaces.erase(std::string(name)) > 0;
+    if (removed) g_surfaceGlobalRevision.fetch_add(1, std::memory_order_acq_rel);
+  }
+  if (removed) notifyLiveSurfaceRedraw();
+}
+
+void registerSurfaceHost(UnikitHost *host) {
+  if (!host) return;
+  unikit_surface_set_sink(&skiaSurfacePublishRgba, &skiaSurfaceRemove);
+  std::lock_guard lock(g_surfaceHostsMutex);
+  g_surfaceHosts.push_back(SurfaceHostObserver{host, host->callbacks.request_redraw, host->callback_ctx});
+}
+
+void unregisterSurfaceHost(UnikitHost *host) {
+  std::lock_guard lock(g_surfaceHostsMutex);
+  std::erase_if(g_surfaceHosts, [host](const SurfaceHostObserver &entry) { return entry.host == host; });
+}
 
 struct DesktopFlags final : ReactNativeFeatureFlagsDefaults {
   bool shouldPressibilityUseW3CPointerEventsForHover() override { return true; }
@@ -1398,6 +1507,68 @@ std::unique_ptr<Host> createHost(UnikitHost *self) {
   rt->global().setProperty(*rt, "__unikitOSVersion", jsi::String::createFromUtf8(*rt, os.release));
   rt->global().setProperty(*rt, "__unikitSystemName", "Linux");
   rt->global().setProperty(*rt, "__unikitDark", self->dark);
+  {
+    jsi::Object win(*rt);
+    win.setProperty(*rt, "setTitle", jsi::Function::createFromHostFunction(
+        *rt, jsi::PropNameID::forAscii(*rt, "setTitle"), 1,
+        [self](jsi::Runtime &runtime, const jsi::Value &, const jsi::Value *args, size_t count) {
+          if (count >= 1 && args[0].isString() && self->callbacks.set_title) {
+            auto text = args[0].asString(runtime).utf8(runtime);
+            self->callbacks.set_title(self->callback_ctx, text.data(), text.size());
+          }
+          return jsi::Value::undefined();
+        }));
+    win.setProperty(*rt, "setFullscreen", jsi::Function::createFromHostFunction(
+        *rt, jsi::PropNameID::forAscii(*rt, "setFullscreen"), 1,
+        [self](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
+          if (count >= 1 && args[0].isBool() && self->callbacks.set_fullscreen) {
+            self->callbacks.set_fullscreen(self->callback_ctx, args[0].getBool());
+          }
+          return jsi::Value::undefined();
+        }));
+    win.setProperty(*rt, "setAlwaysOnTop", jsi::Function::createFromHostFunction(
+        *rt, jsi::PropNameID::forAscii(*rt, "setAlwaysOnTop"), 1,
+        [self](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
+          if (count >= 1 && args[0].isBool() && self->callbacks.set_always_on_top) {
+            self->callbacks.set_always_on_top(self->callback_ctx, args[0].getBool());
+          }
+          return jsi::Value::undefined();
+        }));
+    win.setProperty(*rt, "setDecorated", jsi::Function::createFromHostFunction(
+        *rt, jsi::PropNameID::forAscii(*rt, "setDecorated"), 1,
+        [self](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
+          if (count >= 1 && args[0].isBool() && self->callbacks.set_decorated) {
+            self->callbacks.set_decorated(self->callback_ctx, args[0].getBool());
+          }
+          return jsi::Value::undefined();
+        }));
+    win.setProperty(*rt, "setVisible", jsi::Function::createFromHostFunction(
+        *rt, jsi::PropNameID::forAscii(*rt, "setVisible"), 1,
+        [self](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
+          if (count >= 1 && args[0].isBool() && self->callbacks.set_visible) {
+            self->callbacks.set_visible(self->callback_ctx, args[0].getBool());
+          }
+          return jsi::Value::undefined();
+        }));
+    win.setProperty(*rt, "setSize", jsi::Function::createFromHostFunction(
+        *rt, jsi::PropNameID::forAscii(*rt, "setSize"), 2,
+        [self](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
+          if (count >= 2 && args[0].isNumber() && args[1].isNumber() && self->callbacks.set_size) {
+            double w = args[0].getNumber(), h = args[1].getNumber();
+            if (std::isfinite(w) && std::isfinite(h) && w >= 100 && h >= 100 && w <= 16384 && h <= 16384) {
+              self->callbacks.set_size(self->callback_ctx, uint32_t(w), uint32_t(h));
+            }
+          }
+          return jsi::Value::undefined();
+        }));
+    win.setProperty(*rt, "focus", jsi::Function::createFromHostFunction(
+        *rt, jsi::PropNameID::forAscii(*rt, "focus"), 0,
+        [self](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) {
+          if (self->callbacks.focus_window) self->callbacks.focus_window(self->callback_ctx);
+          return jsi::Value::undefined();
+        }));
+    rt->global().setProperty(*rt, "__unikitWindow", std::move(win));
+  }
   std::filesystem::path dir(self->bundleDir);
   std::string init = (dir / "init.js").string();
   std::string bundle = (dir / "app.bundle.js").string();
@@ -1425,6 +1596,26 @@ std::unique_ptr<Host> createHost(UnikitHost *self) {
                                 self->logicalHeight, self->logicalScale, self->storagePath, "active", std::nullopt,
                                 frame, work, install, imageRequest, fatal);
 }
+}
+
+bool unikitIsLiveSurfaceUri(std::string_view uri) {
+  return uri.starts_with(kLiveSurfacePrefix) && validSurfaceName(uri.substr(kLiveSurfacePrefix.size()));
+}
+
+sk_sp<SkImage> unikitSurfaceImage(std::string_view uri) {
+  if (!unikitIsLiveSurfaceUri(uri)) return nullptr;
+  auto key = std::string(uri.substr(kLiveSurfacePrefix.size()));
+  std::lock_guard lock(g_surfaceMutex);
+  auto it = g_liveSurfaces.find(key);
+  return it == g_liveSurfaces.end() ? nullptr : it->second.image;
+}
+
+uint64_t unikitSurfaceRevision(std::string_view uri) {
+  if (!unikitIsLiveSurfaceUri(uri)) return 0;
+  auto key = std::string(uri.substr(kLiveSurfacePrefix.size()));
+  std::lock_guard lock(g_surfaceMutex);
+  auto it = g_liveSurfaces.find(key);
+  return it == g_liveSurfaces.end() ? 0 : it->second.revision;
 }
 
 DecodedImage Scene::decode(const std::string &uri) const {
@@ -1544,6 +1735,7 @@ UnikitHost *unikit_host_create(const char *app, const char *bundle_dir, const ch
     const char *uncap = std::getenv("UNIKIT_UNCAP_FPS");
     self->uncapped = uncap && std::string_view(uncap) == "1";
     self->vulkan = skiaVulkanCreate();
+    registerSurfaceHost(self.get());
     return self.release();
   } catch (const std::exception &error) {
     std::fprintf(stderr, "unikit-skia: %s\n", error.what());
@@ -1555,6 +1747,7 @@ UnikitHost *unikit_host_create(const char *app, const char *bundle_dir, const ch
 
 void unikit_host_destroy(UnikitHost *host) {
   if (!host) return;
+  unregisterSurfaceHost(host);
   if (host->vulkan) skiaVulkanDetachSurface(host->vulkan);
   try {
     if (host->host) host->host->stop();
@@ -2174,6 +2367,7 @@ void unikit_host_image_ready(UnikitHost *host, uint64_t id, const uint8_t *bytes
 bool unikit_host_render_xrgb(UnikitHost *host, uint32_t *out_pixels, uint32_t width, uint32_t height, float scale) {
   if (!host || !host->host || !out_pixels || !width || !height || !std::isfinite(scale) || scale <= 0) return false;
   try {
+    const uint64_t surfaceRev = g_surfaceGlobalRevision.load(std::memory_order_acquire);
     auto &scene = host->host->scene;
     auto drawOverlay = [&](SkCanvas &canvas) {
       if (host->fatalError.empty()) return;
@@ -2205,6 +2399,7 @@ bool unikit_host_render_xrgb(UnikitHost *host, uint32_t *out_pixels, uint32_t wi
           size_t count = size_t(width) * size_t(height);
           for (size_t i = 0; i < count; ++i) out_pixels[i] &= 0x00ffffffu;
           scene.dirty = false;
+          host->lastSurfaceRevision = surfaceRev;
           host->rendered = true;
           return true;
         }
@@ -2224,6 +2419,7 @@ bool unikit_host_render_xrgb(UnikitHost *host, uint32_t *out_pixels, uint32_t wi
     size_t count = size_t(width) * size_t(height);
     for (size_t i = 0; i < count; ++i) out_pixels[i] &= 0x00ffffffu;
     scene.dirty = false;
+    host->lastSurfaceRevision = surfaceRev;
     host->rendered = true;
     return true;
   } catch (const std::exception &error) {
@@ -2248,6 +2444,7 @@ bool unikit_host_present_gpu(UnikitHost *host, uint32_t width, uint32_t height, 
       !skiaVulkanSwapchainReady(host->vulkan))
     return false;
   try {
+    const uint64_t surfaceRev = g_surfaceGlobalRevision.load(std::memory_order_acquire);
     auto &scene = host->host->scene;
     bool ok = skiaVulkanPresent(host->vulkan, int(width), int(height), [&](SkSurface &surface) {
       host->compositor.compose(scene, surface, scale);
@@ -2262,6 +2459,7 @@ bool unikit_host_present_gpu(UnikitHost *host, uint32_t width, uint32_t height, 
     });
     if (!ok) return false;
     scene.dirty = false;
+    host->lastSurfaceRevision = surfaceRev;
     host->rendered = true;
     return true;
   } catch (const std::exception &error) {
@@ -2277,7 +2475,9 @@ bool unikit_host_gpu_active(const UnikitHost *host) {
 bool unikit_host_needs_redraw(const UnikitHost *host) {
   if (!host || !host->host) return false;
   const auto &scene = host->host->scene;
-  return !host->rendered || scene.dirty || scene.focusRequest.has_value();
+  const uint64_t surfaceRev = g_surfaceGlobalRevision.load(std::memory_order_acquire);
+  return !host->rendered || scene.dirty || scene.focusRequest.has_value() ||
+         host->lastSurfaceRevision != surfaceRev;
 }
 
 bool unikit_host_accessibility_json(const UnikitHost *host, UnikitStringCallback cb, void *ctx) {

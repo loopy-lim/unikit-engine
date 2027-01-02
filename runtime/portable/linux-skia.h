@@ -15,6 +15,13 @@ typedef struct {
   void (*set_ime_allowed)(void *ctx, bool allowed);
   void (*set_cursor)(void *ctx, uint32_t cursor);
   void (*request_image)(void *ctx, uint64_t id, const char *uri, size_t len);
+  void (*set_title)(void *ctx, const char *utf8, size_t len);
+  void (*set_fullscreen)(void *ctx, bool enabled);
+  void (*set_always_on_top)(void *ctx, bool enabled);
+  void (*set_decorated)(void *ctx, bool enabled);
+  void (*set_visible)(void *ctx, bool visible);
+  void (*set_size)(void *ctx, uint32_t width, uint32_t height);
+  void (*focus_window)(void *ctx);
 } UnikitHostCallbacks;
 
 UnikitHost *unikit_host_create(

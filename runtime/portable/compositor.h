@@ -8,7 +8,7 @@ struct Scene;
 
 class Compositor {
   struct Record {
-    uint64_t frame = 0, version = 0, generation = 0;
+    uint64_t frame = 0, version = 0, generation = 0, surfaceRevision = 0;
     SkIRect bounds = SkIRect::MakeEmpty();
     bool editing = false;
     bool flashing = false;

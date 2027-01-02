@@ -12,7 +12,7 @@ import {bundlePortableApp} from './portable-bundle.mjs';
 import {digest, json, project} from './project.mjs';
 import {validPackageId} from './package.mjs';
 import {launchRust, runRust, rustHost} from './rust.mjs';
-import {resolveViewport, viewportCmdExports, viewportShellExports} from './viewport.mjs';
+import {mergeViewportOptions, resolveViewport, viewportCmdExports, viewportShellExports} from './viewport.mjs';
 import {compileSwiftModules, compileSwiftRunner, discoverSwiftModules} from './swift-modules.mjs';
 
 const mobile = target => target === 'ios' || target === 'android';
@@ -26,7 +26,10 @@ const fabricStart = (binary, p, id, env = '') => `#!/bin/sh
 set -eu
 cd -P "$(dirname "$(readlink -f "$0")")"
 case "\${XDG_DATA_HOME:-}" in /*) base=$XDG_DATA_HOME ;; *) base=$HOME/.local/share ;; esac
-${env}exec ./${binary} '${p.app.replaceAll("'", "'\\''")}' "$PWD" "$base/unikit-desktop/${id}/storage.sqlite"
+data="$base/unikit-desktop/${id}"
+mkdir -p -m 700 "$data"
+export UNIKIT_ENGINE_APP_DATA="$data"
+${env}exec ./${binary} '${p.app.replaceAll("'", "'\\''")}' "$PWD" "$data/storage.sqlite"
 `;
 
 async function stageRuntime(dir, p, id) {
@@ -190,7 +193,8 @@ export async function rustCommand(command, directory, values, target, host) {
   const desktopFabric = target === 'linux' && (skia || clay && !values.standalone);
   const p = project(directory, {...values, platform: [target], nativeBuild: fabric, desktopFabric});
   p.platform = target;
-  p.viewport = resolveViewport(values);
+  p.arch = process.arch;
+  p.viewport = mobile(target) ? null : resolveViewport(mergeViewportOptions(p.projectConfig?.values, values));
   if (clay || skia) p.engine = values.engine;
   if (desktopFabric) p.desktopFabric = true;
   if (fabric) {
@@ -199,7 +203,7 @@ export async function rustCommand(command, directory, values, target, host) {
     if (command !== 'doctor' && command !== 'run' && !p.fabric.nativeProject) {
       throw new Error(`Missing native React Native project: ${target === 'android' ? 'android/settings.gradle[.kts]' : 'ios/Podfile'}. Use --standalone only for the comparison host.`);
     }
-    if (values.app !== undefined) throw new Error('React Native registers the application in its native project; --app is only available with --standalone');
+    if (values.app !== undefined || p.projectConfig?.values?.app !== undefined) throw new Error('React Native registers the application in its native project; --app is only available with --standalone');
   } else if (command !== 'run' || values['rustra-plugin']) {
     p.nativePackages = nativePackages(p.root, target, p.desktopFabric ? 'hermes-fabric' : p.engine);
     if (p.desktopFabric && (command === 'doctor' || values['rustra-plugin'])) rustraPlugins(p, values['rustra-plugin']);
@@ -208,7 +212,7 @@ export async function rustCommand(command, directory, values, target, host) {
       if (swiftModules.length) p.swiftModules = swiftModules;
     }
   }
-  if (values.app !== undefined) p.explicitApp = true;
+  if (values.app !== undefined || p.projectConfig?.values?.app !== undefined) p.explicitApp = true;
   const id = values.id?.[0] ?? `dev.unikit.app${digest(p.root + '\0' + p.app).slice(0, 16)}`;
   if (mobile(target) && (!mobileID.test(id) || id.length > 180)) throw new Error('Expected a mobile reverse-DNS ID');
   let output = values.output && resolve(values.output[0]);

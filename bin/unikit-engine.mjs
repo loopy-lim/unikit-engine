@@ -9,7 +9,7 @@ import { build, link, run } from '../src/runtime.mjs';
 import { listenScheme } from '../src/linking.mjs';
 import { packageApp, validPackageId } from '../src/package.mjs';
 import { resolveRoute } from '../src/engine-defaults.mjs';
-import { resolveViewport } from '../src/viewport.mjs';
+import { mergeViewportOptions, resolveViewport } from '../src/viewport.mjs';
 
 const mac = process.platform === 'darwin';
 const platform = mac ? 'macos' : process.platform === 'win32' ? 'windows' : process.platform;
@@ -23,9 +23,10 @@ ${name} build        Build the app
 ${name} run          Open the last build
 ${name} package      ${mac ? 'Create a DMG (--engine legacy) or a Clay app folder' : 'Create an app folder with --id ID --output DIR'}
 ${name} installer    Create a Linux x64 installer from a package: DIR --output FILE.run
-${name} doctor       Check the project and runtime
+${name} doctor       Check the project and runtime (JSON)
+${name} check        Diagnose RN compatibility, built-in plugins and run commands (--json)
 
-Defaults: dev, current folder, current OS. No UniKit config file.
+Defaults: dev, current folder, current OS. Optional defaults: unikit.json or package.json#unikit.
 Overrides: --platform macos|linux|windows, --entry FILE, --app NAME
 Viewport: --viewport phone|phone-se|phone-max|tablet|desktop|WxH, --fixed|--resizable, --profile desktop|ios|ios-phone|ios-pad, --safe-area none|iphone|T,R,B,L
 Skia: default on Linux x64 in the source checkout
@@ -66,6 +67,10 @@ async function main() {
   if (process.argv[2] === 'installer') {
     const {buildInstaller} = await import('../src/linux-installer.mjs');
     return buildInstaller(process.argv.slice(3));
+  }
+  if (process.argv[2] === 'check') {
+    const {runCheckCommand} = await import('../src/check.mjs');
+    return runCheckCommand(process.argv.slice(3));
   }
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     standalone: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, aot: { type: 'boolean' }, entry: { type: 'string' }, app: { type: 'string' },
@@ -141,7 +146,7 @@ async function main() {
   const scheme = schemes.length ? listenScheme(schemes[0]) : undefined;
   const initialURL = urls.length ? checkedURL(urls[0], true) : undefined;
   const p = project(directory, values);
-  p.viewport = resolveViewport(values);
+  p.viewport = resolveViewport(mergeViewportOptions(p.projectConfig?.values, values));
   if (mac) {
     if (values.inspect || values.windows || scheme || initialURL || notices.length) {
       throw new Error(usage);

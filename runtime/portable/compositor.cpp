@@ -39,7 +39,13 @@ SkIRect Compositor::directViewport(const Scene &scene, SkISize pixels, float sca
     if (p.screen_hidden || ink == full) return;
     if (tag != 1) {
       matrix.preConcat(Scene::transform(p));
-      const bool clipped = p.style.clip || p.kind == 5 || node.image;
+      const bool liveSurface =
+#ifdef UNIKIT_SKIA
+          unikitIsLiveSurfaceUri(node.imageSource.uri);
+#else
+          false;
+#endif
+      const bool clipped = p.style.clip || p.kind == 5 || node.image || liveSurface;
       const bool background = p.style.background_rgba && p.style.background_rgba != 0xffffffff;
       if (p.kind == 12 || p.kind == 13) {
         ink = full;
@@ -92,8 +98,21 @@ SkIRect Compositor::preroll(const Scene &scene, int tag, SkMatrix matrix, SkIRec
   bool spinning = (p.kind == 7 && p.style.text_rgba) || (p.kind == 14 && (node.refreshing || node.pullDistance > 0));
   bool flashing = p.kind == 5 && node.flashUntil != std::chrono::steady_clock::time_point{} &&
                   std::chrono::steady_clock::now() < node.flashUntil;
+  const bool liveSurface =
+#ifdef UNIKIT_SKIA
+      unikitIsLiveSurfaceUri(node.imageSource.uri);
+#else
+      false;
+#endif
+  const uint64_t surfaceRevision =
+#ifdef UNIKIT_SKIA
+      liveSurface ? unikitSurfaceRevision(node.imageSource.uri) : 0;
+#else
+      0;
+#endif
   bool changed = spinning || flashing != record.flashing || !record.frame || record.version != node.paintVersion ||
-                 record.generation != p.generation || record.editing != editing;
+                 record.generation != p.generation || record.editing != editing ||
+                 record.surfaceRevision != surfaceRevision;
   record.frame = frame;
   if (changed) {
     invalidate(record.bounds);
@@ -101,6 +120,7 @@ SkIRect Compositor::preroll(const Scene &scene, int tag, SkMatrix matrix, SkIRec
     record.generation = p.generation;
     record.editing = editing;
     record.flashing = flashing;
+    record.surfaceRevision = surfaceRevision;
   }
   SkIRect bounds = SkIRect::MakeEmpty();
   if (p.kind == 13) {
@@ -109,7 +129,7 @@ SkIRect Compositor::preroll(const Scene &scene, int tag, SkMatrix matrix, SkIRec
     matrix.preConcat(Scene::transform(p));
     auto local = SkRect::MakeWH(p.layout.width, p.layout.height);
     auto visibleClip = clip;
-    if (p.style.clip || p.kind == 5 || p.kind == 12 || node.image || (p.kind == 6 && !editing))
+    if (p.style.clip || p.kind == 5 || p.kind == 12 || node.image || liveSurface || (p.kind == 6 && !editing))
       clip = deviceBounds(local, matrix, clip);
     if (!editing) local.join(textInk(node));
     local.join(refreshIndicatorRect(scene, node));
@@ -127,7 +147,7 @@ SkIRect Compositor::preroll(const Scene &scene, int tag, SkMatrix matrix, SkIRec
       auto rect = expanded.isFinite() ? expanded.roundOut() : visibleClip;
       if (rect.intersect(visibleClip)) bounds.join(rect);
     }
-    if (p.style.clip || p.kind == 5 || p.kind == 12 || node.image || (p.kind == 6 && !editing))
+    if (p.style.clip || p.kind == 5 || p.kind == 12 || node.image || liveSurface || (p.kind == 6 && !editing))
       bounds.intersect(clip);
     if (p.kind == 5) matrix.preTranslate(p.horizontal ? -node.offset : 0, p.horizontal ? 0 : -node.offset);
   }

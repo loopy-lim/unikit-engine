@@ -165,6 +165,19 @@
       setString(text) { bridge.invokeTyped('clipboardWrite', {text}); },
     };
   }
+  if (globalThis.__unikitWindow) {
+    const win = globalThis.__unikitWindow;
+    delete globalThis.__unikitWindow;
+    nativeModuleProxy.UnikitWindow = {
+      setTitle(title) { win.setTitle(String(title ?? '')); },
+      setFullscreen(enabled) { win.setFullscreen(Boolean(enabled)); },
+      setAlwaysOnTop(enabled) { win.setAlwaysOnTop(Boolean(enabled)); },
+      setDecorated(enabled) { win.setDecorated(Boolean(enabled)); },
+      setVisible(visible) { win.setVisible(Boolean(visible)); },
+      setSize(width, height) { win.setSize(Number(width), Number(height)); },
+      focus() { win.focus(); },
+    };
+  }
   let autoApp = false, windowInsets;
   globalThis.__unikitLink = (adapters, explicitApp) => {
     delete globalThis.__unikitLink;
@@ -386,22 +399,43 @@
     delete globalThis.__unikitModules;
   }
   if (!('AccessibilityManager' in nativeModuleProxy)) {
+    const readLinuxAccessibility = () => {
+      if (hostSystem !== 'Linux' || !globalThis.__unikitNative?.invokeTyped) return null;
+      try { return globalThis.__unikitNative.invokeTyped('accessibilityState', {}); }
+      catch { return null; }
+    };
     nativeModuleProxy.AccessibilityManager = {
       getCurrentBoldTextState: onSuccess => onSuccess?.(false),
-      getCurrentDarkerSystemColorsState: onSuccess => onSuccess?.(false),
+      getCurrentDarkerSystemColorsState: onSuccess => onSuccess?.(Boolean(readLinuxAccessibility()?.highContrast)),
       getCurrentGrayscaleState: onSuccess => onSuccess?.(false),
       getCurrentInvertColorsState: onSuccess => onSuccess?.(false),
-      getCurrentReduceMotionState: onSuccess => onSuccess?.(false),
+      getCurrentReduceMotionState: onSuccess => onSuccess?.(Boolean(readLinuxAccessibility()?.reduceMotion)),
       getCurrentPrefersCrossFadeTransitionsState: onSuccess => onSuccess?.(false),
       getCurrentReduceTransparencyState: onSuccess => onSuccess?.(false),
       getCurrentShowBordersState: onSuccess => onSuccess?.(false),
-      getCurrentVoiceOverState: onSuccess => onSuccess?.(false),
+      getCurrentVoiceOverState: onSuccess => onSuccess?.(Boolean(readLinuxAccessibility()?.screenReader)),
       setAccessibilityContentSizeMultipliers() {},
       setAccessibilityFocus() {},
       announceForAccessibility() {},
       announceForAccessibilityWithOptions() {},
       addListener() {},
       removeListeners() {},
+    };
+  }
+  if (!('Vibration' in nativeModuleProxy)) {
+    nativeModuleProxy.Vibration = {
+      getConstants: () => ({}),
+      vibrate(duration) {
+        if (typeof duration !== 'number' || !Number.isFinite(duration)) {
+          throw new TypeError('Vibration.vibrate expects a duration');
+        }
+      },
+      vibrateByPattern(pattern) {
+        if (!Array.isArray(pattern) || pattern.some(v => typeof v !== 'number' || !Number.isFinite(v) || v < 0)) {
+          throw new TypeError('Vibration.vibrateByPattern expects an array of non-negative numbers');
+        }
+      },
+      cancel() {},
     };
   }
   if (!('I18nManager' in nativeModuleProxy)) {

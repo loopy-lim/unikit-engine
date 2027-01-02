@@ -145,3 +145,22 @@ test('builder requires exactly the members of the declared engine', {skip}, t =>
     assert.ok(existsSync(installer));
   }
 });
+
+test('installer preserves executable bit on validated sidecar executables', {skip}, t => {
+  const {installer, current, run, put, build, info} = fixture(t, 'skia');
+  put('sidecar-daemon', '#!/bin/sh\necho sidecar\n');
+  const nextInfo = {
+    ...info,
+    files: [...info.files, 'sidecar-daemon'].sort(),
+    executables: ['sidecar-daemon'],
+  };
+  put('runtime.json', JSON.stringify(nextInfo));
+  build();
+  run(installer);
+  assert.equal(statSync(join(current, 'sidecar-daemon')).mode & 0o777, 0o700);
+  assert.equal(run(join(current, 'sidecar-daemon')), 'sidecar\n');
+  run(installer, '--uninstall');
+  rmSync(installer);
+  put('runtime.json', JSON.stringify({...nextInfo, executables: ['../escape']}));
+  assert.throws(build, /Invalid package executables/);
+});

@@ -47,7 +47,12 @@ def validate(archive):
         raise ValueError('Invalid application name')
     if info.get('files') != sorted(names - {'runtime.json'}):
         raise ValueError('Package inventory mismatch; rebuild with unikit package')
-    return key, app
+    extra_execs = info.get('executables', [])
+    if (not isinstance(extra_execs, list)
+            or not all(isinstance(name, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', name)
+                       and name in names for name in extra_execs)):
+        raise ValueError('Invalid package executables manifest')
+    return key, app, set(extra_execs)
 
 
 def directory(path):
@@ -88,7 +93,7 @@ def locked(root):
 
 
 def install(archive, uninstall):
-    key, app = validate(archive)
+    key, app, extra_execs = validate(archive)
     base = Path(os.getenv('XDG_DATA_HOME', ''))
     if not base.is_absolute():
         base = Path(os.environ['HOME']) / '.local/share'
@@ -117,7 +122,7 @@ def install(archive, uninstall):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with archive.open(entry) as source, path.open('xb') as dest:
                     shutil.copyfileobj(source, dest)
-                if entry.filename in EXECUTABLES:
+                if entry.filename in EXECUTABLES or entry.filename in extra_execs:
                     path.chmod(0o700)
             (release / '.unikit-id').write_text(key)
             name = app.strip().replace('\\', '\\\\')

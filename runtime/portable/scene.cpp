@@ -1261,32 +1261,50 @@ void Scene::apply(const fb_batch &batch) {
 #else
         auto fallback = node.imageFallback.empty() ? DecodedImage{} : decode(node.imageFallback);
         node.fallbackImage = fallback.image;
-        node.remote = request(source);
-        DecodedImage decoded;
-        if (node.remote) {
-          if (node.remote->done) {
-            decoded.image = node.remote->pixels;
-            decoded.animation = node.remote->animation;
+#ifdef UNIKIT_SKIA
+        if (unikitIsLiveSurfaceUri(source.uri)) {
+          node.remote.reset();
+          node.animation.reset();
+          node.image.reset();
+          node.imageFrameIndex = 0;
+          node.imageFrameStarted = std::chrono::steady_clock::time_point{};
+          pendingImages.erase(p.tag);
+          if (auto live = unikitSurfaceImage(source.uri)) {
+            size = {live->width(), live->height()};
+          } else {
+            size = {0, 0};
           }
-        } else {
-          decoded = decode(source.uri);
+          node.imageFadeStart = std::chrono::steady_clock::time_point{};
+        } else
+#endif
+        {
+          node.remote = request(source);
+          DecodedImage decoded;
+          if (node.remote) {
+            if (node.remote->done) {
+              decoded.image = node.remote->pixels;
+              decoded.animation = node.remote->animation;
+            }
+          } else {
+            decoded = decode(source.uri);
+          }
+          node.animation = decoded.animation;
+          node.imageFrameIndex = 0;
+          node.imageFrameStarted = decoded.animation ? std::chrono::steady_clock::now()
+                                                     : std::chrono::steady_clock::time_point{};
+          node.image = decoded.image ? decoded.image : fallback.image;
+          if (node.animation && !node.animation->frames.empty()) node.image = node.animation->frames[0];
+          pendingImages.erase(p.tag);
+          if (decoded.image) size = {decoded.image->width(), decoded.image->height()};
+          else if (node.remote && !node.remote->done) {
+            pendingImages[p.tag] = batch.transaction;
+            size = {-2, -2};
+          } else {
+            size = {0, 0};
+          }
+          node.imageFadeStart = decoded.image && p.image_fade_ms > 0
+              ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         }
-        node.animation = decoded.animation;
-        node.imageFrameIndex = 0;
-        node.imageFrameStarted = decoded.animation ? std::chrono::steady_clock::now()
-                                                   : std::chrono::steady_clock::time_point{};
-        node.image = decoded.image ? decoded.image : fallback.image;
-        if (node.animation && !node.animation->frames.empty()) node.image = node.animation->frames[0];
-        pendingImages.erase(p.tag);
-        if (decoded.image) size = {decoded.image->width(), decoded.image->height()};
-        else if (node.remote && !node.remote->done) {
-          pendingImages[p.tag] = batch.transaction;
-          size = {-2, -2};
-        } else {
-          size = {0, 0};
-        }
-        node.imageFadeStart = decoded.image && p.image_fade_ms > 0
-            ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 #endif
       }
       if (p.kind == 6) {
@@ -1647,9 +1665,21 @@ void Scene::paint(SkCanvas &canvas, const Compositor *compositor) const {
     bool aa = false;
     SkRRect shape;
     if (tag != 1) {
+      auto containsLiveSurface = [&](auto &check, int current) -> bool {
+#ifdef UNIKIT_SKIA
+        auto it = nodes.find(current);
+        if (it == nodes.end()) return false;
+        if (unikitIsLiveSurfaceUri(it->second.imageSource.uri)) return true;
+        for (int child : it->second.children) {
+          if (check(check, child)) return true;
+        }
+#endif
+        return false;
+      };
       bool cacheable = p.kind == 1 && p.style.clip && !node.children.empty() && node.effects.empty() &&
                        node.filters.empty() && p.outline_width == 0 && p.border_widths[0] == 0 &&
-                       p.border_widths[1] == 0 && p.border_widths[2] == 0 && p.border_widths[3] == 0;
+                       p.border_widths[1] == 0 && p.border_widths[2] == 0 && p.border_widths[3] == 0 &&
+                       !containsLiveSurface(containsLiveSurface, tag);
       if (recording != tag) {
         c.concat(transform(p));
         auto filter = skiaDecodeFilter(node.filters);
@@ -1693,6 +1723,17 @@ void Scene::paint(SkCanvas &canvas, const Compositor *compositor) const {
       if (p.kind == 12) {
         paintSvg(c, tag);
       } else {
+#ifdef UNIKIT_SKIA
+        sk_sp<SkImage> liveSurface =
+            unikitIsLiveSurfaceUri(node.imageSource.uri) ? unikitSurfaceImage(node.imageSource.uri) : nullptr;
+        if (liveSurface) {
+          c.save();
+          if (!clipped) c.clipRRect(shape, true);
+          const auto rect = SkRect::MakeWH(p.layout.width, p.layout.height);
+          drawImage(node, c, rect, &liveSurface, 1.f);
+          c.restore();
+        } else
+#endif
         if (node.image) {
           c.save();
           if (!clipped) c.clipRRect(shape, true);
